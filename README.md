@@ -28,6 +28,17 @@
 
 ## 构建
 
+最省事的方式是根目录的 `build.bat`（自动定位 VS、默认编 Debug）：
+
+```powershell
+.\build.bat              # Debug
+.\build.bat release      # Release
+.\build.bat clean        # 删掉 build/ 从零重建（默认 Debug）
+.\build.bat clean release
+```
+
+等价的手动命令：
+
 ```powershell
 cmake --preset vs2026          # 配置，产物在 build/
 cmake --build --preset debug   # 或 --preset release
