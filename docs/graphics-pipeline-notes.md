@@ -1,0 +1,112 @@
+# D3D12 / Vulkan 最小管线示例
+
+两个可执行文件，干同一件事：开窗口、建设备、建管线（PSO）、画一个三角形、退出时干净释放。
+代码刻意写成"能对照着读"的形式，中英文字段名一一对应。
+
+## 目录
+
+```
+common/            两个后端共用的代码（静态库 common）
+  Window.h/.cpp      GLFW 窗口，只开窗、不建图形上下文；给 D3D12 提供 HWND
+  Log.h/.cpp         极简日志，顺手把控制台切到 UTF-8
+  Check.h            HR() 宏：HRESULT 失败抛异常
+  ShaderIO.h/.cpp    读 .cso / .spv 二进制
+  AppCommon.h/.cpp   命令行解析 + 退出条件（--frames N 限帧）
+shaders/
+  triangle.hlsl      唯一一份着色器源码，dxc 编两次
+d3d12_demo/main.cpp  D3D12 版
+vulkan_demo/main.cpp Vulkan 版
+```
+
+## 构建
+
+```powershell
+cmake --preset vs2026
+cmake --build --preset debug
+```
+
+等价的手写命令：
+
+```powershell
+cmake -S . -B build -G "Visual Studio 18 2026" -A x64
+cmake --build build --config Debug
+```
+
+产物：
+
+```
+build/bin/Debug/d3d12_demo.exe
+build/bin/Debug/vulkan_demo.exe
+```
+
+仓库里不保存 `.sln` / `.vcxproj`：它们由 CMake 生成在 `build/` 下，已在 `.gitignore` 排除。
+需要 VS 断点调试时打开 `build/LearningGraphicsAPIs.sln`，但**不要**在里面改属性，
+改完下次 configure 会被覆盖 —— 要改就改 `CMakeLists.txt`。
+
+运行：
+
+```powershell
+.\build\bin\Debug\d3d12_demo.exe
+.\build\bin\Debug\vulkan_demo.exe
+.\build\bin\Debug\vulkan_demo.exe --frames 120   # 渲染 120 帧后自动退出，方便脚本验证
+```
+
+ESC 或关闭窗口退出。
+
+## 关键设计
+
+**1. 一份 HLSL 两套产物**
+
+CMake 里用 Vulkan SDK 自带的 `dxc.exe` 把 `shaders/triangle.hlsl` 编两次：
+
+| 目标 | 命令 | 产物 |
+| --- | --- | --- |
+| D3D12 | `dxc -T vs_6_0 -E VSMain ...` | `triangle.vs.cso`（DXIL） |
+| Vulkan | `dxc -T vs_6_0 -E VSMain -spirv -fspv-entrypoint-name=main ...` | `triangle.vs.spv`（SPIR-V） |
+
+`-fspv-entrypoint-name=main` 很关键：DXC 默认把 HLSL 的入口名（`VSMain`）写进 SPIR-V，
+而 Vulkan 创建管线时传的是 `"main"`，不改成 main 会直接报"找不到入口点"。
+
+**2. 顶点不进缓冲区**
+
+两个顶点着色器都只有一个 `SV_VertexID` 参数，顶点位置在着色器里查表。
+好处：D3D12 的 `InputLayout` 为空、Vulkan 的 `VkPipelineVertexInputStateCreateInfo` 全零，
+省掉顶点缓冲、上传堆、内存分配一大段样板，注意力能放在设备/管线上。
+
+**3. 坐标系的 Y 方向**
+
+HLSL 裁剪空间 Y 朝上，Vulkan 的 NDC Y 朝下。Vulkan 版用负高度视口（`viewport.height = -h`，
+Vulkan 1.1+ 核心特性）翻一次，两个窗口的画面就完全一样了。
+
+**4. 颜色空间**
+
+Vulkan 交换链优先选 `B8G8R8A8_UNORM` 而不是 `_SRGB`。sRGB 交换链会对清屏色和着色器输出
+再做一次编码，同一个 0.06 在屏幕上变成 ~0.25，会和 D3D12 的 UNORM 对不上。
+要做正确色彩管理就把 `CreateSwapChain()` 里的格式换成 `_SRGB` 版本，两边一起换。
+
+**5. 同步**
+
+- D3D12：每帧一个 `ID3D12CommandAllocator`，fence + Win32 事件等 GPU。
+- Vulkan：命令缓冲必须"每帧在飞一个"（提交后是 pending 状态，fence 通过前不能重置）；
+  `imageAvailable` 信号量按帧分配，`renderFinished` 必须按**交换链图像**分配 ——
+  呈现是异步的，信号量在呈现真正用完前不能复用，按帧分配会触发校验层报
+  `VUID-vkQueueSubmit-pSignalSemaphores-00067`。
+
+## 依赖
+
+| 库 | 用途 | 来源 |
+| --- | --- | --- |
+| GLFW 3.5.1 | 窗口 + Win32 消息循环 + `glfwCreateWindowSurface` | CMake FetchContent，configure 时克隆到 `build/_deps/` |
+| volk 1.4.363 | Vulkan 函数指针加载器 | 同上，只用它的 `volk.c/volk.h`，不走自带的 CMake |
+| DirectXMath | 数学（本例还没用到） | Windows SDK 自带，无外部依赖 |
+
+D3D12 侧只链接系统库 `d3d12.lib` / `dxgi.lib`，没有用 `d3dx12.h` 之类的 helper，
+每个结构体字段都写全，方便看清哪些字段是必填的。
+
+## 已知现象
+
+- **AMD + 校验层**：`vkCreateSwapchainKHR` 偶尔报一条
+  `pCreateInfo->flags has VkSwapchainCreateFlagBitsKHR values (MUTABLE_FORMAT)`，
+  实测传入的 `flags` 为 0，是误报，不影响运行。
+- **窗口固定 1280×720**：为了省掉 Vulkan 交换链重建（几十行样板），暂时不可缩放。
+  要加缩放支持，需要处理 `VK_ERROR_OUT_OF_DATE_KHR` 并重建 swapchain / imageView / framebuffer / renderPass 关联。

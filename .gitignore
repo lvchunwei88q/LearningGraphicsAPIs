@@ -42,6 +42,7 @@
 [Bb]uild/
 [Bb]uild-*/
 cmake-build-*/
+out/
 
 # CMake generated files
 CMakeFiles/
@@ -50,6 +51,12 @@ cmake_install.cmake
 Makefile
 install_manifest.txt
 compile_commands.json
+
+# 由 CMake 生成的 VS 工程文件（不要提交，也不要在里面手改）
+*.sln
+*.slnx
+*.vcxproj
+*.vcxproj.filters
 
 # Temporary files
 *.tmp

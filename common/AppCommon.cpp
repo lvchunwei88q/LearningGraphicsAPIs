@@ -1,0 +1,31 @@
+#include "AppCommon.h"
+
+#include <cstdlib>
+#include <cstring>
+
+namespace common {
+
+AppOptions ParseCommandLine(int argc, char** argv) {
+    AppOptions options;
+    for (int i = 1; i < argc; ++i) {
+        const char* arg = argv[i];
+        if (std::strncmp(arg, "--frames=", 9) == 0) {
+            options.frames = std::atoi(arg + 9);
+        } else if (std::strcmp(arg, "--frames") == 0 && i + 1 < argc) {
+            options.frames = std::atoi(argv[++i]);
+        }
+    }
+    return options;
+}
+
+bool ShouldQuit(const AppOptions& options, int renderedFrames, const Window& window) {
+    if (window.ShouldClose()) {
+        return true;
+    }
+    if (options.frames > 0 && renderedFrames >= options.frames) {
+        return true;
+    }
+    return false;
+}
+
+} // namespace common
