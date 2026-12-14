@@ -20,8 +20,9 @@ source/            被编译的代码都在这里（CMake 变量 SOURCE_DIR）
     VkContext.h/.cpp     实例、校验层、表面、设备、交换链、图像视图、RenderPass、
                          Framebuffer、命令池/缓冲、信号量与围栏
     VkCheck.h            VK_CHECK 宏：VkResult 失败抛异常（和 HR() 对称）
-  d3d12_min_triangle/main.cpp   D3D12 版：只剩根签名 + PSO + 录制绘制
-  vulkan_min_triangle/main.cpp Vulkan 版：只剩 VkPipelineLayout + VkPipeline + 录制绘制
+  min_triangle/              最小三角形（顶点在着色器里现算，不碰任何资源）
+    d3d12/main.cpp              D3D12 版：只剩根签名 + PSO + 录制绘制
+    vulkan/main.cpp             Vulkan 版：只剩 VkPipelineLayout + VkPipeline + 录制绘制
   resource_binding/          资源绑定测试（顶点缓冲 + 每帧常量 + 描述符）
     d3d12/main.cpp              D3D12 版：只管 PSO、命令列表、主循环
     d3d12/ShaderBinding.h/.cpp  D3D12 版：根签名、顶点/常量缓冲、CBV 描述符堆、Bind()

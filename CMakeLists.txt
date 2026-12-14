@@ -143,15 +143,16 @@ target_link_libraries(vulkan_common PUBLIC common volk)
 
 # ---------------------------------------------------------------------------
 # 5. 最小三角形：设备/交换链都在上面那两个库里，这里只剩 PSO 和绘制
-#    名字统一为 <后端>_min_triangle：d3d12_min_triangle / vulkan_min_triangle
+#    目录与资源绑定那组一致：source/min_triangle/{d3d12,vulkan}
+#    可执行名仍为 d3d12_min_triangle / vulkan_min_triangle
 # ---------------------------------------------------------------------------
-add_executable(d3d12_min_triangle  ${SOURCE_DIR}/d3d12_min_triangle/main.cpp)
+add_executable(d3d12_min_triangle  ${SOURCE_DIR}/min_triangle/d3d12/main.cpp)
 target_link_libraries(d3d12_min_triangle PRIVATE d3d12_common)
 target_compile_definitions(d3d12_min_triangle PRIVATE SHADER_DIR="${SHADER_OUT_DIR}")
 add_dependencies(d3d12_min_triangle shaders)
 copy_glfw_dll(d3d12_min_triangle)
 
-add_executable(vulkan_min_triangle ${SOURCE_DIR}/vulkan_min_triangle/main.cpp)
+add_executable(vulkan_min_triangle ${SOURCE_DIR}/min_triangle/vulkan/main.cpp)
 target_link_libraries(vulkan_min_triangle PRIVATE vulkan_common)
 target_compile_definitions(vulkan_min_triangle PRIVATE SHADER_DIR="${SHADER_OUT_DIR}")
 add_dependencies(vulkan_min_triangle shaders)

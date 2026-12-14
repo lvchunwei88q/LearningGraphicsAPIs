@@ -11,8 +11,7 @@
 | `source/common/` | 平台无关的公共代码（GLFW 窗口、日志、HRESULT 断言、着色器读取、命令行解析）+ 共用常量 |
 | `source/common/d3d12/` | D3D12 底座：调试层、设备、命令队列、交换链、RTV、帧槽与同步 |
 | `source/common/vulkan/` | Vulkan 底座：实例、校验层、表面、设备、交换链、RenderPass、命令缓冲、同步 |
-| `source/d3d12_min_triangle/` | D3D12 版：根签名 → PSO → 录制绘制 |
-| `source/vulkan_min_triangle/` | Vulkan 版：VkPipelineLayout → VkPipeline → 录制绘制 |
+| `source/min_triangle/` | 最小三角形测试：`d3d12/` 与 `vulkan/` 各自一个 `main.cpp`（根签名 → PSO → 录制绘制） |
 | `source/resource_binding/` | 资源绑定测试：顶点缓冲 + 每帧常量 + 描述符表/描述符集，`main.cpp` 管管线、`ShaderBinding.*` 管资源 |
 | `shaders/triangle.hlsl` | 最小三角形的 HLSL，构建时用 `dxc` 编出 DXIL（D3D12）和 SPIR-V（Vulkan） |
 | `shaders/resource_binding.hlsl` | 资源绑定测试的 HLSL（顶点输入 + b0 常量 + b1 常量缓冲） |
