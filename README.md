@@ -7,10 +7,12 @@
 
 | 目录 | 说明 |
 | --- | --- |
-| `common/` | 两个后端的公共代码（GLFW 窗口、日志、HRESULT 断言、着色器读取、命令行解析） |
+| `common/` | 平台无关的公共代码（GLFW 窗口、日志、HRESULT 断言、着色器读取、命令行解析）+ 共用常量 |
+| `common/d3d12/` | D3D12 底座：调试层、设备、命令队列、交换链、RTV、帧槽与同步 |
+| `common/vulkan/` | Vulkan 底座：实例、校验层、表面、设备、交换链、RenderPass、命令缓冲、同步 |
 | `shaders/triangle.hlsl` | 唯一一份 HLSL，构建时用 `dxc` 编出 DXIL（D3D12）和 SPIR-V（Vulkan） |
-| `d3d12_demo/` | D3D12 版：设备 → 根签名 → PSO → 绘制 |
-| `vulkan_demo/` | Vulkan 版：实例 → 设备 → 交换链 → 管线 → 绘制 |
+| `d3d12_demo/` | D3D12 版：根签名 → PSO → 录制绘制 |
+| `vulkan_demo/` | Vulkan 版：VkPipelineLayout → VkPipeline → 录制绘制 |
 | `ThirdParty/` | 本地第三方库（GLFW 预编译二进制 + volk 源码），带各自 LICENSE |
 | `docs/` | 设计说明、两个 API 的对应关系、踩过的坑 |
 

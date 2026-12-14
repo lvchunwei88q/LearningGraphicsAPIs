@@ -1,0 +1,24 @@
+// Vulkan 没有异常，全靠 VkResult 返回值。这里统一"失败就抛"，写法才和 D3D12 的 HR() 对称
+#pragma once
+
+#include <volk.h>
+
+#include <cstdio>
+#include <stdexcept>
+
+namespace vk {
+
+inline void Check(VkResult result, const char* expression) {
+    if (result == VK_SUCCESS) {
+        return;
+    }
+    char buffer[512];
+    std::snprintf(buffer, sizeof(buffer), "Vulkan 调用失败 (VkResult=%d)：%s",
+                  static_cast<int>(result), expression);
+    throw std::runtime_error(buffer);
+}
+
+} // namespace vk
+
+// 用法：VK_CHECK(vkCreateDevice(...));
+#define VK_CHECK(call) ::vk::Check((call), #call)

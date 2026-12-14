@@ -6,17 +6,28 @@
 ## 目录
 
 ```
-common/            两个后端共用的代码（静态库 common）
+common/            平台无关的公共代码（静态库 common）
+  CommonConfig.h     窗口尺寸、帧在飞数量、清屏色，两个后端共用一份
   Window.h/.cpp      GLFW 窗口，只开窗、不建图形上下文；给 D3D12 提供 HWND
   Log.h/.cpp         极简日志，顺手把控制台切到 UTF-8
   Check.h            HR() 宏：HRESULT 失败抛异常
   ShaderIO.h/.cpp    读 .cso / .spv 二进制
   AppCommon.h/.cpp   命令行解析 + 退出条件（--frames N 限帧）
+common/d3d12/      D3D12 底座（静态库 d3d12_common）
+  D3D12Context.h/.cpp  调试层、工厂、设备、队列、交换链、RTV、帧槽、fence
+common/vulkan/     Vulkan 底座（静态库 vulkan_common）
+  VkContext.h/.cpp     实例、校验层、表面、设备、交换链、图像视图、RenderPass、
+                       Framebuffer、命令池/缓冲、信号量与围栏
+  VkCheck.h            VK_CHECK 宏：VkResult 失败抛异常（和 HR() 对称）
 shaders/
   triangle.hlsl      唯一一份着色器源码，dxc 编两次
-d3d12_demo/main.cpp  D3D12 版
-vulkan_demo/main.cpp Vulkan 版
+d3d12_demo/main.cpp   D3D12 版：只剩根签名 + PSO + 录制绘制
+vulkan_demo/main.cpp Vulkan 版：只剩 VkPipelineLayout + VkPipeline + 录制绘制
 ```
+
+分界线是"建完还画不了东西"的部分：设备、交换链、RTV/Framebuffer、同步对象都进了 `common/<backend>/`，
+每个 demo 只负责自己那一套 PSO 和每帧录什么命令。**没有做统一的抽象接口**（没有 IRenderDevice 那种虚基类），
+两个底座各写各的，因为两个 API 的差异正是要学的东西，套一层接口就看不见了。
 
 ## 构建
 
@@ -94,15 +105,26 @@ Vulkan 1.1+ 核心特性）翻一次，两个窗口的画面就完全一样了�
 
 Vulkan 交换链优先选 `B8G8R8A8_UNORM` 而不是 `_SRGB`。sRGB 交换链会对清屏色和着色器输出
 再做一次编码，同一个 0.06 在屏幕上变成 ~0.25，会和 D3D12 的 UNORM 对不上。
-要做正确色彩管理就把 `CreateSwapChain()` 里的格式换成 `_SRGB` 版本，两边一起换。
+要做正确色彩管理就把 `common/vulkan/VkContext.cpp` 里 `CreateSwapChain()` 的格式换成 `_SRGB` 版本，
+`common/d3d12/D3D12Context.h` 的 `kBackBufferFormat` 一起换。
 
 **5. 同步**
 
-- D3D12：每帧一个 `ID3D12CommandAllocator`，fence + Win32 事件等 GPU。
+- D3D12：每帧一个 `ID3D12CommandAllocator`，fence + Win32 事件等 GPU（在 `D3D12Context` 里）。
 - Vulkan：命令缓冲必须"每帧在飞一个"（提交后是 pending 状态，fence 通过前不能重置）；
   `imageAvailable` 信号量按帧分配，`renderFinished` 必须按**交换链图像**分配 ——
   呈现是异步的，信号量在呈现真正用完前不能复用，按帧分配会触发校验层报
-  `VUID-vkQueueSubmit-pSignalSemaphores-00067`。
+  `VUID-vkQueueSubmit-pSignalSemaphores-00067`（在 `VkContext` 里）。
+
+**6. 每帧的接口**
+
+两个底座都是同一对方法，demo 只夹在中间录命令：
+
+| 步骤 | D3D12 | Vulkan |
+| --- | --- | --- |
+| 开始一帧 | `BeginFrame()` → 帧槽下标（等 fence + 重置分配器） | `BeginFrame()` → `Frame{frameIndex, imageIndex, cmd}`（等 fence + 取图像 + 重置命令缓冲） |
+| 结束一帧 | `EndFrame(slot, cmdList)`（执行 + Present + 记 fence） | `EndFrame(frame)`（提交 + 呈现） |
+| 销毁前 | `WaitForGpu()` | `WaitIdle()` |
 
 ## 依赖
 
