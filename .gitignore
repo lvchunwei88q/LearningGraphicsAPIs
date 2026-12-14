@@ -60,6 +60,11 @@ compile_commands.json
 # vcpkg
 vcpkg_installed/
 
+# Visual Studio
+.vs/
+*.vcxproj.user
+*.suo
+
 # debug information files
 *.dwo
 
