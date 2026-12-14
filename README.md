@@ -11,9 +11,11 @@
 | `shaders/triangle.hlsl` | 唯一一份 HLSL，构建时用 `dxc` 编出 DXIL（D3D12）和 SPIR-V（Vulkan） |
 | `d3d12_demo/` | D3D12 版：设备 → 根签名 → PSO → 绘制 |
 | `vulkan_demo/` | Vulkan 版：实例 → 设备 → 交换链 → 管线 → 绘制 |
+| `ThirdParty/` | 本地第三方库（GLFW 预编译二进制 + volk 源码），带各自 LICENSE |
 | `docs/` | 设计说明、两个 API 的对应关系、踩过的坑 |
 
-更详细的说明见 [docs/graphics-pipeline-notes.md](docs/graphics-pipeline-notes.md)。
+更详细的说明见 [docs/graphics-pipeline-notes.md](docs/graphics-pipeline-notes.md)，
+第三方组件与许可见 [ThirdPartyNotices.md](ThirdPartyNotices.md)。
 
 ## 环境要求
 
@@ -23,8 +25,14 @@
 - CMake 3.25+
 - 显卡驱动支持 D3D12 与 Vulkan 1.1+
 
-第三方库（GLFW、volk）由 CMake 在首次 configure 时自动克隆，不需要手动安装。
-首次 configure 需要联网。
+第三方库（GLFW、volk）已经放在 `ThirdParty/` 里，configure 和构建**全程不需要联网**：
+
+| 组件 | 形式 | 路径 |
+| --- | --- | --- |
+| GLFW 3.5.1 | 官方预编译二进制（`glfw3.dll` + `glfw3dll.lib` + 头文件） | `ThirdParty/GLFW/` |
+| volk 1.4.363 | 源码（`volk.c` / `volk.h`），编成本工程的静态库 | `ThirdParty/volk/` |
+
+`glfw3.dll` 会在每次构建后自动复制到 exe 旁边，直接双击运行即可。
 
 ## 构建
 
@@ -75,6 +83,8 @@ ESC 或关闭窗口退出。
 
 - 仓库里**不保存任何 VS 工程文件**（`.sln` / `.vcxproj` 都是 CMake 生成的产物，已在 `.gitignore` 中排除）。
   要改配置请改 `CMakeLists.txt`。
+- GLFW 用的是 DLL 版本，`glfw3.dll` 必须和 exe 在同一个目录（CMake 已自动复制）。
+  官方只提供一种 CRT 配置（`/MD`）的库，Debug 配置去链静态版会触发 `LNK4098`，所以走 DLL。
 - 窗口固定 1280×720 不可缩放，暂时没有做交换链重建。
 
 ## License

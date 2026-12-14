@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(LearningGraphicsAPIs LANGUAGES CXX)
+project(LearningGraphicsAPIs LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -19,31 +19,32 @@ find_package(Vulkan REQUIRED)
 message(STATUS "Vulkan 头文件: ${Vulkan_INCLUDE_DIR}")
 
 # ---------------------------------------------------------------------------
-# 2. 第三方库：GLFW（窗口）与 volk（Vulkan 函数加载器）
-#    首次 configure 时联网克隆，之后走缓存；想完全离线可以把两个仓库拷到 third_party/
+# 2. 第三方库：全部放在本地 ThirdParty/ 里，configure 不联网
+#    GLFW 用官方预编译静态库（lib-vc2026），volk 只有 volk.c/volk.h 两个文件
 # ---------------------------------------------------------------------------
-include(FetchContent)
+set(THIRD_PARTY_DIR ${CMAKE_CURRENT_SOURCE_DIR}/ThirdParty)
 
-set(GLFW_BUILD_DOCS OFF CACHE BOOL "" FORCE)
-set(GLFW_BUILD_TESTS OFF CACHE BOOL "" FORCE)
-set(GLFW_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
-set(GLFW_INSTALL OFF CACHE BOOL "" FORCE)
-FetchContent_Declare(glfw
-    GIT_REPOSITORY https://github.com/glfw/glfw.git
-    GIT_TAG        3.5.1
-    GIT_SHALLOW    TRUE)
-FetchContent_MakeAvailable(glfw)
+# GLFW：官方预编译二进制。这里用 DLL 版本（glfw3dll.lib 导入 + glfw3.dll），
+# 原因是官方只提供一种 CRT 配置（/MD）的库，Debug 配置用 /MDd 去链静态版会报 LNK4098；
+# 改成 DLL 后两边 CRT 各自独立，没有混链问题。
+add_library(glfw SHARED IMPORTED)
+set_target_properties(glfw PROPERTIES
+    IMPORTED_IMPLIB                "${THIRD_PARTY_DIR}/GLFW/lib/glfw3dll.lib"
+    IMPORTED_LOCATION              "${THIRD_PARTY_DIR}/GLFW/bin/glfw3.dll"
+    INTERFACE_INCLUDE_DIRECTORIES  "${THIRD_PARTY_DIR}/GLFW/include")
 
-# volk 只有一个 .c 和一个 .h，直接拿来当静态库用，跳过它自带的 CMake（省得版本兼容问题）
-FetchContent_Declare(volk
-    GIT_REPOSITORY    https://github.com/zeux/volk.git
-    GIT_TAG           vulkan-sdk-1.4.363.0
-    GIT_SHALLOW       TRUE
-    SOURCE_SUBDIR     do-not-use-cmake)
-FetchContent_MakeAvailable(volk)
+# 把 dll 拷到 exe 旁边，省得用户手动复制
+function(copy_glfw_dll target)
+    add_custom_command(TARGET ${target} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${THIRD_PARTY_DIR}/GLFW/bin/glfw3.dll"
+                "$<TARGET_FILE_DIR:${target}>"
+        COMMENT "复制 glfw3.dll")
+endfunction()
 
-add_library(volk STATIC ${volk_SOURCE_DIR}/volk.c)
-target_include_directories(volk PUBLIC ${volk_SOURCE_DIR} ${Vulkan_INCLUDE_DIR})
+# volk：只有一个 .c，直接编成本工程的静态库
+add_library(volk STATIC "${THIRD_PARTY_DIR}/volk/volk.c")
+target_include_directories(volk PUBLIC "${THIRD_PARTY_DIR}/volk" ${Vulkan_INCLUDE_DIR})
 # VK_NO_PROTOTYPES：不链接 vulkan-1.lib，所有入口由 volk 运行时从 vulkan-1.dll 里取
 target_compile_definitions(volk PUBLIC VK_NO_PROTOTYPES)
 
@@ -106,8 +107,10 @@ add_executable(d3d12_demo  d3d12_demo/main.cpp)
 target_link_libraries(d3d12_demo PRIVATE common d3d12 dxgi)
 target_compile_definitions(d3d12_demo PRIVATE SHADER_DIR="${SHADER_OUT_DIR}")
 add_dependencies(d3d12_demo shaders)
+copy_glfw_dll(d3d12_demo)
 
 add_executable(vulkan_demo vulkan_demo/main.cpp)
 target_link_libraries(vulkan_demo PRIVATE common volk)
 target_compile_definitions(vulkan_demo PRIVATE SHADER_DIR="${SHADER_OUT_DIR}")
 add_dependencies(vulkan_demo shaders)
+copy_glfw_dll(vulkan_demo)

@@ -33,6 +33,10 @@
 *.a
 *.lib
 
+# 但第三方预编译库要进仓库（GLFW 静态库/导入库、运行时 dll 等）
+!ThirdParty/**/*.lib
+!ThirdParty/**/*.dll
+
 # Executables
 *.exe
 *.out

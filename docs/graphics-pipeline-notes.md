@@ -94,11 +94,18 @@ Vulkan 交换链优先选 `B8G8R8A8_UNORM` 而不是 `_SRGB`。sRGB 交换链会
 
 ## 依赖
 
-| 库 | 用途 | 来源 |
+全部放在本地 `ThirdParty/`，configure 不联网。
+
+| 库 | 用途 | 形式 |
 | --- | --- | --- |
-| GLFW 3.5.1 | 窗口 + Win32 消息循环 + `glfwCreateWindowSurface` | CMake FetchContent，configure 时克隆到 `build/_deps/` |
-| volk 1.4.363 | Vulkan 函数指针加载器 | 同上，只用它的 `volk.c/volk.h`，不走自带的 CMake |
-| DirectXMath | 数学（本例还没用到） | Windows SDK 自带，无外部依赖 |
+| GLFW 3.5.1 | 窗口 + Win32 消息循环 + `glfwCreateWindowSurface` | 官方预编译二进制：`glfw3.dll` + `glfw3dll.lib` + 头文件 |
+| volk 1.4.363 | Vulkan 函数指针加载器 | 源码 `volk.c`/`volk.h`，编成静态库 |
+| DirectXMath | 数学（本例还没用到） | Windows SDK 自带 |
+
+GLFW 为什么用 DLL 而不是静态库：官方只提供一种 CRT 配置（`/MD`）的二进制，
+Debug 配置用 `/MDd` 去链静态版会报 `LNK4098`（MSVCRT 冲突）；
+换成 DLL 后两份 CRT 各自独立，两次构建都干净。CMake 里用 `copy_glfw_dll()` 在每次构建后
+把 dll 复制到 exe 旁边。
 
 D3D12 侧只链接系统库 `d3d12.lib` / `dxgi.lib`，没有用 `d3dx12.h` 之类的 helper，
 每个结构体字段都写全，方便看清哪些字段是必填的。
