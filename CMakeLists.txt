@@ -8,6 +8,17 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 # 注意：只有 Makefile / Ninja 生成器支持，Visual Studio 生成器会忽略这一项
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
+# 构建树在 out/debug、out/release 下，不在语言服务器默认找的 <工程>/build/ 里，
+# 所以 Debug 构建时再往仓库根复制一份（根目录是源文件的祖先目录，clangd 会自己找到）
+if(CMAKE_EXPORT_COMPILE_COMMANDS AND CMAKE_BUILD_TYPE STREQUAL "Debug")
+    add_custom_target(copy_compile_commands ALL
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${CMAKE_BINARY_DIR}/compile_commands.json"
+                "${CMAKE_SOURCE_DIR}/compile_commands.json"
+        COMMENT "复制 compile_commands.json 到仓库根（给 clice/clangd 用）"
+        VERBATIM)
+endif()
+
 # 源码是 UTF-8（含中文注释），不告诉 MSVC 的话在 GBK 代码页下会乱码报错
 if (MSVC)
     add_compile_options(/utf-8)

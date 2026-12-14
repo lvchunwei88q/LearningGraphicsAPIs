@@ -44,55 +44,56 @@
 ```powershell
 .\build.bat              # Debug
 .\build.bat release      # Release
-.\build.bat clean        # 删掉 build/ 与 build-release/ 从零重建（默认 Debug）
+.\build.bat clean        # 删掉 out/ 从零重建（默认 Debug）
 .\build.bat clean release
 ```
 
 等价的手动命令（需要先在一个 **x64 Developer Command Prompt** 里，或用 `build.bat`）：
 
 ```powershell
-cmake --preset debug           # 配置 Debug，产物在 build/
+cmake --preset debug           # 配置 Debug，产物在 out/debug/
 cmake --build --preset debug
 
-cmake --preset release         # 配置 Release，产物在 build-release/
+cmake --preset release         # 配置 Release，产物在 out/release/
 cmake --build --preset release
 ```
 
 用的是 **Ninja** 生成器（不是 MSBuild）。这样 `compile_commands.json` 才能导出，
 而且每个源文件只有一条 Debug 条目，语言服务器不会选到 Release 的编译选项。
-Debug 和 Release 是两个独立目录，互不覆盖 cache。
+Debug 和 Release 是两个独立目录，互不覆盖 cache。所有构建产物都收在 `out/` 里，仓库根目录保持干净。
 
 产物：
 
 ```
-build/bin/d3d12_demo.exe           # Debug
-build/bin/vulkan_demo.exe
-build-release/bin/d3d12_demo.exe   # Release
-build-release/bin/vulkan_demo.exe
+out/debug/bin/d3d12_demo.exe           # Debug
+out/debug/bin/vulkan_demo.exe
+out/release/bin/d3d12_demo.exe         # Release
+out/release/bin/vulkan_demo.exe
 ```
 
 ## 运行
 
 ```powershell
-.\build\bin\d3d12_demo.exe
-.\build\bin\vulkan_demo.exe
+.\out\debug\bin\d3d12_demo.exe
+.\out\debug\bin\vulkan_demo.exe
 
-.\build\bin\vulkan_demo.exe --frames 120   # 跑 120 帧后自动退出，便于脚本验证
+.\out\debug\bin\vulkan_demo.exe --frames 120   # 跑 120 帧后自动退出，便于脚本验证
 ```
 
 ESC 或关闭窗口退出。
 
 ## 语言服务器（clice / clangd）
 
-Debug 配置会生成 `build/compile_commands.json`（`CMAKE_EXPORT_COMPILE_COMMANDS=ON`）。
-`build/` 是 clangd 的默认查找位置，clice 一般不用额外配置就能发现；
-如果它要求手填路径，填这个：
+`CMAKE_EXPORT_COMPILE_COMMANDS=ON` 会生成 `out/debug/compile_commands.json`；
+因为构建树已经不在 clangd 默认找的 `build/` 位置，Debug 构建时会再**复制一份到仓库根目录**，
+所以编辑器直接打开工程就能用，不用配路径：
 
 ```
-E:\git_project\LearningGraphicsAPIs\build\compile_commands.json
+E:\git_project\LearningGraphicsAPIs\compile_commands.json
 ```
 
-Release 构建对应 `build-release/compile_commands.json`，一般不需要给编辑器用。
+想指向构建目录里的原件也可以，那就是 `E:\git_project\LearningGraphicsAPIs\out\debug\compile_commands.json`。
+Release 构建不会覆盖根目录那一份（它只由 Debug 生成），免得编辑器里 `_DEBUG` 的代码块变灰。
 
 在 VS 里想单步调试时，用「打开文件夹」方式打开仓库根目录（VS 会读取 `CMakePresets.json`），
 不需要 `.sln`。
@@ -106,6 +107,7 @@ Release 构建对应 `build-release/compile_commands.json`，一般不需要给�
 - 窗口固定 1280×720 不可缩放，暂时没有做交换链重建。
 - `compile_commands.json` 由 Ninja / Makefile 生成器产出，Visual Studio 生成器**不支持**这项，
   所以不要随手 `-G "Visual Studio ..."` 重新配置，否则它不会更新。
+- `out/` 和根目录的 `compile_commands.json` 都是构建产物，已在 `.gitignore` 中排除，别提交。
 
 ## License
 

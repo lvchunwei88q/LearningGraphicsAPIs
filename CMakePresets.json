@@ -9,9 +9,9 @@
     {
       "name": "debug",
       "displayName": "Ninja x64 Debug",
-      "description": "build/ 下生成 build/compile_commands.json，给 clice / clangd 用",
+      "description": "产物全在 out/debug/ 下",
       "generator": "Ninja",
-      "binaryDir": "${sourceDir}/build",
+      "binaryDir": "${sourceDir}/out/debug",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug",
         "CMAKE_EXPORT_COMPILE_COMMANDS": "ON"
@@ -20,9 +20,9 @@
     {
       "name": "release",
       "displayName": "Ninja x64 Release",
-      "description": "单独一个 build-release/ 目录，避免和 Debug 抢同一份 cache",
+      "description": "产物全在 out/release/ 下，和 Debug 的 cache 互不干扰",
       "generator": "Ninja",
-      "binaryDir": "${sourceDir}/build-release",
+      "binaryDir": "${sourceDir}/out/release",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
         "CMAKE_EXPORT_COMPILE_COMMANDS": "ON"

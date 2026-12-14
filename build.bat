@@ -2,13 +2,13 @@
 rem ===================================================================
 rem  One-click build script (Ninja)
 rem
-rem    build.bat            build Debug   -> build\bin\
-rem    build.bat release    build Release -> build-release\bin\
-rem    build.bat clean      wipe build dirs then rebuild (Debug default)
+rem    build.bat            build Debug   -> out\debug\bin\
+rem    build.bat release    build Release -> out\release\bin\
+rem    build.bat clean      wipe out\ then rebuild (Debug default)
 rem    build.bat clean release
 rem
-rem  Debug configure also writes build\compile_commands.json for
-rem  clice / clangd.
+rem  Debug configure also writes out\debug\compile_commands.json and
+rem  copies it to the repo root for clice / clangd.
 rem
 rem  NOTE: keep this file ASCII-only. cmd.exe parses .bat with the active
 rem  code page (936 on this machine); non-ASCII bytes can swallow the
@@ -22,14 +22,14 @@ rem matches cl's output byte-for-byte for header dependency tracking.
 rem Keep configure and build on the same code page (936).
 chcp 936 >nul
 
-set "BUILD_DIR=build"
+set "BUILD_DIR=out\debug"
 set "PRESET=debug"
 set "DO_CLEAN=0"
 
 rem Accepts "release" and "clean" in any order, everything else ignored
 if not "%~1"=="" for %%a in (%*) do (
     if /i "%%~a"=="release" (
-        set "BUILD_DIR=build-release"
+        set "BUILD_DIR=out\release"
         set "PRESET=release"
     )
     if /i "%%~a"=="clean" set "DO_CLEAN=1"
@@ -64,13 +64,9 @@ if errorlevel 1 (
 pushd "%~dp0"
 
 if "%DO_CLEAN%"=="1" (
-    if exist build (
-        echo [clean] removing build\
-        rmdir /s /q build
-    )
-    if exist build-release (
-        echo [clean] removing build-release\
-        rmdir /s /q build-release
+    if exist out (
+        echo [clean] removing out\
+        rmdir /s /q out
     )
 )
 
@@ -87,7 +83,7 @@ echo Build OK. Run:
 echo   %BUILD_DIR%\bin\d3d12_demo.exe
 echo   %BUILD_DIR%\bin\vulkan_demo.exe
 echo.
-echo compile_commands.json: %BUILD_DIR%\compile_commands.json
+echo compile_commands.json: %BUILD_DIR%\compile_commands.json (+ copy at repo root)
 popd
 exit /b 0
 

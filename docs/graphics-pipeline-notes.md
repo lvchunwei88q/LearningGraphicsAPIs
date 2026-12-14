@@ -38,29 +38,31 @@ vulkan_demo/main.cpp Vulkan 版：只剩 VkPipelineLayout + VkPipeline + 录制�
 ```powershell
 .\build.bat                 # 一键：找 VS、vcvars64、configure + build（Debug）
 .\build.bat release         # Release
-.\build.bat clean           # 清掉 build/ 和 build-release/ 再重建
+.\build.bat clean           # 清掉 out/ 再重建
 ```
 
 手写命令（需要在 x64 Developer Command Prompt 里）：
 
 ```powershell
-cmake --preset debug            # -> build/
+cmake --preset debug            # -> out/debug/
 cmake --build --preset debug
 
-cmake --preset release          # -> build-release/
+cmake --preset release          # -> out/release/
 cmake --build --preset release
 ```
 
-产物：
+产物（全部收在 `out/`，仓库根目录不堆构建目录）：
 
 ```
-build/bin/d3d12_demo.exe              # Debug
-build/bin/vulkan_demo.exe
-build-release/bin/d3d12_demo.exe      # Release
-build-release/bin/vulkan_demo.exe
+out/debug/bin/d3d12_demo.exe              # Debug
+out/debug/bin/vulkan_demo.exe
+out/release/bin/d3d12_demo.exe            # Release
+out/release/bin/vulkan_demo.exe
 ```
 
-`build/compile_commands.json` 就是给 clice / clangd 的；Release 的在 `build-release/`。
+`out/debug/compile_commands.json` 就是给 clice / clangd 的。因为构建树不在它们默认找的
+`<工程>/build/` 位置，Debug 构建时还会把它复制一份到仓库根目录（`compile_commands.json`），
+编辑器打开工程即可直接命中；Release 不会覆盖根目录那份。
 
 仓库里不保存 `.sln` / `.vcxproj`：它们本来也只是生成产物，已在 `.gitignore` 排除。
 要单步调试就在 VS 里「打开文件夹」打开仓库根目录（读 `CMakePresets.json`），
@@ -69,9 +71,9 @@ build-release/bin/vulkan_demo.exe
 运行：
 
 ```powershell
-.\build\bin\d3d12_demo.exe
-.\build\bin\vulkan_demo.exe
-.\build\bin\vulkan_demo.exe --frames 120   # 渲染 120 帧后自动退出，方便脚本验证
+.\out\debug\bin\d3d12_demo.exe
+.\out\debug\bin\vulkan_demo.exe
+.\out\debug\bin\vulkan_demo.exe --frames 120   # 渲染 120 帧后自动退出，方便脚本验证
 ```
 
 ESC 或关闭窗口退出。
