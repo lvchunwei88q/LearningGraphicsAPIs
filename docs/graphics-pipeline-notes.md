@@ -6,23 +6,24 @@
 ## 目录
 
 ```
-common/            平台无关的公共代码（静态库 common）
-  CommonConfig.h     窗口尺寸、帧在飞数量、清屏色，两个后端共用一份
-  Window.h/.cpp      GLFW 窗口，只开窗、不建图形上下文；给 D3D12 提供 HWND
-  Log.h/.cpp         极简日志，顺手把控制台切到 UTF-8
-  Check.h            HR() 宏：HRESULT 失败抛异常
-  ShaderIO.h/.cpp    读 .cso / .spv 二进制
-  AppCommon.h/.cpp   命令行解析 + 退出条件（--frames N 限帧）
-common/d3d12/      D3D12 底座（静态库 d3d12_common）
-  D3D12Context.h/.cpp  调试层、工厂、设备、队列、交换链、RTV、帧槽、fence
-common/vulkan/     Vulkan 底座（静态库 vulkan_common）
-  VkContext.h/.cpp     实例、校验层、表面、设备、交换链、图像视图、RenderPass、
-                       Framebuffer、命令池/缓冲、信号量与围栏
-  VkCheck.h            VK_CHECK 宏：VkResult 失败抛异常（和 HR() 对称）
+source/            被编译的代码都在这里（CMake 变量 SOURCE_DIR）
+  common/            平台无关的公共代码（静态库 common）
+    CommonConfig.h     窗口尺寸、帧在飞数量、清屏色，两个后端共用一份
+    Window.h/.cpp      GLFW 窗口，只开窗、不建图形上下文；给 D3D12 提供 HWND
+    Log.h/.cpp         极简日志，顺手把控制台切到 UTF-8
+    Check.h            HR() 宏：HRESULT 失败抛异常
+    ShaderIO.h/.cpp    读 .cso / .spv 二进制
+    AppCommon.h/.cpp   命令行解析 + 退出条件（--frames N 限帧）
+  common/d3d12/      D3D12 底座（静态库 d3d12_common）
+    D3D12Context.h/.cpp  调试层、工厂、设备、队列、交换链、RTV、帧槽、fence
+  common/vulkan/     Vulkan 底座（静态库 vulkan_common）
+    VkContext.h/.cpp     实例、校验层、表面、设备、交换链、图像视图、RenderPass、
+                         Framebuffer、命令池/缓冲、信号量与围栏
+    VkCheck.h            VK_CHECK 宏：VkResult 失败抛异常（和 HR() 对称）
+  d3d12_demo/main.cpp   D3D12 版：只剩根签名 + PSO + 录制绘制
+  vulkan_demo/main.cpp Vulkan 版：只剩 VkPipelineLayout + VkPipeline + 录制绘制
 shaders/
   triangle.hlsl      唯一一份着色器源码，dxc 编两次
-d3d12_demo/main.cpp   D3D12 版：只剩根签名 + PSO + 录制绘制
-vulkan_demo/main.cpp Vulkan 版：只剩 VkPipelineLayout + VkPipeline + 录制绘制
 ```
 
 分界线是"建完还画不了东西"的部分：设备、交换链、RTV/Framebuffer、同步对象都进了 `common/<backend>/`，
@@ -107,8 +108,8 @@ Vulkan 1.1+ 核心特性）翻一次，两个窗口的画面就完全一样了�
 
 Vulkan 交换链优先选 `B8G8R8A8_UNORM` 而不是 `_SRGB`。sRGB 交换链会对清屏色和着色器输出
 再做一次编码，同一个 0.06 在屏幕上变成 ~0.25，会和 D3D12 的 UNORM 对不上。
-要做正确色彩管理就把 `common/vulkan/VkContext.cpp` 里 `CreateSwapChain()` 的格式换成 `_SRGB` 版本，
-`common/d3d12/D3D12Context.h` 的 `kBackBufferFormat` 一起换。
+要做正确色彩管理就把 `source/common/vulkan/VkContext.cpp` 里 `CreateSwapChain()` 的格式换成 `_SRGB` 版本，
+`source/common/d3d12/D3D12Context.h` 的 `kBackBufferFormat` 一起换。
 
 **5. 同步**
 

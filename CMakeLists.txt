@@ -105,42 +105,44 @@ add_dxc_shader(${SHADER_OUT_DIR}/triangle.ps.spv ps_6_0 PSMain TRUE)
 add_custom_target(shaders DEPENDS ${SHADER_OUTPUTS})
 
 # ---------------------------------------------------------------------------
-# 4. 公共代码，分三块：
+# 4. 公共代码（全部在 source/ 下），分三块：
 #    common        平台无关的窗口/日志/断言/着色器读取/命令行 + 共用常量
 #    d3d12_common  D3D12 底座：设备、命令队列、交换链、RTV、帧槽/同步
 #    vulkan_common Vulkan 底座：实例、设备、交换链、RenderPass、命令缓冲、同步
 #    分开是为了让两个 demo 只拿到自己那套头文件（不然 d3d12_demo 也会被迫吃到 Vulkan 的 include）
 # ---------------------------------------------------------------------------
+set(SOURCE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/source)
+
 add_library(common STATIC
-    common/Log.cpp
-    common/Window.cpp
-    common/ShaderIO.cpp
-    common/AppCommon.cpp)
-target_include_directories(common PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/common)
+    ${SOURCE_DIR}/common/Log.cpp
+    ${SOURCE_DIR}/common/Window.cpp
+    ${SOURCE_DIR}/common/ShaderIO.cpp
+    ${SOURCE_DIR}/common/AppCommon.cpp)
+target_include_directories(common PUBLIC ${SOURCE_DIR}/common)
 target_link_libraries(common PUBLIC glfw)
 
-add_library(d3d12_common STATIC common/d3d12/D3D12Context.cpp)
+add_library(d3d12_common STATIC ${SOURCE_DIR}/common/d3d12/D3D12Context.cpp)
 target_include_directories(d3d12_common PUBLIC
-    ${CMAKE_CURRENT_SOURCE_DIR}/common
-    ${CMAKE_CURRENT_SOURCE_DIR}/common/d3d12)
+    ${SOURCE_DIR}/common
+    ${SOURCE_DIR}/common/d3d12)
 target_link_libraries(d3d12_common PUBLIC common d3d12 dxgi)
 
-add_library(vulkan_common STATIC common/vulkan/VkContext.cpp)
+add_library(vulkan_common STATIC ${SOURCE_DIR}/common/vulkan/VkContext.cpp)
 target_include_directories(vulkan_common PUBLIC
-    ${CMAKE_CURRENT_SOURCE_DIR}/common
-    ${CMAKE_CURRENT_SOURCE_DIR}/common/vulkan)
+    ${SOURCE_DIR}/common
+    ${SOURCE_DIR}/common/vulkan)
 target_link_libraries(vulkan_common PUBLIC common volk)
 
 # ---------------------------------------------------------------------------
 # 5. 两个可执行文件：设备/交换链都在上面那两个库里，这里只剩 PSO 和绘制
 # ---------------------------------------------------------------------------
-add_executable(d3d12_demo  d3d12_demo/main.cpp)
+add_executable(d3d12_demo  ${SOURCE_DIR}/d3d12_demo/main.cpp)
 target_link_libraries(d3d12_demo PRIVATE d3d12_common)
 target_compile_definitions(d3d12_demo PRIVATE SHADER_DIR="${SHADER_OUT_DIR}")
 add_dependencies(d3d12_demo shaders)
 copy_glfw_dll(d3d12_demo)
 
-add_executable(vulkan_demo vulkan_demo/main.cpp)
+add_executable(vulkan_demo ${SOURCE_DIR}/vulkan_demo/main.cpp)
 target_link_libraries(vulkan_demo PRIVATE vulkan_common)
 target_compile_definitions(vulkan_demo PRIVATE SHADER_DIR="${SHADER_OUT_DIR}")
 add_dependencies(vulkan_demo shaders)
