@@ -12,7 +12,7 @@ inline constexpr int kWindowHeight = 720;
 // Vulkan 里同时决定命令缓冲 / imageAvailable 信号量 / 围栏的数量
 inline constexpr uint32_t kFramesInFlight = 2;
 
-// 深紫黑清屏色
-inline constexpr float kClearColor[4] = {0.06f, 0.05f, 0.10f, 1.0f};
+// 黑色清屏色
+inline constexpr float kClearColor[4] = {0.00f, 0.00f, 0.00f, 1.0f};
 
 } // namespace common
