@@ -16,6 +16,7 @@
 | `shaders/triangle.hlsl` | 最小三角形的 HLSL，构建时用 `dxc` 编出 DXIL（D3D12）和 SPIR-V（Vulkan） |
 | `shaders/resource_binding.hlsl` | 资源绑定测试的 HLSL（顶点输入 + b0 常量 + b1 常量缓冲） |
 | `ThirdParty/` | 本地第三方库（GLFW 预编译二进制 + volk 源码），带各自 LICENSE |
+| `VERSION` | 由 `vcalc` 从 git 历史算出的版本号，CMake configure 时读入 |
 | `docs/` | 设计说明、两个 API 的对应关系、踩过的坑 |
 
 更详细的说明见 [docs/graphics-pipeline-notes.md](docs/graphics-pipeline-notes.md)，
@@ -87,6 +88,19 @@ out/release/bin/...                            # Release 同名
 ```
 
 ESC 或关闭窗口退出。
+
+## 版本号
+
+版本不是手写的，由 `vcalc` 从 git 历史推导：最老的提交是 `0.0.0.0`，
+之后每个提交按它自己的变更类型涨一位（`breaking` / `api` / `fix` / `chore`）。
+答案存在 `.git/vcalc/` 里，只有 `VERSION` 这个文件进仓库。
+
+```powershell
+vcalc list        # 看每个提交算出来的版本（第一次会逐个问变更类型）
+vcalc write       # 把最新版本写进 ./VERSION
+```
+
+`CMakeLists.txt` 会读 `VERSION` 交给 `project()`，configure 时打印 `-- 项目版本: x.y.z.w`。
 
 ## 语言服务器（clice / clangd）
 

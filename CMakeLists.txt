@@ -1,5 +1,13 @@
 cmake_minimum_required(VERSION 3.25)
-project(LearningGraphicsAPIs LANGUAGES C CXX)
+
+# 版本号由 vcalc 从 git 历史算出来，写在仓库根的 VERSION 里（vcalc write）
+# 这里读进来交给 project()，同时传给所有目标当宏，方便程序里打印
+file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/VERSION" PROJECT_VERSION_STRING LIMIT_COUNT 1)
+string(STRIP "${PROJECT_VERSION_STRING}" PROJECT_VERSION_STRING)
+
+project(LearningGraphicsAPIs VERSION ${PROJECT_VERSION_STRING} LANGUAGES C CXX)
+
+message(STATUS "项目版本: ${PROJECT_VERSION}")
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
