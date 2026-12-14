@@ -1,1 +1,7 @@
-<Solution />
+<Solution>
+  <Configurations>
+    <Platform Name="x64" />
+    <Platform Name="x86" />
+  </Configurations>
+  <Project Path="APIDeclaresShaderResources/APIDeclaresShaderResources.vcxproj" Id="211c2ac2-37bb-4130-91b7-f1843577ad26" />
+</Solution>
