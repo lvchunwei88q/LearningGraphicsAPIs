@@ -20,8 +20,8 @@ source/            被编译的代码都在这里（CMake 变量 SOURCE_DIR）
     VkContext.h/.cpp     实例、校验层、表面、设备、交换链、图像视图、RenderPass、
                          Framebuffer、命令池/缓冲、信号量与围栏
     VkCheck.h            VK_CHECK 宏：VkResult 失败抛异常（和 HR() 对称）
-  d3d12_demo/main.cpp   D3D12 版：只剩根签名 + PSO + 录制绘制
-  vulkan_demo/main.cpp Vulkan 版：只剩 VkPipelineLayout + VkPipeline + 录制绘制
+  d3d12_min_triangle/main.cpp   D3D12 版：只剩根签名 + PSO + 录制绘制
+  vulkan_min_triangle/main.cpp Vulkan 版：只剩 VkPipelineLayout + VkPipeline + 录制绘制
 shaders/
   triangle.hlsl      唯一一份着色器源码，dxc 编两次
 ```
@@ -55,10 +55,10 @@ cmake --build --preset release
 产物（全部收在 `out/`，仓库根目录不堆构建目录）：
 
 ```
-out/debug/bin/d3d12_demo.exe              # Debug
-out/debug/bin/vulkan_demo.exe
-out/release/bin/d3d12_demo.exe            # Release
-out/release/bin/vulkan_demo.exe
+out/debug/bin/d3d12_min_triangle.exe              # Debug
+out/debug/bin/vulkan_min_triangle.exe
+out/release/bin/d3d12_min_triangle.exe            # Release
+out/release/bin/vulkan_min_triangle.exe
 ```
 
 `out/debug/compile_commands.json` 就是给 clice / clangd 的。因为构建树不在它们默认找的
@@ -72,9 +72,9 @@ out/release/bin/vulkan_demo.exe
 运行：
 
 ```powershell
-.\out\debug\bin\d3d12_demo.exe
-.\out\debug\bin\vulkan_demo.exe
-.\out\debug\bin\vulkan_demo.exe --frames 120   # 渲染 120 帧后自动退出，方便脚本验证
+.\out\debug\bin\d3d12_min_triangle.exe
+.\out\debug\bin\vulkan_min_triangle.exe
+.\out\debug\bin\vulkan_min_triangle.exe --frames 120   # 渲染 120 帧后自动退出，方便脚本验证
 ```
 
 ESC 或关闭窗口退出。

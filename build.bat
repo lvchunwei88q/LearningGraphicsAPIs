@@ -80,8 +80,8 @@ if errorlevel 1 goto :fail
 
 echo.
 echo Build OK. Run:
-echo   %BUILD_DIR%\bin\d3d12_demo.exe
-echo   %BUILD_DIR%\bin\vulkan_demo.exe
+echo   %BUILD_DIR%\bin\d3d12_min_triangle.exe
+echo   %BUILD_DIR%\bin\vulkan_min_triangle.exe
 echo.
 echo compile_commands.json: %BUILD_DIR%\compile_commands.json (+ copy at repo root)
 popd

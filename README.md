@@ -10,8 +10,8 @@
 | `source/common/` | 平台无关的公共代码（GLFW 窗口、日志、HRESULT 断言、着色器读取、命令行解析）+ 共用常量 |
 | `source/common/d3d12/` | D3D12 底座：调试层、设备、命令队列、交换链、RTV、帧槽与同步 |
 | `source/common/vulkan/` | Vulkan 底座：实例、校验层、表面、设备、交换链、RenderPass、命令缓冲、同步 |
-| `source/d3d12_demo/` | D3D12 版：根签名 → PSO → 录制绘制 |
-| `source/vulkan_demo/` | Vulkan 版：VkPipelineLayout → VkPipeline → 录制绘制 |
+| `source/d3d12_min_triangle/` | D3D12 版：根签名 → PSO → 录制绘制 |
+| `source/vulkan_min_triangle/` | Vulkan 版：VkPipelineLayout → VkPipeline → 录制绘制 |
 | `shaders/triangle.hlsl` | 唯一一份 HLSL，构建时用 `dxc` 编出 DXIL（D3D12）和 SPIR-V（Vulkan） |
 | `ThirdParty/` | 本地第三方库（GLFW 预编译二进制 + volk 源码），带各自 LICENSE |
 | `docs/` | 设计说明、两个 API 的对应关系、踩过的坑 |
@@ -65,19 +65,19 @@ Debug 和 Release 是两个独立目录，互不覆盖 cache。所有构建产�
 产物：
 
 ```
-out/debug/bin/d3d12_demo.exe           # Debug
-out/debug/bin/vulkan_demo.exe
-out/release/bin/d3d12_demo.exe         # Release
-out/release/bin/vulkan_demo.exe
+out/debug/bin/d3d12_min_triangle.exe           # Debug
+out/debug/bin/vulkan_min_triangle.exe
+out/release/bin/d3d12_min_triangle.exe         # Release
+out/release/bin/vulkan_min_triangle.exe
 ```
 
 ## 运行
 
 ```powershell
-.\out\debug\bin\d3d12_demo.exe
-.\out\debug\bin\vulkan_demo.exe
+.\out\debug\bin\d3d12_min_triangle.exe
+.\out\debug\bin\vulkan_min_triangle.exe
 
-.\out\debug\bin\vulkan_demo.exe --frames 120   # 跑 120 帧后自动退出，便于脚本验证
+.\out\debug\bin\vulkan_min_triangle.exe --frames 120   # 跑 120 帧后自动退出，便于脚本验证
 ```
 
 ESC 或关闭窗口退出。
