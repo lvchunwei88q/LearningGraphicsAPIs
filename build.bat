@@ -82,6 +82,8 @@ echo.
 echo Build OK. Run:
 echo   %BUILD_DIR%\bin\d3d12_min_triangle.exe
 echo   %BUILD_DIR%\bin\vulkan_min_triangle.exe
+echo   %BUILD_DIR%\bin\d3d12_resource_binding.exe
+echo   %BUILD_DIR%\bin\vulkan_resource_binding.exe
 echo.
 echo compile_commands.json: %BUILD_DIR%\compile_commands.json (+ copy at repo root)
 popd

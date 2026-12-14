@@ -1,7 +1,8 @@
 # LearningGraphicsAPIs
 
 用最小可运行的代码对照学习 **Direct3D 12** 与 **Vulkan**：同一份着色器、同一个画面，
-两个后端各自从零建设备、建管线（PSO）、画一个三角形。
+两个后端各自从零建设备、建管线（PSO）、画一个三角形；另有 `resource_binding` 一组，
+专门演示顶点缓冲 / 每帧常量 / 描述符这些"资源"怎么绑到管线上去。
 
 ## 内容
 
@@ -12,7 +13,9 @@
 | `source/common/vulkan/` | Vulkan 底座：实例、校验层、表面、设备、交换链、RenderPass、命令缓冲、同步 |
 | `source/d3d12_min_triangle/` | D3D12 版：根签名 → PSO → 录制绘制 |
 | `source/vulkan_min_triangle/` | Vulkan 版：VkPipelineLayout → VkPipeline → 录制绘制 |
-| `shaders/triangle.hlsl` | 唯一一份 HLSL，构建时用 `dxc` 编出 DXIL（D3D12）和 SPIR-V（Vulkan） |
+| `source/resource_binding/` | 资源绑定测试：顶点缓冲 + 每帧常量 + 描述符表/描述符集，`main.cpp` 管管线、`ShaderBinding.*` 管资源 |
+| `shaders/triangle.hlsl` | 最小三角形的 HLSL，构建时用 `dxc` 编出 DXIL（D3D12）和 SPIR-V（Vulkan） |
+| `shaders/resource_binding.hlsl` | 资源绑定测试的 HLSL（顶点输入 + b0 常量 + b1 常量缓冲） |
 | `ThirdParty/` | 本地第三方库（GLFW 预编译二进制 + volk 源码），带各自 LICENSE |
 | `docs/` | 设计说明、两个 API 的对应关系、踩过的坑 |
 
@@ -67,8 +70,9 @@ Debug 和 Release 是两个独立目录，互不覆盖 cache。所有构建产�
 ```
 out/debug/bin/d3d12_min_triangle.exe           # Debug
 out/debug/bin/vulkan_min_triangle.exe
-out/release/bin/d3d12_min_triangle.exe         # Release
-out/release/bin/vulkan_min_triangle.exe
+out/debug/bin/d3d12_resource_binding.exe
+out/debug/bin/vulkan_resource_binding.exe
+out/release/bin/...                            # Release 同名
 ```
 
 ## 运行
@@ -76,6 +80,9 @@ out/release/bin/vulkan_min_triangle.exe
 ```powershell
 .\out\debug\bin\d3d12_min_triangle.exe
 .\out\debug\bin\vulkan_min_triangle.exe
+
+.\out\debug\bin\d3d12_resource_binding.exe            # 资源绑定测试：D3D12
+.\out\debug\bin\vulkan_resource_binding.exe           # 资源绑定测试：Vulkan
 
 .\out\debug\bin\vulkan_min_triangle.exe --frames 120   # 跑 120 帧后自动退出，便于脚本验证
 ```

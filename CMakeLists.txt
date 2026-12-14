@@ -65,9 +65,10 @@ target_compile_definitions(volk PUBLIC VK_NO_PROTOTYPES)
 
 # ---------------------------------------------------------------------------
 # 3. 着色器编译：一份 HLSL，dxc 编出 DXIL(.cso) 和 SPIR-V(.spv)
+#    想加新的着色器，就用 add_shader_set(<名字>) 把 4 个产物一次注册好
 # ---------------------------------------------------------------------------
+set(SHADER_DIR ${CMAKE_CURRENT_SOURCE_DIR}/shaders)
 set(SHADER_OUT_DIR ${CMAKE_BINARY_DIR}/shaders)
-set(SHADER_HLSL    ${CMAKE_CURRENT_SOURCE_DIR}/shaders/triangle.hlsl)
 
 find_program(DXC_EXECUTABLE NAMES dxc dxc.exe
     HINTS "$ENV{VULKAN_SDK}/Bin" "$ENV{VULKAN_SDK}/bin")
@@ -76,31 +77,38 @@ if (NOT DXC_EXECUTABLE)
 endif()
 message(STATUS "dxc: ${DXC_EXECUTABLE}")
 
-# SPIRV=TRUE 时多加 -spirv；-fspv-entrypoint-name=main 把入口名改成 Vulkan 要求的 "main"
-function(add_dxc_shader OUT_PATH STAGE ENTRY SPIRV)
+# SPIRV=TRUE 时多加 -spirv；-fspv-entrypoint-name=main 把入口名改成 Vulkan 要求的 "main"；
+# -DSPIRV_PUSH_CONSTANTS 让常量块展开成 [[vk::push_constant]]（DXIL 那边不认这个属性）
+function(add_dxc_shader OUT_PATH HLSL STAGE ENTRY SPIRV)
     set(ARGS -T ${STAGE} -E ${ENTRY} -Fo ${OUT_PATH})
     if (SPIRV)
-        list(APPEND ARGS -spirv -fspv-target-env=vulkan1.2 -fspv-entrypoint-name=main)
+        list(APPEND ARGS -spirv -fspv-target-env=vulkan1.2 -fspv-entrypoint-name=main
+             -DSPIRV_PUSH_CONSTANTS=1)
     endif()
     add_custom_command(
         OUTPUT  ${OUT_PATH}
         COMMAND ${CMAKE_COMMAND} -E make_directory ${SHADER_OUT_DIR}
-        COMMAND ${DXC_EXECUTABLE} ${ARGS} ${SHADER_HLSL}
-        DEPENDS ${SHADER_HLSL}
+        COMMAND ${DXC_EXECUTABLE} ${ARGS} ${HLSL}
+        DEPENDS ${HLSL}
         COMMENT "dxc ${ENTRY}(${STAGE})${SPIRV} -> ${OUT_PATH}"
         VERBATIM)
 endfunction()
 
-set(SHADER_OUTPUTS
-    ${SHADER_OUT_DIR}/triangle.vs.cso   # D3D12 用
-    ${SHADER_OUT_DIR}/triangle.ps.cso
-    ${SHADER_OUT_DIR}/triangle.vs.spv   # Vulkan 用
-    ${SHADER_OUT_DIR}/triangle.ps.spv)
+# 一份 HLSL → 4 个产物（vs/ps × DXIL/SPIR-V），累积到 SHADER_OUTPUTS
+set(SHADER_OUTPUTS "")
+function(add_shader_set NAME HLSL)
+    add_dxc_shader(${SHADER_OUT_DIR}/${NAME}.vs.cso ${HLSL} vs_6_0 VSMain FALSE)
+    add_dxc_shader(${SHADER_OUT_DIR}/${NAME}.ps.cso ${HLSL} ps_6_0 PSMain FALSE)
+    add_dxc_shader(${SHADER_OUT_DIR}/${NAME}.vs.spv ${HLSL} vs_6_0 VSMain TRUE)
+    add_dxc_shader(${SHADER_OUT_DIR}/${NAME}.ps.spv ${HLSL} ps_6_0 PSMain TRUE)
+    set(SHADER_OUTPUTS ${SHADER_OUTPUTS}
+        ${SHADER_OUT_DIR}/${NAME}.vs.cso ${SHADER_OUT_DIR}/${NAME}.ps.cso
+        ${SHADER_OUT_DIR}/${NAME}.vs.spv ${SHADER_OUT_DIR}/${NAME}.ps.spv
+        PARENT_SCOPE)
+endfunction()
 
-add_dxc_shader(${SHADER_OUT_DIR}/triangle.vs.cso vs_6_0 VSMain FALSE)
-add_dxc_shader(${SHADER_OUT_DIR}/triangle.ps.cso ps_6_0 PSMain FALSE)
-add_dxc_shader(${SHADER_OUT_DIR}/triangle.vs.spv vs_6_0 VSMain TRUE)
-add_dxc_shader(${SHADER_OUT_DIR}/triangle.ps.spv ps_6_0 PSMain TRUE)
+add_shader_set(triangle ${SHADER_DIR}/triangle.hlsl)
+add_shader_set(resource_binding ${SHADER_DIR}/resource_binding.hlsl)
 
 add_custom_target(shaders DEPENDS ${SHADER_OUTPUTS})
 
@@ -134,7 +142,7 @@ target_include_directories(vulkan_common PUBLIC
 target_link_libraries(vulkan_common PUBLIC common volk)
 
 # ---------------------------------------------------------------------------
-# 5. 两个可执行文件：设备/交换链都在上面那两个库里，这里只剩 PSO 和绘制
+# 5. 最小三角形：设备/交换链都在上面那两个库里，这里只剩 PSO 和绘制
 #    名字统一为 <后端>_min_triangle：d3d12_min_triangle / vulkan_min_triangle
 # ---------------------------------------------------------------------------
 add_executable(d3d12_min_triangle  ${SOURCE_DIR}/d3d12_min_triangle/main.cpp)
@@ -148,3 +156,24 @@ target_link_libraries(vulkan_min_triangle PRIVATE vulkan_common)
 target_compile_definitions(vulkan_min_triangle PRIVATE SHADER_DIR="${SHADER_OUT_DIR}")
 add_dependencies(vulkan_min_triangle shaders)
 copy_glfw_dll(vulkan_min_triangle)
+
+# ---------------------------------------------------------------------------
+# 6. 资源绑定测试：每个后端两个源文件
+#    main.cpp         只管 PSO / 管线 / 主循环
+#    ShaderBinding.*  只管"着色器要用的资源"怎么建、怎么绑
+# ---------------------------------------------------------------------------
+add_executable(d3d12_resource_binding
+    ${SOURCE_DIR}/resource_binding/d3d12/main.cpp
+    ${SOURCE_DIR}/resource_binding/d3d12/ShaderBinding.cpp)
+target_link_libraries(d3d12_resource_binding PRIVATE d3d12_common)
+target_compile_definitions(d3d12_resource_binding PRIVATE SHADER_DIR="${SHADER_OUT_DIR}")
+add_dependencies(d3d12_resource_binding shaders)
+copy_glfw_dll(d3d12_resource_binding)
+
+add_executable(vulkan_resource_binding
+    ${SOURCE_DIR}/resource_binding/vulkan/main.cpp
+    ${SOURCE_DIR}/resource_binding/vulkan/ShaderBinding.cpp)
+target_link_libraries(vulkan_resource_binding PRIVATE vulkan_common)
+target_compile_definitions(vulkan_resource_binding PRIVATE SHADER_DIR="${SHADER_OUT_DIR}")
+add_dependencies(vulkan_resource_binding shaders)
+copy_glfw_dll(vulkan_resource_binding)

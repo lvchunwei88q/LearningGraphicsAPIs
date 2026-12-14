@@ -22,8 +22,14 @@ source/            被编译的代码都在这里（CMake 变量 SOURCE_DIR）
     VkCheck.h            VK_CHECK 宏：VkResult 失败抛异常（和 HR() 对称）
   d3d12_min_triangle/main.cpp   D3D12 版：只剩根签名 + PSO + 录制绘制
   vulkan_min_triangle/main.cpp Vulkan 版：只剩 VkPipelineLayout + VkPipeline + 录制绘制
+  resource_binding/          资源绑定测试（顶点缓冲 + 每帧常量 + 描述符）
+    d3d12/main.cpp              D3D12 版：只管 PSO、命令列表、主循环
+    d3d12/ShaderBinding.h/.cpp  D3D12 版：根签名、顶点/常量缓冲、CBV 描述符堆、Bind()
+    vulkan/main.cpp             Vulkan 版：只管 VkPipeline、命令录制、主循环
+    vulkan/ShaderBinding.h/.cpp Vulkan 版：set layout、pipeline layout、顶点/UBO、descriptor set、Bind()
 shaders/
-  triangle.hlsl      唯一一份着色器源码，dxc 编两次
+  triangle.hlsl        最小三角形的着色器，dxc 编两次（DXIL / SPIR-V）
+  resource_binding.hlsl 资源绑定测试的着色器（VSInput + b0 + b1）
 ```
 
 分界线是"建完还画不了东西"的部分：设备、交换链、RTV/Framebuffer、同步对象都进了 `common/<backend>/`，
@@ -57,8 +63,9 @@ cmake --build --preset release
 ```
 out/debug/bin/d3d12_min_triangle.exe              # Debug
 out/debug/bin/vulkan_min_triangle.exe
-out/release/bin/d3d12_min_triangle.exe            # Release
-out/release/bin/vulkan_min_triangle.exe
+out/debug/bin/d3d12_resource_binding.exe
+out/debug/bin/vulkan_resource_binding.exe
+out/release/bin/...                              # Release 同名
 ```
 
 `out/debug/compile_commands.json` 就是给 clice / clangd 的。因为构建树不在它们默认找的
@@ -74,6 +81,8 @@ out/release/bin/vulkan_min_triangle.exe
 ```powershell
 .\out\debug\bin\d3d12_min_triangle.exe
 .\out\debug\bin\vulkan_min_triangle.exe
+.\out\debug\bin\d3d12_resource_binding.exe
+.\out\debug\bin\vulkan_resource_binding.exe
 .\out\debug\bin\vulkan_min_triangle.exe --frames 120   # 渲染 120 帧后自动退出，方便脚本验证
 ```
 
@@ -128,6 +137,34 @@ Vulkan 交换链优先选 `B8G8R8A8_UNORM` 而不是 `_SRGB`。sRGB 交换链会
 | 开始一帧 | `BeginFrame()` → 帧槽下标（等 fence + 重置分配器） | `BeginFrame()` → `Frame{frameIndex, imageIndex, cmd}`（等 fence + 取图像 + 重置命令缓冲） |
 | 结束一帧 | `EndFrame(slot, cmdList)`（执行 + Present + 记 fence） | `EndFrame(frame)`（提交 + 呈现） |
 | 销毁前 | `WaitForGpu()` | `WaitIdle()` |
+
+## 资源绑定测试（resource_binding）
+
+最小三角形故意绕开了"资源"：顶点在着色器里现算，常量一个也没有。这个 demo 把那部分补上，
+用来对照两套 API 的**资源入口**到底怎么对应：
+
+| 想干的事 | D3D12 | Vulkan |
+| --- | --- | --- |
+| 声明资源入口 | 根签名（`ID3D12RootSignature`） | pipeline layout（`VkPipelineLayout`）+ descriptor set layout |
+| 每帧变的小数据（offset/scale，16 字节） | 根常量 `D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS`，`SetGraphicsRoot32BitConstants(0, 4, ...)` | push constant，`vkCmdPushConstants(...)` |
+| 常规常量缓冲（tint） | 描述符表 + 描述符堆里的一个 CBV，`SetGraphicsRootDescriptorTable(1, ...)` | descriptor set，`binding = 1` 的 `UNIFORM_BUFFER`，`vkCmdBindDescriptorSets(...)` |
+| 顶点数据 | `IASetVertexBuffers` + PSO 里的 `D3D12_INPUT_ELEMENT_DESC` | `vkCmdBindVertexBuffers` + `VkVertexInputBinding/AttributeDescription` |
+| CPU 写、GPU 读 | `D3D12_HEAP_TYPE_UPLOAD` + `Map` 持久映射 | `HOST_VISIBLE | HOST_COHERENT` + `vkMapMemory` 持久映射 |
+
+几个容易踩的点，代码里都留了注释：
+
+- `register(b1)` 会被 dxc 直接映射成 SPIR-V 的 `binding = 1`，所以 Vulkan 侧的 descriptor 用 binding 1 就对上，
+  不用 `-fvk-bind-register`。
+- push constant 是 Vulkan 独有概念，着色器里靠构建宏 `SPIRV_PUSH_CONSTANTS` 分支：
+  编 SPIR-V 那趟加 `-DSPIRV_PUSH_CONSTANTS=1`，把常量块标成 `[[vk::push_constant]]`；DXIL 那趟不加。
+- D3D12 想用描述符表，根参数类型必须是 `DESCRIPTOR_TABLE` + `DESCRIPTOR_RANGE`
+  （写成 `TYPE_CBV` 就只能配 `SetGraphicsRootConstantBufferView`，没法用表）；
+  而且描述符堆必须带 `D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE`，否则绑了也读不到。
+- Vulkan 的 uniform buffer 要 `vkGetBufferMemoryRequirements` 再 `FindMemoryType` 挑内存类型，
+  不能凭空指定。
+- 三角形本来会铺满窗口，这里靠常量里的 `scale`（约 0.38，带轻微呼吸）缩成一小块，
+  再用 `offset` 让它缓慢漂移 —— **画面在动就说明常量每帧真的被读到了**，
+  顶点颜色则来自顶点缓冲。这两点是这个 demo 想验证的东西。
 
 ## 依赖
 
