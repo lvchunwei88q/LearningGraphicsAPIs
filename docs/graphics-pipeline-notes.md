@@ -20,35 +20,47 @@ vulkan_demo/main.cpp Vulkan 版
 
 ## 构建
 
+生成器是 **Ninja**（单配置），不是 MSBuild。原因：`CMAKE_EXPORT_COMPILE_COMMANDS`
+只有 Makefile / Ninja 生成器支持，而且单配置下同一个源文件在 `compile_commands.json`
+里只有一条 Debug 条目，语言服务器不会误选成 Release 的编译选项。
+
 ```powershell
-cmake --preset vs2026
-cmake --build --preset debug
+.\build.bat                 # 一键：找 VS、vcvars64、configure + build（Debug）
+.\build.bat release         # Release
+.\build.bat clean           # 清掉 build/ 和 build-release/ 再重建
 ```
 
-等价的手写命令：
+手写命令（需要在 x64 Developer Command Prompt 里）：
 
 ```powershell
-cmake -S . -B build -G "Visual Studio 18 2026" -A x64
-cmake --build build --config Debug
+cmake --preset debug            # -> build/
+cmake --build --preset debug
+
+cmake --preset release          # -> build-release/
+cmake --build --preset release
 ```
 
 产物：
 
 ```
-build/bin/Debug/d3d12_demo.exe
-build/bin/Debug/vulkan_demo.exe
+build/bin/d3d12_demo.exe              # Debug
+build/bin/vulkan_demo.exe
+build-release/bin/d3d12_demo.exe      # Release
+build-release/bin/vulkan_demo.exe
 ```
 
-仓库里不保存 `.sln` / `.vcxproj`：它们由 CMake 生成在 `build/` 下，已在 `.gitignore` 排除。
-需要 VS 断点调试时打开 `build/LearningGraphicsAPIs.sln`，但**不要**在里面改属性，
-改完下次 configure 会被覆盖 —— 要改就改 `CMakeLists.txt`。
+`build/compile_commands.json` 就是给 clice / clangd 的；Release 的在 `build-release/`。
+
+仓库里不保存 `.sln` / `.vcxproj`：它们本来也只是生成产物，已在 `.gitignore` 排除。
+要单步调试就在 VS 里「打开文件夹」打开仓库根目录（读 `CMakePresets.json`），
+**不要**去手改生成的项目属性 —— 要改就改 `CMakeLists.txt`。
 
 运行：
 
 ```powershell
-.\build\bin\Debug\d3d12_demo.exe
-.\build\bin\Debug\vulkan_demo.exe
-.\build\bin\Debug\vulkan_demo.exe --frames 120   # 渲染 120 帧后自动退出，方便脚本验证
+.\build\bin\d3d12_demo.exe
+.\build\bin\vulkan_demo.exe
+.\build\bin\vulkan_demo.exe --frames 120   # 渲染 120 帧后自动退出，方便脚本验证
 ```
 
 ESC 或关闭窗口退出。

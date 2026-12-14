@@ -7,17 +7,25 @@
   },
   "configurePresets": [
     {
-      "name": "vs2026",
-      "displayName": "Visual Studio 2026 (x64, Debug/Release)",
-      "description": "生成 build/ 下的 .sln 与两个 demo 工程，供 VS 打开或命令行编译",
-      "generator": "Visual Studio 18 2026",
-      "architecture": {
-        "value": "x64",
-        "strategy": "set"
-      },
+      "name": "debug",
+      "displayName": "Ninja x64 Debug",
+      "description": "build/ 下生成 build/compile_commands.json，给 clice / clangd 用",
+      "generator": "Ninja",
       "binaryDir": "${sourceDir}/build",
       "cacheVariables": {
-        "CMAKE_CONFIGURATION_TYPES": "Debug;Release"
+        "CMAKE_BUILD_TYPE": "Debug",
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON"
+      }
+    },
+    {
+      "name": "release",
+      "displayName": "Ninja x64 Release",
+      "description": "单独一个 build-release/ 目录，避免和 Debug 抢同一份 cache",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build-release",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON"
       }
     }
   ],
@@ -25,14 +33,12 @@
     {
       "name": "debug",
       "displayName": "Debug",
-      "configurePreset": "vs2026",
-      "configuration": "Debug"
+      "configurePreset": "debug"
     },
     {
       "name": "release",
       "displayName": "Release",
-      "configurePreset": "vs2026",
-      "configuration": "Release"
+      "configurePreset": "release"
     }
   ]
 }

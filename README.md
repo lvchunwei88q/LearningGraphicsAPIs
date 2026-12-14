@@ -23,6 +23,7 @@
 - Visual Studio 2026（含 MSVC v145 与 Windows SDK）
 - Vulkan SDK 1.4.x，设置 `VULKAN_SDK` 环境变量（构建时要用里面的 `dxc.exe`）
 - CMake 3.25+
+- Ninja（VS 安装时会自带一份，`build.bat` 会自动找到）
 - 显卡驱动支持 D3D12 与 Vulkan 1.1+
 
 第三方库（GLFW、volk）已经放在 `ThirdParty/` 里，configure 和构建**全程不需要联网**：
@@ -36,56 +37,73 @@
 
 ## 构建
 
-最省事的方式是根目录的 `build.bat`（自动定位 VS、默认编 Debug）：
+最省事的方式是根目录的 `build.bat`（自动定位 VS、调 vcvars64、默认编 Debug）：
 
 ```powershell
 .\build.bat              # Debug
 .\build.bat release      # Release
-.\build.bat clean        # 删掉 build/ 从零重建（默认 Debug）
+.\build.bat clean        # 删掉 build/ 与 build-release/ 从零重建（默认 Debug）
 .\build.bat clean release
 ```
 
-等价的手动命令：
+等价的手动命令（需要先在一个 **x64 Developer Command Prompt** 里，或用 `build.bat`）：
 
 ```powershell
-cmake --preset vs2026          # 配置，产物在 build/
-cmake --build --preset debug   # 或 --preset release
+cmake --preset debug           # 配置 Debug，产物在 build/
+cmake --build --preset debug
+
+cmake --preset release         # 配置 Release，产物在 build-release/
+cmake --build --preset release
 ```
 
-也可以不用 preset：
-
-```powershell
-cmake -S . -B build -G "Visual Studio 18 2026" -A x64
-cmake --build build --config Debug
-```
+用的是 **Ninja** 生成器（不是 MSBuild）。这样 `compile_commands.json` 才能导出，
+而且每个源文件只有一条 Debug 条目，语言服务器不会选到 Release 的编译选项。
+Debug 和 Release 是两个独立目录，互不覆盖 cache。
 
 产物：
 
 ```
-build/bin/Debug/d3d12_demo.exe
-build/bin/Debug/vulkan_demo.exe
+build/bin/d3d12_demo.exe           # Debug
+build/bin/vulkan_demo.exe
+build-release/bin/d3d12_demo.exe   # Release
+build-release/bin/vulkan_demo.exe
 ```
-
-需要单步调试时，直接打开 `build/LearningGraphicsAPIs.sln`（CMake 自动生成，**不要手改**）。
 
 ## 运行
 
 ```powershell
-.\build\bin\Debug\d3d12_demo.exe
-.\build\bin\Debug\vulkan_demo.exe
+.\build\bin\d3d12_demo.exe
+.\build\bin\vulkan_demo.exe
 
-.\build\bin\Debug\vulkan_demo.exe --frames 120   # 跑 120 帧后自动退出，便于脚本验证
+.\build\bin\vulkan_demo.exe --frames 120   # 跑 120 帧后自动退出，便于脚本验证
 ```
 
 ESC 或关闭窗口退出。
 
+## 语言服务器（clice / clangd）
+
+Debug 配置会生成 `build/compile_commands.json`（`CMAKE_EXPORT_COMPILE_COMMANDS=ON`）。
+`build/` 是 clangd 的默认查找位置，clice 一般不用额外配置就能发现；
+如果它要求手填路径，填这个：
+
+```
+E:\git_project\LearningGraphicsAPIs\build\compile_commands.json
+```
+
+Release 构建对应 `build-release/compile_commands.json`，一般不需要给编辑器用。
+
+在 VS 里想单步调试时，用「打开文件夹」方式打开仓库根目录（VS 会读取 `CMakePresets.json`），
+不需要 `.sln`。
+
 ## 注意
 
-- 仓库里**不保存任何 VS 工程文件**（`.sln` / `.vcxproj` 都是 CMake 生成的产物，已在 `.gitignore` 中排除）。
+- 仓库里**不保存任何 VS 工程文件**（`.sln` / `.vcxproj` 都是生成产物，已在 `.gitignore` 中排除）。
   要改配置请改 `CMakeLists.txt`。
 - GLFW 用的是 DLL 版本，`glfw3.dll` 必须和 exe 在同一个目录（CMake 已自动复制）。
   官方只提供一种 CRT 配置（`/MD`）的库，Debug 配置去链静态版会触发 `LNK4098`，所以走 DLL。
 - 窗口固定 1280×720 不可缩放，暂时没有做交换链重建。
+- `compile_commands.json` 由 Ninja / Makefile 生成器产出，Visual Studio 生成器**不支持**这项，
+  所以不要随手 `-G "Visual Studio ..."` 重新配置，否则它不会更新。
 
 ## License
 

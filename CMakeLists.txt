@@ -4,6 +4,10 @@ project(LearningGraphicsAPIs LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+# 导出 compile_commands.json 给 clice / clangd 这类语言服务器用
+# 注意：只有 Makefile / Ninja 生成器支持，Visual Studio 生成器会忽略这一项
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
 # 源码是 UTF-8（含中文注释），不告诉 MSVC 的话在 GBK 代码页下会乱码报错
 if (MSVC)
     add_compile_options(/utf-8)
