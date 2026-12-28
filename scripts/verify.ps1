@@ -77,6 +77,7 @@ param(
     [switch] $SkipBuild,
     [ValidateSet('debug', 'release')]
     [string] $Config = 'debug',
+    [string] $BuildTag = '',
     [string[]] $Expect = @(),
     [switch] $SkipPixel,
     [int]    $PixelFrames = 30,
@@ -92,7 +93,15 @@ $ErrorActionPreference = 'Stop'
 # --- Layout -----------------------------------------------------------------------
 # Everything is derived from the script location so the gate works from any cwd.
 $repoRoot  = Split-Path -Parent $PSScriptRoot
-$buildDir  = Join-Path $repoRoot (Join-Path 'out' $Config)
+# A build tag moves the whole gate into out/<tag>/<config>, so a run cannot be disturbed
+# by somebody else rebuilding the shared out/<config> tree (that failure mode showed up
+# twice: binaries vanish between discovery and launch, and a build reports OK with an
+# empty bin folder because another clean deleted the files mid-flight).
+if ($BuildTag) {
+    $buildDir = Join-Path $repoRoot (Join-Path 'out' (Join-Path $BuildTag $Config))
+} else {
+    $buildDir = Join-Path $repoRoot (Join-Path 'out' $Config)
+}
 $binDir    = Join-Path $buildDir 'bin'
 $logDir    = Join-Path $buildDir 'verify-logs'
 $whitelist = Join-Path $PSScriptRoot 'known-warnings.txt'
@@ -131,10 +140,11 @@ $buildStart = Get-Date   # used below to prove that the binaries really were reb
 if ($SkipBuild) {
     Write-Header "Build: skipped (-SkipBuild), reusing $binDir"
 } else {
-    Write-Header "Build: build.bat clean ($Config)"
+    Write-Header ("Build: build.bat clean ({0}{1})" -f $Config, $(if ($BuildTag) { ', tag ' + $BuildTag } else { '' }))
     $buildLog = Join-Path $env:TEMP ("verify-build-{0}.log" -f $PID)
     $buildArgs = @('/c', 'build.bat', 'clean')
     if ($Config -eq 'release') { $buildArgs += 'release' }
+    if ($BuildTag) { $buildArgs += $BuildTag }
 
     # Run build.bat through cmd.exe and let PowerShell wait for the exit code. Two
     # notes:
@@ -237,9 +247,24 @@ if ($buildOk) {
                 Write-Host "    $($exe.BaseName): binary disappeared before launch - someone else is building in $buildDir" -ForegroundColor Yellow
                 continue
             }
-            $proc = Start-Process -FilePath $exe.FullName -ArgumentList '--frames', $Frames `
-                -WorkingDirectory $exe.DirectoryName -PassThru -NoNewWindow `
-                -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+            try {
+                $proc = Start-Process -FilePath $exe.FullName -ArgumentList '--frames', $Frames `
+                    -WorkingDirectory $exe.DirectoryName -PassThru -NoNewWindow `
+                    -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+            } catch {
+                # Even the existence check above races with a concurrent clean; a throw here
+                # would abort the whole run and hide which target was affected.
+                $results += [pscustomobject]@{
+                    Target      = $exe.BaseName
+                    ExitCode    = '-'
+                    Errors      = '-'
+                    BadWarnings = '-'
+                    Result      = 'FAIL'
+                    Note        = 'could not start: ' + $_.Exception.Message
+                }
+                Write-Host "    $($exe.BaseName): could not start - $($_.Exception.Message)" -ForegroundColor Yellow
+                continue
+            }
             $finished = $proc.WaitForExit($TimeoutSec * 1000)
             $timer.Stop()
             if (-not $finished) {

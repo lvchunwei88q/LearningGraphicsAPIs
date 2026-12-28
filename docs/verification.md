@@ -72,6 +72,10 @@ pwsh scripts/verify.ps1 -SkipBuild -SkipPixel
 # Compare a different animation phase, or tighten/loosen the pixel rule
 pwsh scripts/verify.ps1 -SkipBuild -FreezeTime 1.15 -PixelTolerance 4 -PixelMaxDiffPct 0.1
 
+# Isolated build directory (see "Isolated build directories" below)
+pwsh scripts/verify.ps1 -BuildTag orion
+cmd /c build.bat clean orion
+
 # Compare two captures by hand (same output and exit code as the gate uses)
 pwsh scripts/compare-ppm.ps1 -Reference out/debug/verify-pixels/depth_test.d3d12.ppm `
                              -Candidate out/debug/verify-pixels/depth_test.vulkan.ppm
@@ -261,6 +265,36 @@ Capture cost, same commit (`--frames 120 --self-test --screenshot <abs.ppm>`): D
 Vulkan 2.9 s. Before T10 the Vulkan capture path copied the back buffer every frame and the
 same run took 61.8 s (~0.5 s/frame); the copy now happens only on the final frame, so
 screenshot runs are no longer something to avoid.
+
+## Isolated build directories (`build.bat <tag>`)
+
+`out/<config>` is a shared tree: two people running `build.bat clean` at the same time
+delete each other's binaries, and the gate then reports a mixture of real failures and
+"binary disappeared" rows. Both failure modes were observed on this repository, so the
+build script accepts an optional tag:
+
+| Command | Output directory |
+| --- | --- |
+| `build.bat`, `build.bat clean` | `out/debug` |
+| `build.bat release` | `out/release` |
+| `build.bat clean orion` | `out/orion/debug` |
+| `build.bat release orion` | `out/orion/release` |
+
+`pwsh scripts/verify.ps1 -BuildTag orion` passes the tag through and looks for the demos
+in `out/orion/debug/bin`, so one person can keep a private build tree and run the gate
+while others rebuild the default one. Two related rules make that safe:
+
+- `clean` removes **only** the configuration being built (`out/debug` or
+  `out/<tag>/<config>`), never all of `out/`; wiping everything also wiped every tagged
+  tree, which is exactly how a private build folder used to disappear mid-run.
+- A successful build must have produced at least one executable. An empty
+  `out/<config>/bin` makes `build.bat` print `[build] FAILED (no executable produced)`
+  and return non-zero instead of `Build OK`.
+
+Known limitation: every configuration still copies `compile_commands.json` to the
+repository root (the copy is a CMake target, not part of `build.bat`), so parallel
+configurations overwrite each other's copy. It only affects `clice`/`clangd`, not the
+build or the gate.
 
 ## Extending the gate
 
