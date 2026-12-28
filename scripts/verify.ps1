@@ -222,6 +222,21 @@ if ($buildOk) {
             Remove-Item -LiteralPath $stdout, $stderr -ErrorAction SilentlyContinue
 
             $timer = [System.Diagnostics.Stopwatch]::StartNew()
+            # out/<config> is a shared build tree: a second person running build.bat clean
+            # at the same time deletes the binaries this loop just discovered. Say that out
+            # loud instead of letting Start-Process throw an unhelpful "file not found".
+            if (-not (Test-Path -LiteralPath $exe.FullName)) {
+                $results += [pscustomobject]@{
+                    Target      = $exe.BaseName
+                    ExitCode    = '-'
+                    Errors      = '-'
+                    BadWarnings = '-'
+                    Result      = 'FAIL'
+                    Note        = 'binary disappeared before launch (concurrent build in the same out tree?)'
+                }
+                Write-Host "    $($exe.BaseName): binary disappeared before launch - someone else is building in $buildDir" -ForegroundColor Yellow
+                continue
+            }
             $proc = Start-Process -FilePath $exe.FullName -ArgumentList '--frames', $Frames `
                 -WorkingDirectory $exe.DirectoryName -PassThru -NoNewWindow `
                 -RedirectStandardOutput $stdout -RedirectStandardError $stderr
@@ -329,6 +344,10 @@ if ($buildOk) {
                     $target = Join-Path $pixelDir ($name + '.' + $backend + '.ppm')
                     $log    = Join-Path $pixelDir ($name + '.' + $backend + '.log')
                     Remove-Item -LiteralPath $target, $log -ErrorAction SilentlyContinue
+                    if (-not (Test-Path -LiteralPath $exe.FullName)) {
+                        $runNote += "$backend binary missing (concurrent build?)"
+                        continue
+                    }
                     # Absolute screenshot path: the demos resolve --screenshot against their
                     # own working directory, so a relative path would land next to the exe.
                     $proc = Start-Process -FilePath $exe.FullName `
