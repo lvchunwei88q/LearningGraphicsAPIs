@@ -107,14 +107,33 @@ int RunDemo(int argc, char** argv, const char* title) {
         // Declaration order matters for exception safety: window -> context -> demo,
         // so if something throws, the demo is destroyed before the context and the
         // context before the window (Vulkan's surface/destroy order depends on it).
+        // A demo may opt into a resizable window by declaring `static constexpr bool kResizableWindow = true;`
+        // (resize_swapchain_rebuild does). All other examples keep the fixed-size window.
+        constexpr bool kWindowResizable = [] {
+            if constexpr (requires { Demo::kResizableWindow; }) {
+                return Demo::kResizableWindow;
+            } else {
+                return false;
+            }
+        }();
         Window window;
-        window.Create(kWindowWidth, kWindowHeight, title);
+        window.Create(kWindowWidth, kWindowHeight, title, kWindowResizable);
 
         Context context;
         context.Init(window); // both backends accept Window& now
 
         Demo demo;
         demo.Init(context);
+
+        // Optional resize-test configuration hook (only resize_swapchain_rebuild implements it):
+        // lets DemoRunner pass the parsed --resize-test / --resize-out-dir / --screenshot options to
+        // the demo without changing the three-method contract every other demo implements.
+        if constexpr (requires(Demo& d) {
+                          d.ConfigureResizeTest(true, std::string(), std::string());
+                      }) {
+            demo.ConfigureResizeTest(options.resizeTest, options.resizeOutDir,
+                                     options.screenshotPath);
+        }
 
         // --screenshot / --self-test need a CPU-readable copy of the last frame.
         // RequestCapture() is armed inside the loop, and ONLY on the frame that turns out to be the
@@ -143,6 +162,19 @@ int RunDemo(int argc, char** argv, const char* title) {
         while (!ShouldQuit(options, rendered, window)) {
             window.PollEvents();
 
+            // Deliver committed WM_SIZE/WM_EXITSIZEMOVE resize requests (resizable demos only).
+            // demo.Resize(context, width, height) is the same entry point the --resize-test script
+            // calls internally, so manual dragging and the automated test take one code path.
+            if constexpr (requires(Demo& d, Context& c, int w, int h) {
+                              d.Resize(c, w, h);
+                          }) {
+                int resizeWidth = 0;
+                int resizeHeight = 0;
+                while (window.ConsumeResizeRequest(resizeWidth, resizeHeight)) {
+                    demo.Resize(context, resizeWidth, resizeHeight);
+                }
+            }
+
             // This frame is the last one the loop will execute when either the --frames limit is
             // reached with it (rendered + 1 == frames) or the window got its close request (close
             // button / ESC) during PollEvents above. Arm capture for it alone; every earlier frame
@@ -168,6 +200,15 @@ int RunDemo(int argc, char** argv, const char* title) {
 
             demo.DrawFrame(context, info);
             ++rendered;
+
+            // Optional early-finish hook: --resize-test exits by itself after its last scripted
+            // size has been rendered and verified (demos without IsFinished() run until
+            // --frames / window close as before).
+            if constexpr (requires(Demo& d) { d.IsFinished(); }) {
+                if (demo.IsFinished()) {
+                    break;
+                }
+            }
         }
 
         // Uniform shutdown order for both backends: make the GPU idle first (so the demo can
@@ -186,6 +227,13 @@ int RunDemo(int argc, char** argv, const char* title) {
         LOG_INFO("Rendered %d frames in total", rendered);
 
         bool ok = true;
+        // Optional demo-level pass/fail hook: the resize demo reports whether every scripted size
+        // passed its own readback self-test; a failure turns into a non-zero exit code.
+        if constexpr (requires(Demo& d) { d.ExitOk(); }) {
+            if (!demo.ExitOk()) {
+                ok = false;
+            }
+        }
         if (needCapture) {
             if constexpr (requires(Context& c, std::vector<std::uint8_t>& pixels,
                                    std::uint32_t& w, std::uint32_t& h) {

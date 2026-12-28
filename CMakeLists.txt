@@ -176,12 +176,15 @@ target_link_libraries(vulkan_common PUBLIC common volk)
 #    SHADER_SET + HLSL; add_shader_set / add_compute_shader_set are called for whichever pair(s)
 #    are present. (compute_shader uses COMPUTE_SHADER_SET with the shared render_to_texture_present
 #    VS/PS compiled earlier, so it registers only its .cs set here.)
+#    A demo that REUSES another demo's shader outputs unchanged (e.g. resize_swapchain_rebuild loads
+#    depth_test.{vs,ps}.cso) declares REUSE_SHADER_SET <name> and no SHADER_SET/HLSL: nothing new
+#    is compiled, the shared `shaders` target already builds those outputs for the owning demo.
 # ---------------------------------------------------------------------------
 set(GRAPHICS_DEMO_TARGETS "")
 
 function(add_graphics_demo DEMO)
     cmake_parse_arguments(ARG ""
-        "SHADER_SET;HLSL;EXTRA_SHADER_SET;EXTRA_HLSL;COMPUTE_SHADER_SET;COMPUTE_HLSL"
+        "SHADER_SET;HLSL;EXTRA_SHADER_SET;EXTRA_HLSL;COMPUTE_SHADER_SET;COMPUTE_HLSL;REUSE_SHADER_SET"
         "D3D12_SOURCES;VULKAN_SOURCES" ${ARGN})
     if (ARG_HLSL AND NOT ARG_SHADER_SET)
         message(FATAL_ERROR "add_graphics_demo(${DEMO}): HLSL requires SHADER_SET")
@@ -198,8 +201,11 @@ function(add_graphics_demo DEMO)
     if (ARG_COMPUTE_SHADER_SET AND NOT ARG_COMPUTE_HLSL)
         message(FATAL_ERROR "add_graphics_demo(${DEMO}): COMPUTE_SHADER_SET requires COMPUTE_HLSL")
     endif()
-    if (NOT ARG_SHADER_SET AND NOT ARG_COMPUTE_SHADER_SET)
-        message(FATAL_ERROR "add_graphics_demo(${DEMO}) requires SHADER_SET+HLSL and/or COMPUTE_SHADER_SET+COMPUTE_HLSL")
+    if (ARG_REUSE_SHADER_SET AND (ARG_SHADER_SET OR ARG_EXTRA_SHADER_SET OR ARG_COMPUTE_SHADER_SET))
+        message(FATAL_ERROR "add_graphics_demo(${DEMO}): REUSE_SHADER_SET cannot be combined with SHADER_SET/EXTRA_SHADER_SET/COMPUTE_SHADER_SET")
+    endif()
+    if (NOT ARG_SHADER_SET AND NOT ARG_COMPUTE_SHADER_SET AND NOT ARG_REUSE_SHADER_SET)
+        message(FATAL_ERROR "add_graphics_demo(${DEMO}) requires SHADER_SET+HLSL and/or COMPUTE_SHADER_SET+COMPUTE_HLSL (or REUSE_SHADER_SET to reuse an existing shader set)")
     endif()
     if (NOT ARG_D3D12_SOURCES OR NOT ARG_VULKAN_SOURCES)
         message(FATAL_ERROR "add_graphics_demo(${DEMO}) requires D3D12_SOURCES and VULKAN_SOURCES")
@@ -454,6 +460,39 @@ add_graphics_demo(blending_msaa
         ${SOURCE_DIR}/blending_msaa/d3d12/BlendingMsaaDemo.h
     VULKAN_SOURCES
         ${BLENDING_MSAA_VULKAN_SOURCES})
+
+# Resize + swap chain rebuild: rotating depth_test cube rendered into a resizable window. On resize
+# (WM_EXITSIZEMOVE or the scripted --resize-test) Context::Resize waits for the GPU, releases the
+# RTV heap/back buffers, calls ResizeBuffers, re-fetches the back buffers/recreates RTVs; the demo
+# rebuilds its D32_FLOAT depth buffer + DSV and uses the new size for viewport/scissor/projection.
+# The PSO and shaders are size-independent: it REUSES the existing depth_test shader outputs
+# (SHADER_DIR/depth_test.{vs,ps}.cso) unchanged, so no new shader set is compiled (REUSE_SHADER_SET).
+# The Vulkan sources live in source/resize_swapchain_rebuild/vulkan/*. Same placeholder pattern as
+# the other demos: until that directory has its main.cpp, a generated stub keeps
+# vulkan_resize_swapchain_rebuild linkable; a re-configure (build.bat) swaps in the real sources.
+set(RESIZE_SWAPCHAIN_VULKAN_SOURCES "")
+if (EXISTS ${SOURCE_DIR}/resize_swapchain_rebuild/vulkan/main.cpp)
+    file(GLOB RESIZE_SWAPCHAIN_VULKAN_SOURCES CONFIGURE_DEPENDS
+        ${SOURCE_DIR}/resize_swapchain_rebuild/vulkan/*.cpp
+        ${SOURCE_DIR}/resize_swapchain_rebuild/vulkan/*.h)
+else()
+    set(RESIZE_SWAPCHAIN_VULKAN_PLACEHOLDER ${CMAKE_BINARY_DIR}/generated/resize_swapchain_rebuild_vulkan_placeholder.cpp)
+    file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/generated)
+    # Generated into the build tree only; never committed and never copied to source/.
+    file(WRITE ${RESIZE_SWAPCHAIN_VULKAN_PLACEHOLDER}
+        "// Generated placeholder from CMakeLists.txt: source/resize_swapchain_rebuild/vulkan/main.cpp is not present yet.\n"
+        "// It only exists so the vulkan_resize_swapchain_rebuild target links while the Vulkan demo is in progress.\n"
+        "int main() { return 0; }\n")
+    set(RESIZE_SWAPCHAIN_VULKAN_SOURCES ${RESIZE_SWAPCHAIN_VULKAN_PLACEHOLDER})
+endif()
+add_graphics_demo(resize_swapchain_rebuild
+    REUSE_SHADER_SET depth_test
+    D3D12_SOURCES
+        ${SOURCE_DIR}/resize_swapchain_rebuild/d3d12/main.cpp
+        ${SOURCE_DIR}/resize_swapchain_rebuild/d3d12/ResizeSwapchainResources.h
+        ${SOURCE_DIR}/resize_swapchain_rebuild/d3d12/ResizeSwapchainDemo.h
+    VULKAN_SOURCES
+        ${RESIZE_SWAPCHAIN_VULKAN_SOURCES})
 
 # Build all HLSL outputs first; every demo executable depends on this target.
 add_custom_target(shaders DEPENDS ${SHADER_OUTPUTS})

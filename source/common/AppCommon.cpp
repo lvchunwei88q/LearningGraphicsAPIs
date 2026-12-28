@@ -25,6 +25,12 @@ AppOptions ParseCommandLine(int argc, char** argv) {
         } else if (std::strcmp(arg, "--freeze-time") == 0 && i + 1 < argc) {
             options.freezeTime = static_cast<float>(std::atof(argv[++i]));
             options.hasFreezeTime = true;
+        } else if (std::strcmp(arg, "--resize-test") == 0) {
+            options.resizeTest = true;
+        } else if (std::strncmp(arg, "--resize-out-dir=", 17) == 0) {
+            options.resizeOutDir = arg + 17;
+        } else if (std::strcmp(arg, "--resize-out-dir") == 0 && i + 1 < argc) {
+            options.resizeOutDir = argv[++i];
         }
     }
     return options;

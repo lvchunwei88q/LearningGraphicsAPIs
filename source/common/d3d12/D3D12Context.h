@@ -68,6 +68,10 @@ public:
     // RequestCapture() arms capture for every following frame; the readback happens inside EndFrame,
     // after the demo's commands and BEFORE Present (a FLIP_DISCARD back buffer is undefined once presented).
     void RequestCapture() { m_captureRequested = true; }
+    // Cancels a pending one-frame capture request without touching the last captured image.
+    // (RequestCapture stays armed until cancelled; the resize demo captures per size and cancels
+    // between sizes so intermediate frames are not read back.)
+    void CancelCaptureRequest() { m_captureRequested = false; }
     // Returns the most recently captured frame; false if nothing has been captured yet.
     bool CaptureBackBuffer(std::vector<std::uint8_t>& rgba, std::uint32_t& width,
                            std::uint32_t& height) const;
@@ -77,6 +81,22 @@ public:
     UINT BeginFrame();
     // Execute the command list + optional capture + Present + record the fence value for the next BeginFrame to wait on
     void EndFrame(UINT slot, ID3D12GraphicsCommandList* cmdList);
+    // ---- Swap chain resize (resize_swapchain_rebuild demo) ----
+    // Rebuilds every swap-chain-dependent resource of the context for a new client size:
+    //   1. width == 0 || height == 0 (minimized): return false, rebuild NOTHING;
+    //   2. WaitForGpu(): in-flight command lists may still reference the old back buffers, and
+    //      ResizeBuffers fails with DXGI_ERROR_INVALID_CALL while any reference remains;
+    //   3. release capture readback resources (sized for the old back buffer), the RTV heap and
+    //      the old back buffer references;
+    //   4. ResizeBuffers(0, width, height, DXGI_FORMAT_UNKNOWN, 0) — BufferCount=0 keeps the
+    //      existing count (kFramesInFlight), Format=UNKNOWN keeps the existing format, flags=0
+    //      keeps the creation flags (the swap chain was created with no special flags);
+    //   5. re-fetch the back buffers, recreate the RTV heap/descriptors, update m_width/m_height.
+    // Returns true when the swap chain was rebuilt. The caller (demo.Resize) must also rebuild its
+    // own size-dependent resources (depth buffer/DSV) and use the new Width()/Height() for
+    // viewport/scissor/projection.
+    bool Resize(UINT width, UINT height);
+
     // Call this once before destroying any GPU resource
     void WaitForGpu();
 

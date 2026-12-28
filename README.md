@@ -4,7 +4,7 @@ A minimal, runnable side-by-side study of **Direct3D 12** and **Vulkan**: one sh
 Every topic is a pair of demos — `d3d12_<demo>` and `vulkan_<demo>` — that do the same thing from the
 same HLSL and the same command line, so the two APIs can be read line for line. The set currently
 covers the minimal triangle, resource binding, depth testing, texture sampling, instancing,
-render-to-texture, a compute-shader pass, and (in progress) blending with MSAA.
+render-to-texture, a compute-shader pass, blending with MSAA, and swap-chain resizing.
 
 ## Contents
 
@@ -26,7 +26,8 @@ in progress.
 | `source/render_to_texture/` | [render_to_texture.md](docs/render_to_texture.md) | Render-to-texture: pass 1 draws the cube into an offscreen RGBA8_UNORM texture with its own D32_FLOAT depth, pass 2 presents it with a `SV_VertexID` fullscreen triangle sampling the offscreen SRV (render-target -> shader-resource -> render-target barriers / `initialLayout`-`finalLayout`) — **D3D12 + Vulkan** |
 | `source/compute_shader/` | [compute_shader.md](docs/compute_shader.md) | Compute shader: `compute_plasma.hlsl` (`[numthreads(8,8,1)]`, `Dispatch` / `vkCmdDispatch` 160x90x1) fills an RGBA8_UNORM UAV/storage-image with animated plasma + coordinate rulers, then the unmodified `render_to_texture_present.hlsl` samples it as an SRV (UAV -> shader-resource -> UAV barriers) — **D3D12 + Vulkan** |
 | `source/blending_msaa/` | page not written yet | Blending + MSAA: opaque rotating cube (blend OFF, depth write ALL) then 5 semi-transparent view-aligned quads drawn far->near (SRC_ALPHA/INV_SRC_ALPHA + ADD, depth write ZERO, shared `blending_msaa.hlsl`), all rendered into 4x MSAA RGBA8_UNORM + D32_FLOAT targets and resolved to the single-sampled back buffer (ResolveSubresource with explicit barriers) — **D3D12 done, Vulkan still a placeholder** |
-| `shaders/` | each demo page | HLSL sources built with `dxc` twice: `triangle.hlsl`, `resource_binding.hlsl`, `depth_test.hlsl`, `texture_sampling.hlsl`, `instancing.hlsl`, `render_to_texture_scene.hlsl` + `render_to_texture_present.hlsl`, `compute_plasma.hlsl`, `blending_msaa.hlsl` (DXIL for D3D12, SPIR-V for Vulkan) |
+| `source/resize_swapchain_rebuild/` | page not written yet | Swap-chain resize: resizable window (`WM_ENTERSIZEMOVE` defers, `WM_SIZE` remembers, `WM_EXITSIZEMOVE` commits once; minimized 0x0 skipped); `Resize()` waits for the GPU, releases RTVs + back buffers, calls `ResizeBuffers(0, w, h, DXGI_FORMAT_UNKNOWN, 0)`, rebuilds RTVs and the D32_FLOAT depth/DSV, then updates viewport/scissor/projection; PSO, root signature and shaders are reused from `depth_test.hlsl` unchanged. `--resize-test` scripts 1280x720 -> 960x540 -> 1600x900 -> 1280x720 (10 frames each) with per-size back-buffer capture/self-test; `--resize-out-dir <dir>` saves one PPM per size — **D3D12 done, Vulkan still a placeholder** |
+| `shaders/` | each demo page | HLSL sources built with `dxc` twice: `triangle.hlsl`, `resource_binding.hlsl`, `depth_test.hlsl`, `texture_sampling.hlsl`, `instancing.hlsl`, `render_to_texture_scene.hlsl` + `render_to_texture_present.hlsl`, `compute_plasma.hlsl`, `blending_msaa.hlsl` (DXIL for D3D12, SPIR-V for Vulkan); `resize_swapchain_rebuild` reuses `depth_test.hlsl` |
 | `ThirdParty/` | — | Local third-party libraries (prebuilt GLFW binaries + volk sources), each with its own LICENSE |
 | `VERSION` | — | Version number computed by `vcalc` from git history, read at CMake configure time |
 | `docs/` | [verification.md](docs/verification.md) | Design notes, how the two APIs map to each other, per-demo pages, and the regression/pixel-gate results |
@@ -93,7 +94,7 @@ out/release/bin/...                            # same names for Release
 out/<tag>/debug/bin/...                        # tagged build, see below
 ```
 
-`<demo>` is every demo in the Contents table — 16 executables today (8 pairs). A tagged build keeps
+`<demo>` is every demo in the Contents table — 18 executables today (9 pairs). A tagged build keeps
 its own tree (`build.bat clean orion` -> `out/orion/debug`), so two people can build at the same time
 without deleting each other's binaries; `pwsh scripts/verify.ps1 -BuildTag orion` uses the same tree.
 The default `out/debug` is unchanged.
@@ -160,7 +161,9 @@ To step through the code in VS, open the repository root with "Open Folder" (VS 
 - GLFW is used as a DLL: `glfw3.dll` must sit next to the executable (CMake copies it automatically).
   The official binaries come in only one CRT flavor (`/MD`); linking the static library from a
   Debug configuration triggers `LNK4098`, hence the DLL.
-- The window is fixed at 1280x720 and not resizable; swap chain recreation is not implemented yet.
+- The window is fixed at 1280x720 and not resizable for every demo except
+  `resize_swapchain_rebuild`, whose window is resizable and rebuilds its swap chain, RTVs and
+  size-dependent depth target (the PSO, root signature and shaders stay alive across the resize).
 - `compile_commands.json` is produced by the Ninja / Makefile generators; the Visual Studio
   generator does **not** support it, so do not reconfigure with `-G "Visual Studio ..."` or it will
   stop being updated.

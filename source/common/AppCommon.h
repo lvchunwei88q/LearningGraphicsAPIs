@@ -26,6 +26,18 @@ struct AppOptions {
     // hasFreezeTime tells 0.0 s ("--freeze-time 0") apart from the default (not frozen).
     bool hasFreezeTime = false;
     float freezeTime = 0.0f;
+
+    // --resize-test: used by resize_swapchain_rebuild. Instead of waiting for the user to drag the
+    // window border, the demo runs a scripted resize sequence (10 frames at 1280x720, resize to
+    // 960x540, 10 frames, resize to 1600x900, 10 frames, resize to 1280x720, 10 frames), driving
+    // the SAME Resize() path that WM_SIZE/WM_EXITSIZEMOVE uses, then exits by itself. Each size
+    // gets a readback self-test (and optionally a PPM screenshot, see resizeOutDir).
+    bool resizeTest = false;
+
+    // --resize-out-dir <dir>: directory for the per-size PPMs written by --resize-test. Empty means
+    // the current working directory. Files are named resize_<width>x<height>.ppm (e.g.
+    // resize_960x540.ppm). Ignored by demos that do not implement --resize-test.
+    std::string resizeOutDir;
 };
 
 // Everything a demo may want to know about the frame it is about to draw.

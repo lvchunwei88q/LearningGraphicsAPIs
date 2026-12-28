@@ -160,6 +160,101 @@ void Context::Init(common::Window& window) {
 }
 
 // ---------------------------------------------------------------------------
+// Swap chain resize: rebuild everything that depends on the client size.
+//
+// Why ResizeBuffers is not optional:
+//   The swap chain owns kFramesInFlight back buffers of a fixed pixel size. Changing only the
+//   viewport or the projection matrix would leave the old, differently sized back buffers in
+//   place: Present would scale the image to the window (blurry/stretched output), the depth
+//   buffer and RTVs would still describe the old size, and the debug layer would report
+//   mismatches between viewport/depth bounds and the render target. The back buffers themselves
+//   must be recreated by IDXGISwapChain::ResizeBuffers.
+//
+// Why WaitForGpu must come first:
+//   Frames submitted earlier may still be executing on the GPU and reference the old back
+//   buffers and RTVs. ResizeBuffers fails with DXGI_ERROR_INVALID_CALL if the application still
+//   holds references to the old back buffers, and releasing them while the GPU is reading would
+//   be a use-after-free on the GPU timeline. Waiting for the fence guarantees the GPU is idle.
+//
+// Why flags must be 0 here:
+//   ResizeBuffers requires the flags to be compatible with the flags used at creation; our swap
+//   chain was created with no flags (no ALLOW_TEARING, no FRAME_LATENCY_WAITABLE_OBJECT), so 0
+//   is the only valid value. Passing e.g. DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING here would fail.
+//
+// Failure handling: ResizeBuffers returns an HRESULT; a failure (invalid call because a
+// reference was missed, device removed, out of memory) is reported as an error via HR() and
+// aborts instead of silently keeping a half-rebuilt swap chain. Under the wait + release order
+// above, the expected result is S_OK.
+// ---------------------------------------------------------------------------
+bool Context::Resize(UINT width, UINT height) {
+    if (!m_swapChain || width == 0 || height == 0) {
+        // Minimized (0x0 client area): do not touch the swap chain at all. The last valid back
+        // buffers stay bound; the window layer remembers the pending size and calls Resize again
+        // once a real size returns.
+        LOG_INFO("[resize] zero-size request %ux%u (minimized) -> skip swap chain rebuild; keeping %ux%u",
+                 width, height, m_width, m_height);
+        return false;
+    }
+    if (width == m_width && height == m_height) {
+        LOG_INFO("[resize] request %ux%u equals current size -> nothing to rebuild", width, height);
+        return false;
+    }
+
+    // 1. GPU idle: no in-flight command list may still reference the old back buffers/RTVs.
+    WaitForGpu();
+
+    // 2. The capture readback footprint is sized for the old back buffer; drop it so the next
+    //    capture allocates one for the new size. No capture is in flight because WaitForGpu
+    //    already completed (CaptureCurrentBackBuffer waits on its own fence).
+    m_captureCmdList.Reset();
+    m_captureAllocator.Reset();
+    m_captureReadback.Reset();
+    m_capturedRgba.clear();
+    m_captureFootprint = {};
+    m_captureTotalBytes = 0;
+    m_captureWidth = 0;
+    m_captureHeight = 0;
+    m_hasCapture = false;
+    m_captureRequested = false;
+
+    // 3. Release the RTV heap first, then every reference to the old back buffers. DXGI requires
+    //    all references to be released before ResizeBuffers can succeed.
+    m_rtvHeap.Reset();
+    for (auto& buffer : m_backBuffers) {
+        buffer.Reset();
+    }
+
+    // 4. ResizeBuffers: BufferCount 0 = keep kFramesInFlight, Format UNKNOWN = keep RGBA8_UNORM,
+    //    Flags 0 = keep creation flags. The call fails if any old reference is still alive.
+    const HRESULT hr = m_swapChain->ResizeBuffers(0, width, height, DXGI_FORMAT_UNKNOWN, 0);
+    if (FAILED(hr)) {
+        LOG_ERROR("[resize] IDXGISwapChain::ResizeBuffers(0, %u, %u, UNKNOWN, 0) failed: 0x%08X",
+                  width, height, static_cast<unsigned>(hr));
+        HR(hr); // throws -> caught by DemoRunner -> ERROR log + non-zero exit code
+    }
+    m_width = width;
+    m_height = height;
+
+    // 5. Recreate the RTV heap and re-fetch the new back buffers (same steps as CreateSwapChain).
+    D3D12_DESCRIPTOR_HEAP_DESC heapDesc{};
+    heapDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
+    heapDesc.NumDescriptors = common::kFramesInFlight;
+    heapDesc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_NONE;
+    HR(m_device->CreateDescriptorHeap(&heapDesc, IID_PPV_ARGS(&m_rtvHeap)));
+    m_rtvDescriptorSize =
+        m_device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
+
+    for (UINT i = 0; i < common::kFramesInFlight; ++i) {
+        HR(m_swapChain->GetBuffer(i, IID_PPV_ARGS(&m_backBuffers[i])));
+        m_device->CreateRenderTargetView(m_backBuffers[i].Get(), nullptr, RTV(i));
+    }
+
+    LOG_INFO("[resize] back buffers now %ux%u, viewport %ux%u (RTV heap recreated, %u buffers)",
+             m_width, m_height, m_width, m_height, common::kFramesInFlight);
+    return true;
+}
+
+// ---------------------------------------------------------------------------
 // Frame capture (read back a rendered back buffer to CPU memory)
 //
 // D3D12 has no "read pixels" call; the standard path is:
