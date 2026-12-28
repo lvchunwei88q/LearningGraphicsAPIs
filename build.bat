@@ -72,11 +72,21 @@ if "%DO_CLEAN%"=="1" (
 
 echo [config] cmake --preset %PRESET%
 cmake --preset %PRESET%
-if errorlevel 1 goto :fail
+set "RC=%errorlevel%"
+if not "%RC%"=="0" goto :fail_config
 
 echo [build] %PRESET%
-cmake --build --preset %PRESET%
-if errorlevel 1 goto :fail
+rem The build output is captured into a log file and echoed back afterwards on purpose.
+rem On one run `cmake --build --preset` returned exit code 0 even though ninja had just
+rem failed the link step (LNK1104 on a locked .exe), so the exit code alone is not
+rem trusted here; the log is scanned for the failure markers ninja and the host tools
+rem print. Keeping the output in a file also means no `|` pipeline can swallow the code.
+set "BUILD_LOG=%BUILD_DIR%\build-log.txt"
+cmake --build --preset %PRESET% > "%BUILD_LOG%" 2>&1
+set "RC=%errorlevel%"
+type "%BUILD_LOG%"
+if not "%RC%"=="0" goto :fail_build
+findstr /C:"ninja: build stopped" /C:"FAILED:" /C:"fatal error LNK" /C:"error C" "%BUILD_LOG%" >nul 2>nul && goto :fail_build
 
 echo.
 echo Build OK. Run:
@@ -89,8 +99,14 @@ echo compile_commands.json: %BUILD_DIR%\compile_commands.json (+ copy at repo ro
 popd
 exit /b 0
 
-:fail
+:fail_config
 echo.
-echo Build FAILED - scroll up to the first "error".
+echo [config] FAILED (exit=%RC%) - scroll up to the first CMake error.
+popd
+exit /b 1
+
+:fail_build
+echo.
+echo [build] FAILED (exit=%RC%) - scroll up to the first "error" / "FAILED:" line.
 popd
 exit /b 1

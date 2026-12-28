@@ -14,7 +14,11 @@ gate can run unattended (CI style, no prompts, no UI interaction).
 
 1. **Build** - runs `build.bat clean` (`debug` by default, `release` with `-Config release`),
    so the binaries under test come from the current sources and not from a stale build
-   tree. The build is skipped with `-SkipBuild` when you only want to re-run the checks.
+   tree. A failing build stops the gate with a non-zero exit code (see
+   [Build script contract](#build-script-contract-t7)); after a successful build the gate
+   also checks that every executable is newer than the moment the build started, so
+   "4/4 PASS on yesterday's binaries" cannot happen. The build is skipped with
+   `-SkipBuild` when you only want to re-run the checks.
 2. **Discover targets** - enumerates every `*.exe` in `out/<config>/bin`. Nothing is
    hard coded: a demo that gets added to `CMakeLists.txt` is picked up by the next run
    with no edit here.
@@ -101,6 +105,34 @@ Both were run against the same build tree, and both exited `1`:
 | --- | --- | --- |
 | A promised demo does not exist | `pwsh scripts/verify.ps1 -SkipBuild -Expect d3d12_texture` | `d3d12_texture` reported `FAIL / missing target`, other four `PASS`, overall `VERIFY FAILED` |
 | Unexplained warning appears | whitelist temporarily emptied, `pwsh scripts/verify.ps1 -SkipBuild` | both Vulkan demos `FAIL / non-whitelisted WARN`, overall `VERIFY FAILED` |
+| Build cannot link | hold `out/debug/bin/d3d12_min_triangle.exe` open, touch one source file, run `cmd /c build.bat` | exit `1`, last line `[build] FAILED (exit=-1) - scroll up to the first "error" / "FAILED:" line.` (before T7: exit `0`, last line `Build OK. Run:`) |
+| Binaries not rebuilt | gate run where the build step touched no executable (observed with an incremental `build.bat` instead of `build.bat clean`) | all five binaries (four demos + one deliberately stale copy) reported `FAIL / binary not rebuilt (mtime ... < build start ...)`, overall `VERIFY FAILED`, exit `1` |
+
+## Build script contract (T7)
+
+**`build.bat` never reports success for a failed build, and its exit code is the build
+verdict.** Reasons this needs to be written down:
+
+- A failed link used to be swallowed. Measured case: keep `d3d12_min_triangle.exe` open
+  with a read/write/no-share handle, touch `source/min_triangle/d3d12/main.cpp` (mtime
+  only, content unchanged) so ninja has to relink, then run `cmd /c build.bat`. The log
+  contained `FAILED: [code=4294967295] bin/d3d12_min_triangle.exe`,
+  `LINK : fatal error LNK1104` and `ninja: build stopped: subcommand failed.`, yet the
+  script printed `Build OK. Run:` and returned exit code `0`. On the same scenario after
+  the fix it prints `[build] FAILED (exit=-1)` and returns `1`.
+- Two independent signals are checked now, because the exit code alone proved unreliable:
+  the captured exit code of `cmake --build --preset <preset>`, and a scan of the captured
+  build log for `ninja: build stopped`, `FAILED:`, `fatal error LNK` and `error C`. The
+  configure step has its own failure path (`[config] FAILED (exit=N)`).
+- The build output is redirected to `out/<config>/build-log.txt` and echoed afterwards
+  instead of being piped, so no pipeline can replace the exit code with the exit code of
+  the last pipe element.
+- `verify.ps1` adds the second half of the guard: after a successful build it asserts that
+  every executable it is about to test has an mtime later than the build start. Otherwise
+  the gate would happily report `4/4 PASS` on binaries from a previous run - the most
+  convincing possible lie, because every number would be real. The gate builds with
+  `build.bat clean` for exactly this reason: a clean build relinks every executable, so a
+  stale mtime always means something went wrong rather than "nothing needed rebuilding".
 
 ## Baseline -> skeleton refactor comparison (T1)
 
@@ -114,22 +146,33 @@ frame capture and migrate existing demos".
 
 | Target | Exit code (before -> after) | `[ERROR]` | `[WARN]` (before -> after) | Log lines (before -> after) | Log text |
 | --- | --- | --- | --- | --- | --- |
-| `d3d12_min_triangle` | 0 -> 0 | 0 -> 0 | 0 -> 0 | 9 -> 9 | one line changed (see below) |
-| `d3d12_resource_binding` | 0 -> 0 | 0 -> 0 | 0 -> 0 | 10 -> 10 | one line changed (see below) |
+| `d3d12_min_triangle` | 0 -> 0 | 0 -> 0 | 0 -> 0 | 9 -> 9 | frame-count line reworded, see below |
+| `d3d12_resource_binding` | 0 -> 0 | 0 -> 0 | 0 -> 0 | 10 -> 10 | frame-count line reworded, see below |
 | `vulkan_min_triangle` | 0 -> 0 | 0 -> 0 | 1 -> 1 (whitelisted) | 17 -> 17 | identical |
 | `vulkan_resource_binding` | 0 -> 0 | 0 -> 0 | 1 -> 1 (whitelisted) | 18 -> 18 | identical |
 
 Overall: 4 targets, 4 PASS, script exit code `0`; clean build 12.8 s.
 
-The single text difference is the last line of the two D3D12 demos:
+At `4082633` the only text difference was the last line of the two D3D12 demos:
+`[INFO] Rendered 120 frames in total` became `[INFO] Rendered 120 frames`, i.e. the
+refactor moved D3D12 onto the wording the Vulkan demos already used. That state was
+transient and is **not** the baseline any more (see the next section).
 
-| Target | Before the refactor | After the refactor |
+### Final wording baseline after the T6 unification
+
+`449cfcd` "Unify shutdown log lines across D3D12 and Vulkan" closed the wording gap from
+the other side: both backends now print the same two closing lines, and only the backend
+name in the teardown line differs.
+
+| Closing line | D3D12 demos | Vulkan demos |
 | --- | --- | --- |
-| `d3d12_min_triangle`, `d3d12_resource_binding` | `[INFO] Rendered 120 frames in total` | `[INFO] Rendered 120 frames` |
+| frame count | `[INFO] Rendered 120 frames in total` | `[INFO] Rendered 120 frames in total` |
+| teardown | `[INFO] D3D12 resources released` | `[INFO] Vulkan resources released` |
 
-That is a wording change only - frame count, exit path and every other line match, and the
-new text is what the Vulkan demos printed all along. Recorded here so the next comparison
-run treats it as the expected wording rather than as a new regression.
+Gate re-run on `449cfcd`: 4 targets, 4 PASS, exit code `0`, clean build 14.6 s, `[ERROR]`
+0 per target, `[WARN]` 0 / 0 / 1 / 1 (the single whitelisted Vulkan VUID still appears in
+both Vulkan demos). Treat exactly these strings as expected from now on; a different
+frame-count or teardown line is a regression.
 
 Capabilities added by the refactor, exercised during this comparison (not part of the
 gate yet):

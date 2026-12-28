@@ -96,6 +96,7 @@ function Test-Whitelisted([string]$Line, [string[]]$Patterns) {
 
 # --- 1. Build ---------------------------------------------------------------------
 $buildOk = $true
+$buildStart = Get-Date   # used below to prove that the binaries really were rebuilt
 if ($SkipBuild) {
     Write-Header "Build: skipped (-SkipBuild), reusing $binDir"
 } else {
@@ -147,6 +148,25 @@ if ($buildOk) {
     } else {
         New-Item -ItemType Directory -Force -Path $logDir | Out-Null
         $exes = @(Get-ChildItem -LiteralPath $binDir -Filter *.exe -File | Sort-Object Name)
+
+        # Freshness guard. build.bat used to print "Build OK" and return 0 even when the
+        # linker failed, which would leave the previous binaries in place and turn this
+        # gate into a very convincing lie (4/4 PASS on stale executables). A build step
+        # that did not touch an executable therefore fails the run here.
+        if (-not $SkipBuild) {
+            foreach ($exe in $exes) {
+                if ($exe.LastWriteTime -lt $buildStart) {
+                    $results += [pscustomobject]@{
+                        Target      = $exe.BaseName
+                        ExitCode    = '-'
+                        Errors      = '-'
+                        BadWarnings = '-'
+                        Result      = 'FAIL'
+                        Note        = ('binary not rebuilt (mtime {0:HH:mm:ss} < build start {1:HH:mm:ss})' -f $exe.LastWriteTime, $buildStart)
+                    }
+                }
+            }
+        }
 
         # Targets named in -Expect that were not produced: the negative path of the gate.
         $foundNames = @($exes | ForEach-Object { $_.BaseName })
