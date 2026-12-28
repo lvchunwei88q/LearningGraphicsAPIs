@@ -31,6 +31,8 @@ AppOptions ParseCommandLine(int argc, char** argv) {
             options.resizeOutDir = arg + 17;
         } else if (std::strcmp(arg, "--resize-out-dir") == 0 && i + 1 < argc) {
             options.resizeOutDir = argv[++i];
+        } else if (std::strcmp(arg, "--expect-failure") == 0) {
+            options.expectFailure = true;
         }
     }
     return options;

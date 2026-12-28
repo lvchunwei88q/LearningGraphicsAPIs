@@ -38,6 +38,12 @@ struct AppOptions {
     // the current working directory. Files are named resize_<width>x<height>.ppm (e.g.
     // resize_960x540.ppm). Ignored by demos that do not implement --resize-test.
     std::string resizeOutDir;
+
+    // --expect-failure: used by compute_buffer_readback as a negative control. The compute shader
+    // deliberately drops the final +1 on the last element; the demo's GPU->CPU readback validation
+    // must report that mismatch and exit with a non-zero code, proving the self-check is not a
+    // hard-wired PASS. Ignored by demos that do not implement ConfigureExpectFailure().
+    bool expectFailure = false;
 };
 
 // Everything a demo may want to know about the frame it is about to draw.
@@ -49,7 +55,7 @@ struct FrameInfo {
 };
 
 // Supports `--frames 120` and `--frames=120`, `--screenshot out.ppm` and `--screenshot=out.ppm`,
-// `--freeze-time 0.723` and `--freeze-time=0.723`, and `--self-test`.
+// `--freeze-time 0.723` and `--freeze-time=0.723`, `--self-test`, and `--expect-failure`.
 AppOptions ParseCommandLine(int argc, char** argv);
 
 // User closed the window / pressed ESC / frame limit reached -> time to leave the main loop

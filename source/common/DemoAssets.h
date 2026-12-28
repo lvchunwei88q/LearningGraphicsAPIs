@@ -14,6 +14,8 @@
 // Contents:
 //   * GenerateCheckerTexture() — the 64x64 RGBA8 checker used by texture_sampling.
 //   * GenerateInstancingData() — the 125 instance matrices + colors used by instancing.
+//   * GenerateComputeReadbackInput() / ComputeReadbackExpected() — the 1024 x float4 input lattice
+//     and the exact CPU reference result used by compute_buffer_readback.
 // ---------------------------------------------------------------------------
 #pragma once
 
@@ -172,6 +174,62 @@ inline std::vector<InstanceData> GenerateInstancingData(std::uint32_t gridDim = 
         }
     }
     return instances;
+}
+
+// ===========================================================================
+// 3. compute_buffer_readback: deterministic 1024 x float4 input lattice
+// ===========================================================================
+// The compute shader computes out = in * 2.0 + float4(1, 2, 3, 4) for every element, and the
+// validation compares the GPU result against ComputeReadbackExpected() with tolerance 0. That is
+// only fair if every input and every output is EXACTLY representable in IEEE-754 float32: the
+// generator below therefore picks multiples of 1/4, 1/2, 1 and 1/8 in the integer part range, so
+// mul by 2 (exponent bump) and +1/+2/+3/+4 are exact operations with no rounding at all. A random
+// generator (std::rand / Mersenne Twister) would both be implementation-defined across compilers
+// and introduce ragged values whose exact-equality check would be testing rounding luck instead
+// of the shader/readback path.
+inline constexpr std::uint32_t kComputeReadbackElementCount = 1024;          // elements (float4 each)
+inline constexpr std::uint32_t kComputeReadbackElementsPerThread = 8;        // each thread processes 8 elements
+inline constexpr std::uint32_t kComputeReadbackThreadGroupSize = 64;         // must match [numthreads(64,1,1)]
+inline constexpr std::uint32_t kComputeReadbackElementStride = 16;           // float4 = 4 * 4 bytes
+
+// Matches StructuredBuffer<float4> / RWStructuredBuffer<float4> in shaders/compute_readback.hlsl.
+struct ReadbackElement {
+    float value[4];
+};
+static_assert(sizeof(ReadbackElement) == kComputeReadbackElementStride,
+              "ReadbackElement must stay tightly packed at 16 bytes (one float4)");
+
+// Deterministic input generator (no std::rand): element i gets
+//   x = (i % 17 - 8) * 0.25, y = (i % 13 - 6) * 0.5, z = (i % 7 - 3) * 1.0, w = (i % 5 - 2) * 0.125.
+// The four different periods (17, 13, 7, 5) make every lane change independently across the
+// buffer, so a wrong stride/index/offset immediately shows up as a mismatching element instead of
+// a pattern that happens to be constant. All values are exact binary fractions (see above).
+inline std::vector<ReadbackElement> GenerateComputeReadbackInput(
+    std::uint32_t count = kComputeReadbackElementCount) {
+    std::vector<ReadbackElement> elements(count);
+    for (std::uint32_t i = 0; i < count; ++i) {
+        const int ix = static_cast<int>(i % 17u) - 8;
+        const int iy = static_cast<int>(i % 13u) - 6;
+        const int iz = static_cast<int>(i % 7u) - 3;
+        const int iw = static_cast<int>(i % 5u) - 2;
+        elements[i].value[0] = static_cast<float>(ix) * 0.25f;
+        elements[i].value[1] = static_cast<float>(iy) * 0.5f;
+        elements[i].value[2] = static_cast<float>(iz);
+        elements[i].value[3] = static_cast<float>(iw) * 0.125f;
+    }
+    return elements;
+}
+
+// The CPU reference result. Must stay identical to the arithmetic in shaders/compute_readback.hlsl:
+//   out = in * 2.0 + float4(1, 2, 3, 4)
+// Every step is exact for the generated lattice, so the shader is expected to match bit-for-bit.
+inline ReadbackElement ComputeReadbackExpected(const ReadbackElement& input) {
+    ReadbackElement output{};
+    output.value[0] = input.value[0] * 2.0f + 1.0f;
+    output.value[1] = input.value[1] * 2.0f + 2.0f;
+    output.value[2] = input.value[2] * 2.0f + 3.0f;
+    output.value[3] = input.value[3] * 2.0f + 4.0f;
+    return output;
 }
 
 } // namespace common

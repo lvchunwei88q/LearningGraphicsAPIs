@@ -135,6 +135,14 @@ int RunDemo(int argc, char** argv, const char* title) {
                                      options.screenshotPath);
         }
 
+        // Optional expect-failure hook (only compute_buffer_readback implements it): hands the
+        // parsed --expect-failure flag to the demo. It is called before the first DrawFrame, which
+        // is when compute_buffer_readback records its one-shot compute/readback validation pass, so
+        // the shader can be told to inject the deliberate last-element fault in the negative control.
+        if constexpr (requires(Demo& d) { d.ConfigureExpectFailure(true); }) {
+            demo.ConfigureExpectFailure(options.expectFailure);
+        }
+
         // --screenshot / --self-test need a CPU-readable copy of the last frame.
         // RequestCapture() is armed inside the loop, and ONLY on the frame that turns out to be the
         // final one (frame limit reached, or the window asked to close during PollEvents). All earlier

@@ -494,6 +494,45 @@ add_graphics_demo(resize_swapchain_rebuild
     VULKAN_SOURCES
         ${RESIZE_SWAPCHAIN_VULKAN_SOURCES})
 
+# Compute buffer readback: deterministic 1024 x float4 input in an UPLOAD StructuredBuffer; a
+# compute pass (shaders/compute_readback.hlsl, [numthreads(64,1,1)], each thread 8 elements ->
+# Dispatch(2,1,1), out = in * 2.0 + float4(1,2,3,4)) writes a DEFAULT-heap RWStructuredBuffer;
+# a UAV barrier + CopyBufferRegion copies it into a READBACK-heap buffer; a fence is waited on
+# before Map()/Unmap(); the CPU compares all 1024 elements against common::ComputeReadbackExpected()
+# with tolerance 0. --expect-failure makes the shader drop +1 on the last element's X so the
+# validation must catch the mismatch and exit non-zero (negative control). Presentation is a tiny
+# fullscreen-triangle PSO (shaders/compute_readback_present.hlsl) drawing the validated output
+# buffer as 32x32 colour blocks, so --screenshot/--self-test have real pixels.
+# The Vulkan sources live in source/compute_buffer_readback/vulkan/*. Same placeholder pattern as
+# the other demos: until that directory has its main.cpp, a generated stub keeps
+# vulkan_compute_buffer_readback linkable; a re-configure (build.bat) swaps in the real sources.
+set(COMPUTE_BUFFER_READBACK_VULKAN_SOURCES "")
+if (EXISTS ${SOURCE_DIR}/compute_buffer_readback/vulkan/main.cpp)
+    file(GLOB COMPUTE_BUFFER_READBACK_VULKAN_SOURCES CONFIGURE_DEPENDS
+        ${SOURCE_DIR}/compute_buffer_readback/vulkan/*.cpp
+        ${SOURCE_DIR}/compute_buffer_readback/vulkan/*.h)
+else()
+    set(COMPUTE_BUFFER_READBACK_VULKAN_PLACEHOLDER ${CMAKE_BINARY_DIR}/generated/compute_buffer_readback_vulkan_placeholder.cpp)
+    file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/generated)
+    # Generated into the build tree only; never committed and never copied to source/.
+    file(WRITE ${COMPUTE_BUFFER_READBACK_VULKAN_PLACEHOLDER}
+        "// Generated placeholder from CMakeLists.txt: source/compute_buffer_readback/vulkan/main.cpp is not present yet.\n"
+        "// It only exists so the vulkan_compute_buffer_readback target links while the Vulkan demo is in progress.\n"
+        "int main() { return 0; }\n")
+    set(COMPUTE_BUFFER_READBACK_VULKAN_SOURCES ${COMPUTE_BUFFER_READBACK_VULKAN_PLACEHOLDER})
+endif()
+add_graphics_demo(compute_buffer_readback
+    SHADER_SET compute_readback_present
+    HLSL ${SHADER_DIR}/compute_readback_present.hlsl
+    COMPUTE_SHADER_SET compute_readback
+    COMPUTE_HLSL ${SHADER_DIR}/compute_readback.hlsl
+    D3D12_SOURCES
+        ${SOURCE_DIR}/compute_buffer_readback/d3d12/main.cpp
+        ${SOURCE_DIR}/compute_buffer_readback/d3d12/ComputeBufferReadbackResources.h
+        ${SOURCE_DIR}/compute_buffer_readback/d3d12/ComputeBufferReadbackDemo.h
+    VULKAN_SOURCES
+        ${COMPUTE_BUFFER_READBACK_VULKAN_SOURCES})
+
 # Build all HLSL outputs first; every demo executable depends on this target.
 add_custom_target(shaders DEPENDS ${SHADER_OUTPUTS})
 foreach(_demo_target IN LISTS GRAPHICS_DEMO_TARGETS)

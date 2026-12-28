@@ -4,7 +4,8 @@ A minimal, runnable side-by-side study of **Direct3D 12** and **Vulkan**: one sh
 Every topic is a pair of demos — `d3d12_<demo>` and `vulkan_<demo>` — that do the same thing from the
 same HLSL and the same command line, so the two APIs can be read line for line. The set currently
 covers the minimal triangle, resource binding, depth testing, texture sampling, instancing,
-render-to-texture, a compute-shader pass, blending with MSAA, and swap-chain resizing.
+render-to-texture, a compute-shader pass, blending with MSAA, swap-chain resizing, and compute-buffer
+readback validation.
 
 ## Contents
 
@@ -25,10 +26,10 @@ in progress.
 | `source/instancing/` | [instancing.md](docs/instancing.md) | Instancing: 5x5x5 grid of 125 cubes in ONE `DrawIndexedInstanced(36, 125)` / `vkCmdDrawIndexed(36, 125)` call; per-instance float4x4 model + colour in an 80-byte-step instance buffer bound as input slot 1, with one shared RotateY matrix per frame — **D3D12 + Vulkan** |
 | `source/render_to_texture/` | [render_to_texture.md](docs/render_to_texture.md) | Render-to-texture: pass 1 draws the cube into an offscreen RGBA8_UNORM texture with its own D32_FLOAT depth, pass 2 presents it with a `SV_VertexID` fullscreen triangle sampling the offscreen SRV (render-target -> shader-resource -> render-target barriers / `initialLayout`-`finalLayout`) — **D3D12 + Vulkan** |
 | `source/compute_shader/` | [compute_shader.md](docs/compute_shader.md) | Compute shader: `compute_plasma.hlsl` (`[numthreads(8,8,1)]`, `Dispatch` / `vkCmdDispatch` 160x90x1) fills an RGBA8_UNORM UAV/storage-image with animated plasma + coordinate rulers, then the unmodified `render_to_texture_present.hlsl` samples it as an SRV (UAV -> shader-resource -> UAV barriers) — **D3D12 + Vulkan** |
+| `source/compute_buffer_readback/` | [compute_buffer_readback.md](docs/compute_buffer_readback.md) | Compute buffer readback: deterministic 1024 x float4 input in an UPLOAD StructuredBuffer -> compute shader (`compute_readback.hlsl`, `[numthreads(64,1,1)]`, 8 elements/thread, `Dispatch(2,1,1)`, `out = in * 2 + float4(1,2,3,4)`) -> DEFAULT UAV StructuredBuffer -> UAV barrier + `CopyBufferRegion` to READBACK heap -> fence wait -> Map/Unmap -> CPU compares all 1024 elements against `common::ComputeReadbackExpected()` with tolerance 0; `--expect-failure` drops +1 on the last element's X and must exit non-zero (negative control); present pass draws the output buffer as 32x32 colour blocks — **D3D12 done, Vulkan still a placeholder** |
 | `source/blending_msaa/` | [blending_msaa.md](docs/blending_msaa.md) | Blending + MSAA: opaque rotating cube (blend OFF, depth write ALL) then 5 semi-transparent view-aligned quads drawn far->near (SRC_ALPHA/INV_SRC_ALPHA + ADD, depth write ZERO, shared `blending_msaa.hlsl`), all rendered into 4x MSAA RGBA8_UNORM + D32_FLOAT targets and resolved to the single-sampled back buffer (ResolveSubresource with explicit barriers; Vulkan: `vkCmdResolveImage` after a multisampled render pass) — **D3D12 + Vulkan** |
-| `source/resize_swapchain_rebuild/` | [resize_swapchain_rebuild.md](docs/resize_swapchain_rebuild.md) | Resize + swap-chain rebuild: resizable window, `--resize-test` runs a scripted 1280x720 -> 960x540 -> 1600x900 -> 1280x720 sequence and rebuilds back buffers, depth target, RTV/DSV, viewport and scissor each time (D3D12 `ResizeBuffers`; Vulkan: wait for the GPU, new `VkSwapchainKHR` + image views + render pass + framebuffers) — **D3D12 done, Vulkan still a placeholder** |
 | `source/resize_swapchain_rebuild/` | [resize_swapchain_rebuild.md](docs/resize_swapchain_rebuild.md) | Swap-chain resize: resizable window (`WM_ENTERSIZEMOVE` defers, `WM_SIZE` remembers, `WM_EXITSIZEMOVE` commits once; minimized 0x0 skipped); `Resize()` waits for the GPU, releases RTVs + back buffers, calls `ResizeBuffers(0, w, h, DXGI_FORMAT_UNKNOWN, 0)`, rebuilds RTVs and the D32_FLOAT depth/DSV, then updates viewport/scissor/projection; PSO, root signature and shaders are reused from `depth_test.hlsl` unchanged. `--resize-test` scripts 1280x720 -> 960x540 -> 1600x900 -> 1280x720 (10 frames each) with per-size back-buffer capture/self-test; `--resize-out-dir <dir>` saves one PPM per size — **D3D12 done; Vulkan in progress (placeholder target, contract published)** |
-| `shaders/` | each demo page | HLSL sources built with `dxc` twice: `triangle.hlsl`, `resource_binding.hlsl`, `depth_test.hlsl`, `texture_sampling.hlsl`, `instancing.hlsl`, `render_to_texture_scene.hlsl` + `render_to_texture_present.hlsl`, `compute_plasma.hlsl`, `blending_msaa.hlsl` (DXIL for D3D12, SPIR-V for Vulkan); `resize_swapchain_rebuild` reuses `depth_test.hlsl` |
+| `shaders/` | each demo page | HLSL sources built with `dxc` twice: `triangle.hlsl`, `resource_binding.hlsl`, `depth_test.hlsl`, `texture_sampling.hlsl`, `instancing.hlsl`, `render_to_texture_scene.hlsl` + `render_to_texture_present.hlsl`, `compute_plasma.hlsl`, `blending_msaa.hlsl`, `compute_readback.hlsl` + `compute_readback_present.hlsl` (DXIL for D3D12, SPIR-V for Vulkan); `resize_swapchain_rebuild` reuses `depth_test.hlsl` |
 | `ThirdParty/` | — | Local third-party libraries (prebuilt GLFW binaries + volk sources), each with its own LICENSE |
 | `VERSION` | — | Version number computed by `vcalc` from git history, read at CMake configure time |
 | `docs/` | [verification.md](docs/verification.md) | Design notes, how the two APIs map to each other, per-demo pages, and the regression/pixel-gate results |
@@ -95,7 +96,7 @@ out/release/bin/...                            # same names for Release
 out/<tag>/debug/bin/...                        # tagged build, see below
 ```
 
-`<demo>` is every demo in the Contents table — 18 executables today (9 pairs). A tagged build keeps
+`<demo>` is every demo in the Contents table — 20 executables today (10 pairs). A tagged build keeps
 its own tree (`build.bat clean orion` -> `out/orion/debug`), so two people can build at the same time
 without deleting each other's binaries; `pwsh scripts/verify.ps1 -BuildTag orion` uses the same tree.
 The default `out/debug` is unchanged.
