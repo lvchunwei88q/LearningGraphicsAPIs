@@ -30,9 +30,20 @@ gate can run unattended (CI style, no prompts, no UI interaction).
    that the Vulkan validation layer prints under its warning) belong to the record
    above them, so a whitelist entry can match anywhere in the whole message.
 5. **Decide** - a target is `PASS` only when the exit code is `0`, there is no
-   `[ERROR]` record, and every `[WARN]` record matches `scripts/known-warnings.txt`.
+   `[ERROR]` record, every `[WARN]` record matches `scripts/known-warnings.txt`, **and**
+   the log contains the closing `[INFO] Rendered <N> frames in total` line for the
+   requested frame count. The last condition exists because an empty or half-wired binary
+   (a target still linked against a placeholder, or a demo that bails out on an unknown
+   argument) exits `0` while printing nothing, which would otherwise be a `PASS`.
    The script exits `0` only when all targets pass; otherwise it exits `1` and lists
    the failing targets.
+6. **Compare the backends** - every name that exists as both `d3d12_<name>` and
+   `vulkan_<name>` is captured with `--frames <PixelFrames> --freeze-time <FreezeTime>`
+   and the two PPM files are compared pixel by pixel by `scripts/compare-ppm.ps1`.
+   A pair `PASS`es when at least `100 - PixelMaxDiffPct` percent of its pixels are within
+   `PixelTolerance` (default: 99.5% of the pixels within 8 per channel). This is the only
+   check that can see a wrong winding order, depth function or matrix convention, because
+   those mistakes keep the log perfectly clean. Skipped with `-SkipPixel`.
 
 Per-target stdout/stderr is kept in `out/<config>/verify-logs/` for later inspection
 (the folder is inside the build tree, therefore ignored by Git).
@@ -54,6 +65,16 @@ pwsh scripts/verify.ps1 -SkipBuild -Expect d3d12_texture
 
 # Release configuration
 pwsh scripts/verify.ps1 -Config release
+
+# Skip the cross-backend pixel comparison (log checks only, fastest)
+pwsh scripts/verify.ps1 -SkipBuild -SkipPixel
+
+# Compare a different animation phase, or tighten/loosen the pixel rule
+pwsh scripts/verify.ps1 -SkipBuild -FreezeTime 1.15 -PixelTolerance 4 -PixelMaxDiffPct 0.1
+
+# Compare two captures by hand (same output and exit code as the gate uses)
+pwsh scripts/compare-ppm.ps1 -Reference out/debug/verify-pixels/depth_test.d3d12.ppm `
+                             -Candidate out/debug/verify-pixels/depth_test.vulkan.ppm
 ```
 
 Prerequisites match the normal build: Visual Studio with the x64 C++ tools, Ninja
@@ -209,6 +230,27 @@ Three independent phases, bit-identical output: the D3D12 and Vulkan `depth_test
 agree on geometry, winding, depth test and colour, not just "within tolerance". This is
 what pins down the contract detail `frontFace = COUNTER_CLOCKWISE` + `cullMode = BACK` (the
 reasoning chain is in `docs/depth_test.md` and in `DepthTestDemo.h`).
+
+The same comparison is now step 6 of every gate run (see above). On `37c6844`, gate run on
+a clean export of the commit:
+
+| Pair | Pixels beyond tolerance | Max channel delta | Result |
+| --- | --- | --- | --- |
+| `depth_test` | 0.000% | 0 | PASS |
+| `min_triangle` | 0.000% | 0 | PASS |
+| `resource_binding` | 0.000% | 0 | PASS |
+
+`resource_binding` is the interesting row: before `--freeze-time` this pair differed by
+~4-5% because its constants follow wall-clock time, and it was written off as "an animated
+demo cannot be compared". Frozen, the two backends are bit-identical, so the write-off is
+gone and any future difference there is a real regression.
+
+Negative evidence, both paths exercised:
+
+| Scenario | Observed |
+| --- | --- |
+| Two captures of the same demo at different frozen phases (`compare-ppm.ps1` by hand) | `20.851% beyond tolerance`, `max delta 255` -> `RESULT: FAIL`, exit `1` |
+| Gate run on a tree whose `vulkan_texture_sampling` was still linked against a placeholder | regression table: `FAIL ... missing "Rendered 120 frames in total"`; pixel table: `FAIL ... vulkan no screenshot`; overall exit `1` |
 
 Without `--freeze-time` the same comparison is meaningless: capturing `depth_test` once per
 backend at `--frames 30` gave **19.9%** differing pixels, and `max channel delta 255` -

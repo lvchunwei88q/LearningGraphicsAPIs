@@ -37,9 +37,34 @@
     fails when a promised demo is missing (self test), and useful in CI where a target
     list is pinned by the pipeline.
 
+.PARAMETER SkipPixel
+    Skip the cross-backend pixel check. Use it while iterating on a single backend; the
+    check is part of the default run because "both APIs draw the same picture" is the
+    property these examples exist to teach.
+
+.PARAMETER PixelFrames
+    Frames rendered before the screenshot is taken in the pixel check. Default 30, enough
+    to get past any first-frame state and much faster than a full run.
+
+.PARAMETER FreezeTime
+    Value passed to --freeze-time, so both backends capture the very same animation phase.
+    Default 0.723 s. Without a frozen time the comparison would measure wall-clock drift,
+    not the renderer (see docs/verification.md).
+
+.PARAMETER PixelMaxDiffPct
+    Share of pixels, in percent, that may exceed -PixelTolerance on any channel. Default
+    0.5, i.e. 99.5% of the pixels must match.
+
+.PARAMETER PixelTolerance
+    Per-channel tolerance for the pixel check, 0..255. Default 8.
+
 .EXAMPLE
     pwsh scripts/verify.ps1
     Clean rebuild, run all demos with --frames 120, print the table.
+
+.EXAMPLE
+    pwsh scripts/verify.ps1 -SkipBuild -SkipPixel
+    Reuse the binaries and skip the pixel check: the fastest smoke run.
 
 .EXAMPLE
     pwsh scripts/verify.ps1 -SkipBuild -Expect d3d12_texture
@@ -52,7 +77,13 @@ param(
     [switch] $SkipBuild,
     [ValidateSet('debug', 'release')]
     [string] $Config = 'debug',
-    [string[]] $Expect = @()
+    [string[]] $Expect = @(),
+    [switch] $SkipPixel,
+    [int]    $PixelFrames = 30,
+    [double] $FreezeTime = 0.723,
+    [double] $PixelMaxDiffPct = 0.5,
+    [ValidateRange(0, 255)]
+    [int]    $PixelTolerance = 8
 )
 
 Set-StrictMode -Version Latest
@@ -139,6 +170,7 @@ if ($SkipBuild) {
 
 # --- 2. Discover executables ------------------------------------------------------
 $results = @()
+$pixelRows = @()
 $patterns = Get-Whitelist
 
 if ($buildOk) {
@@ -236,6 +268,17 @@ if ($buildOk) {
                 $note = $note + '; [ERROR] present'
             }
 
+            # A demo has to prove it actually ran. Without this, an empty binary (a target
+            # that links a placeholder .cpp while the real source is still being written, or
+            # one that bails out on an unknown argument) exits 0 with no output and would be
+            # counted as PASS - the same class of lie as a build that "succeeds" while the
+            # linker failed. The shared runner always prints this closing line.
+            $ranFrames = 'Rendered ' + $Frames + ' frames in total'
+            if (-not ($outLines -match [regex]::Escape($ranFrames))) {
+                $passed = $false
+                $note = $note + '; missing "' + $ranFrames + '" (demo did not run to completion)'
+            }
+
             $results += [pscustomobject]@{
                 Target      = $exe.BaseName
                 ExitCode    = $exitCode
@@ -248,6 +291,94 @@ if ($buildOk) {
             # Show the offending records immediately; the full stdout stays in the log file.
             foreach ($rec in (@($errorRecords) + @($badWarns) | Select-Object -First 3)) {
                 Write-Host "    $($exe.BaseName): $($rec.Text)" -ForegroundColor Yellow
+            }
+        }
+
+        # --- 5. Cross-backend pixel check --------------------------------------
+        # Every <name> that exists as both d3d12_<name> and vulkan_<name> is a pair: the
+        # same geometry, shaders and state driven through two APIs, so a frozen animation
+        # phase must produce the same picture. This is the check that catches the mistakes
+        # a log-only gate cannot see (winding order, depth func, transpose of the matrix).
+        $pixelRows = @()
+        if (-not $SkipPixel) {
+            Write-Header ("Cross-backend pixel check (--frames {0} --freeze-time {1})" -f $PixelFrames, $FreezeTime)
+            $pixelDir = Join-Path $buildDir 'verify-pixels'
+            New-Item -ItemType Directory -Force -Path $pixelDir | Out-Null
+            $compareScript = Join-Path $PSScriptRoot 'compare-ppm.ps1'
+
+            $pairs = @{}
+            foreach ($exe in $exes) {
+                if ($exe.BaseName -match '^(d3d12|vulkan)_(.+)$') {
+                    $backend = $Matches[1]
+                    $name    = $Matches[2]
+                    if (-not $pairs.ContainsKey($name)) { $pairs[$name] = @{} }
+                    $pairs[$name][$backend] = $exe
+                }
+            }
+
+            foreach ($name in ($pairs.Keys | Sort-Object)) {
+                $pair = $pairs[$name]
+                if (-not ($pair.ContainsKey('d3d12') -and $pair.ContainsKey('vulkan'))) {
+                    continue   # one-backend-only demo: nothing to compare against
+                }
+
+                $ppm = @{}
+                $runNote = @()
+                foreach ($backend in 'd3d12', 'vulkan') {
+                    $exe    = $pair[$backend]
+                    $target = Join-Path $pixelDir ($name + '.' + $backend + '.ppm')
+                    $log    = Join-Path $pixelDir ($name + '.' + $backend + '.log')
+                    Remove-Item -LiteralPath $target, $log -ErrorAction SilentlyContinue
+                    # Absolute screenshot path: the demos resolve --screenshot against their
+                    # own working directory, so a relative path would land next to the exe.
+                    $proc = Start-Process -FilePath $exe.FullName `
+                        -ArgumentList '--frames', $PixelFrames, '--freeze-time', $FreezeTime, '--screenshot', $target `
+                        -WorkingDirectory $exe.DirectoryName -PassThru -NoNewWindow `
+                        -RedirectStandardOutput $log -RedirectStandardError ($log + '.err')
+                    if (-not $proc.WaitForExit($TimeoutSec * 1000)) {
+                        try { $proc.Kill() } catch { }
+                        $runNote += "$backend timeout"
+                    } elseif ($proc.ExitCode -ne 0) {
+                        $runNote += "$backend exit $($proc.ExitCode)"
+                    }
+                    if (-not (Test-Path -LiteralPath $target)) {
+                        $runNote += "$backend no screenshot"
+                    }
+                    $ppm[$backend] = $target
+                }
+
+                if ($runNote.Count -gt 0) {
+                    $pixelRows += [pscustomobject]@{
+                        Pair        = $name
+                        BeyondTol   = '-'
+                        MaxDelta    = '-'
+                        Result      = 'FAIL'
+                        Note        = ($runNote -join '; ')
+                    }
+                    continue
+                }
+
+                $compareOutput = & $compareScript -Reference $ppm['d3d12'] -Candidate $ppm['vulkan'] `
+                    -Tolerance $PixelTolerance -MaxDiffPct $PixelMaxDiffPct 2>&1
+                $compareExit = $LASTEXITCODE
+                foreach ($line in $compareOutput) { Write-Host "    $line" }
+
+                $beyondText = '-'
+                $deltaText  = '-'
+                foreach ($line in $compareOutput) {
+                    if ($line -match 'pixels beyond tolerance \d+: \d+ \(([\d.]+)%\)') { $beyondText = $Matches[1] + '%' }
+                    if ($line -match 'max channel delta: (\d+)')                         { $deltaText  = $Matches[1] }
+                }
+                $pixelRows += [pscustomobject]@{
+                    Pair      = $name
+                    BeyondTol = $beyondText
+                    MaxDelta  = $deltaText
+                    Result    = $(if ($compareExit -eq 0) { 'PASS' } else { 'FAIL' })
+                    Note      = $(if ($compareExit -eq 0) { '' } else { 'backends disagree' })
+                }
+            }
+            if ($pixelRows.Count -eq 0) {
+                Write-Host '    no pair with both d3d12 and vulkan build - pixel check skipped' -ForegroundColor Yellow
             }
         }
     }
@@ -270,9 +401,26 @@ $failed = @($results | Where-Object { $_.Result -ne 'PASS' })
 $summary = '{0} target(s): {1} PASS, {2} FAIL' -f $results.Count, ($results.Count - $failed.Count), $failed.Count
 Write-Host $summary
 Write-Host "Per-target stdout/stderr: $logDir"
-if ($failed.Count -eq 0) {
+
+if (-not $SkipPixel) {
+    Write-Header 'Cross-backend pixel table'
+    if ($pixelRows.Count -gt 0) {
+        $pixelRows | Format-Table -AutoSize | Out-String | Write-Host
+    } else {
+        Write-Host 'No d3d12/vulkan pair to compare.'
+    }
+    $pixelFailed = @($pixelRows | Where-Object { $_.Result -ne 'PASS' })
+    $pixelSummary = '{0} pair(s): {1} PASS, {2} FAIL' -f $pixelRows.Count, ($pixelRows.Count - $pixelFailed.Count), $pixelFailed.Count
+    Write-Host $pixelSummary
+    Write-Host "Screenshots: $(Join-Path $buildDir 'verify-pixels')"
+}
+
+if ($failed.Count -eq 0 -and $pixelFailed.Count -eq 0) {
     Write-Host 'VERIFY OK' -ForegroundColor Green
     exit 0
 }
-Write-Host ('VERIFY FAILED: ' + (($failed | ForEach-Object { $_.Target }) -join ', ')) -ForegroundColor Red
+$reasons = @()
+if ($failed.Count -gt 0) { $reasons += (($failed | ForEach-Object { $_.Target }) -join ', ') }
+if ($pixelFailed.Count -gt 0) { $reasons += (($pixelFailed | ForEach-Object { $_.Pair + ' (pixels)' }) -join ', ') }
+Write-Host ('VERIFY FAILED: ' + ($reasons -join ' | ')) -ForegroundColor Red
 exit 1
