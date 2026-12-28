@@ -1,10 +1,12 @@
 #include "D3D12Context.h"
 
+#include <cstring>
 #include <stdexcept>
 #include <vector>
 
 #include "Check.h"
 #include "Log.h"
+#include "Window.h"
 
 namespace d3d12 {
 
@@ -151,6 +153,127 @@ void Context::Init(HWND hwnd, UINT width, UINT height) {
              common::kFramesInFlight);
 }
 
+// Convenience overload for the shared DemoRunner: pull HWND + size out of the GLFW window.
+// The 3-argument Init still exists so a demo can drive the context with any HWND if it wants.
+void Context::Init(common::Window& window) {
+    Init(window.Handle(), static_cast<UINT>(window.Width()), static_cast<UINT>(window.Height()));
+}
+
+// ---------------------------------------------------------------------------
+// Frame capture (read back a rendered back buffer to CPU memory)
+//
+// D3D12 has no "read pixels" call; the standard path is:
+//   back buffer (PRESENT) --barrier--> COPY_SOURCE --CopyTextureRegion--> READBACK buffer
+// The copy runs on our own command list/allocator so it cannot disturb the demo's frame command list.
+// ---------------------------------------------------------------------------
+void Context::EnsureCaptureResources() {
+    if (m_captureReadback) {
+        return; // already allocated; reused for every captured frame
+    }
+
+    // Ask D3D12 for the real copy footprint: row pitch is 256-byte aligned (not width * 4), so the
+    // readback buffer is larger than width*height*4 and must be unpacked row by row after mapping.
+    const D3D12_RESOURCE_DESC backBufferDesc = m_backBuffers[0]->GetDesc();
+    D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprint{};
+    m_device->GetCopyableFootprints(&backBufferDesc, 0, 1, 0, &footprint, nullptr, nullptr,
+                                    &m_captureTotalBytes);
+    m_captureFootprint = footprint;
+
+    D3D12_HEAP_PROPERTIES readbackHeap{};
+    readbackHeap.Type = D3D12_HEAP_TYPE_READBACK; // CPU-visible memory; GPU writes the copy here
+    D3D12_RESOURCE_DESC bufferDesc{};
+    bufferDesc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+    bufferDesc.Width = m_captureTotalBytes;
+    bufferDesc.Height = 1;
+    bufferDesc.DepthOrArraySize = 1;
+    bufferDesc.MipLevels = 1;
+    bufferDesc.Format = DXGI_FORMAT_UNKNOWN;
+    bufferDesc.SampleDesc = {1, 0};
+    bufferDesc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+    // A READBACK resource must start in COPY_DEST state (COMMON is illegal for readback heaps).
+    HR(m_device->CreateCommittedResource(&readbackHeap, D3D12_HEAP_FLAG_NONE, &bufferDesc,
+                                         D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
+                                         IID_PPV_ARGS(&m_captureReadback)));
+    HR(m_device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,
+                                        IID_PPV_ARGS(&m_captureAllocator)));
+    HR(m_device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, m_captureAllocator.Get(),
+                                   nullptr, IID_PPV_ARGS(&m_captureCmdList)));
+    HR(m_captureCmdList->Close()); // command lists are created open; close now, reset per capture
+}
+
+void Context::CaptureCurrentBackBuffer(UINT slot) {
+    EnsureCaptureResources();
+
+    // The demo's command list ended with the back buffer in PRESENT state, which is where
+    // CopyTextureRegion can take its source from after transitioning it to COPY_SOURCE.
+    HR(m_captureAllocator->Reset());
+    HR(m_captureCmdList->Reset(m_captureAllocator.Get(), nullptr));
+
+    ID3D12Resource* backBuffer = m_backBuffers[slot].Get();
+    D3D12_RESOURCE_BARRIER barrier{};
+    barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+    barrier.Transition.pResource = backBuffer;
+    barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+    barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_PRESENT;
+    barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_SOURCE;
+    m_captureCmdList->ResourceBarrier(1, &barrier);
+
+    D3D12_TEXTURE_COPY_LOCATION source{};
+    source.pResource = backBuffer;
+    source.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+    source.SubresourceIndex = 0;
+    D3D12_TEXTURE_COPY_LOCATION destination{};
+    destination.pResource = m_captureReadback.Get();
+    destination.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+    destination.PlacedFootprint = m_captureFootprint;
+    m_captureCmdList->CopyTextureRegion(&destination, 0, 0, 0, &source, nullptr);
+
+    // Put the buffer back in PRESENT state before Present (and before the next frame's render target use).
+    barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_SOURCE;
+    barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_PRESENT;
+    m_captureCmdList->ResourceBarrier(1, &barrier);
+
+    HR(m_captureCmdList->Close());
+
+    ID3D12CommandList* lists[] = {m_captureCmdList.Get()};
+    m_queue->ExecuteCommandLists(1, lists);
+
+    // Wait on the GPU before mapping: the readback buffer is only valid once the copy has completed.
+    const std::uint64_t fenceValue = ++m_fenceValue;
+    HR(m_queue->Signal(m_fence.Get(), fenceValue));
+    WaitForFence(fenceValue);
+
+    m_captureWidth = m_width;
+    m_captureHeight = m_height;
+    const std::size_t packedRowBytes = static_cast<std::size_t>(m_captureWidth) * 4;
+    m_capturedRgba.resize(packedRowBytes * m_captureHeight);
+
+    void* mapped = nullptr;
+    const D3D12_RANGE readRange{0, static_cast<SIZE_T>(m_captureTotalBytes)};
+    HR(m_captureReadback->Map(0, &readRange, &mapped));
+    const auto* sourceBytes = static_cast<const std::uint8_t*>(mapped);
+    for (std::uint32_t y = 0; y < m_captureHeight; ++y) {
+        // Drop the row padding D3D12 added for the copy (row pitch -> tightly packed width*4).
+        // The back buffer format is R8G8B8A8_UNORM and row 0 is the top row, so this is already RGBA8/top-left.
+        std::memcpy(m_capturedRgba.data() + static_cast<std::size_t>(y) * packedRowBytes,
+                    sourceBytes + static_cast<std::size_t>(y) * m_captureFootprint.Footprint.RowPitch,
+                    packedRowBytes);
+    }
+    m_captureReadback->Unmap(0, nullptr);
+    m_hasCapture = true;
+}
+
+bool Context::CaptureBackBuffer(std::vector<std::uint8_t>& rgba, std::uint32_t& width,
+                                std::uint32_t& height) const {
+    if (!m_hasCapture) {
+        return false;
+    }
+    rgba = m_capturedRgba;
+    width = m_captureWidth;
+    height = m_captureHeight;
+    return true;
+}
+
 void Context::Shutdown() {
     if (!m_device && !m_factory) {
         return; // Already released (safe to call once manually in the demo and again from the destructor)
@@ -159,6 +282,13 @@ void Context::Shutdown() {
         CloseHandle(m_fenceEvent);
         m_fenceEvent = nullptr;
     }
+    // Capture resources are not part of the frame slots; release them before the device goes away.
+    m_captureCmdList.Reset();
+    m_captureAllocator.Reset();
+    m_captureReadback.Reset();
+    m_capturedRgba.clear();
+    m_hasCapture = false;
+    m_captureRequested = false;
     // If the order is reversed nothing gets released; leaked handles raise no error, so they are easy to miss
     m_fence.Reset();
     for (FrameSlot& slot : m_slots) {
@@ -190,6 +320,12 @@ UINT Context::BeginFrame() {
 void Context::EndFrame(UINT slot, ID3D12GraphicsCommandList* cmdList) {
     ID3D12CommandList* lists[] = {cmdList};
     m_queue->ExecuteCommandLists(1, lists);
+
+    // Copy the back buffer BEFORE Present: with DXGI_SWAP_EFFECT_FLIP_DISCARD the presented image
+    // is undefined after Present returns, so this is the last moment its pixels still belong to us.
+    if (m_captureRequested) {
+        CaptureCurrentBackBuffer(slot);
+    }
 
     HR(m_swapChain->Present(1, 0)); // 1 = enable vsync to avoid tearing
 

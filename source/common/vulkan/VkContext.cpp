@@ -259,7 +259,9 @@ void Context::CreateSwapChain() {
     info.imageColorSpace = chosenFormat.colorSpace;
     info.imageExtent = m_swapchainExtent;
     info.imageArrayLayers = 1;
-    info.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+    // TRANSFER_SRC_BIT is required so the back buffer can be copied to a staging buffer for --screenshot.
+    // It does not change rendering; it only adds permission to read the image with a transfer operation.
+    info.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
     info.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
     info.preTransform = caps.currentTransform;
     info.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
@@ -433,11 +435,149 @@ Frame Context::BeginFrame() {
     return frame;
 }
 
+// ---------------------------------------------------------------------------
+// Frame capture: copy the just-rendered swap chain image into a host-visible staging buffer.
+// D3D12's equivalent uses a COPY_SOURCE barrier + CopyTextureRegion into a READBACK buffer;
+// in Vulkan the same idea is a layout transition to TRANSFER_SRC_OPTIMAL + vkCmdCopyImageToBuffer.
+// ---------------------------------------------------------------------------
+uint32_t Context::FindMemoryType(uint32_t typeFilter, VkMemoryPropertyFlags properties) const {
+    VkPhysicalDeviceMemoryProperties memoryProperties{};
+    vkGetPhysicalDeviceMemoryProperties(m_physicalDevice, &memoryProperties);
+    for (uint32_t i = 0; i < memoryProperties.memoryTypeCount; ++i) {
+        if ((typeFilter & (1u << i)) != 0 &&
+            (memoryProperties.memoryTypes[i].propertyFlags & properties) == properties) {
+            return i;
+        }
+    }
+    throw std::runtime_error("Vulkan: no memory type satisfies the requested capture buffer properties");
+}
+
+void Context::EnsureCaptureResources() {
+    if (m_captureBuffer != VK_NULL_HANDLE) {
+        return; // already allocated; reused for every captured frame
+    }
+
+    m_captureWidth = m_swapchainExtent.width;
+    m_captureHeight = m_swapchainExtent.height;
+    m_captureBufferSize = static_cast<VkDeviceSize>(m_captureWidth) * m_captureHeight * 4;
+
+    VkBufferCreateInfo bufferInfo{};
+    bufferInfo.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+    bufferInfo.size = m_captureBufferSize;
+    bufferInfo.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT; // GPU writes the image copy here
+    bufferInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+    VK_CHECK(vkCreateBuffer(m_device, &bufferInfo, nullptr, &m_captureBuffer));
+
+    VkMemoryRequirements requirements{};
+    vkGetBufferMemoryRequirements(m_device, m_captureBuffer, &requirements);
+    VkMemoryAllocateInfo allocInfo{};
+    allocInfo.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+    allocInfo.allocationSize = requirements.size;
+    allocInfo.memoryTypeIndex = FindMemoryType(
+        requirements.memoryTypeBits,
+        VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+    VK_CHECK(vkAllocateMemory(m_device, &allocInfo, nullptr, &m_captureMemory));
+    VK_CHECK(vkBindBufferMemory(m_device, m_captureBuffer, m_captureMemory, 0));
+
+    // A dedicated primary command buffer for the copy (allocated from the existing pool; freed in Shutdown).
+    VkCommandBufferAllocateInfo cmdAlloc{};
+    cmdAlloc.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+    cmdAlloc.commandPool = m_commandPool;
+    cmdAlloc.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+    cmdAlloc.commandBufferCount = 1;
+    VK_CHECK(vkAllocateCommandBuffers(m_device, &cmdAlloc, &m_captureCmd));
+
+    VkSemaphoreCreateInfo semaphoreInfo{};
+    semaphoreInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
+    VK_CHECK(vkCreateSemaphore(m_device, &semaphoreInfo, nullptr, &m_captureStart));
+    // One "capture done" semaphore per swap chain image: each is only re-signaled after that image
+    // has been acquired again, i.e. after the presentation engine has consumed it.
+    m_captureDone.resize(m_swapchainImages.size(), VK_NULL_HANDLE);
+    for (VkSemaphore& semaphore : m_captureDone) {
+        VK_CHECK(vkCreateSemaphore(m_device, &semaphoreInfo, nullptr, &semaphore));
+    }
+
+    VkFenceCreateInfo fenceInfo{};
+    fenceInfo.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
+    VK_CHECK(vkCreateFence(m_device, &fenceInfo, nullptr, &m_captureFence));
+}
+
+void Context::RecordCaptureCommands(const Frame& frame) {
+    VK_CHECK(vkResetCommandBuffer(m_captureCmd, 0));
+    VkCommandBufferBeginInfo beginInfo{};
+    beginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+    beginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+    VK_CHECK(vkBeginCommandBuffer(m_captureCmd, &beginInfo));
+
+    // The render pass left the image in PRESENT_SRC_KHR; copy requires TRANSFER_SRC_OPTIMAL.
+    VkImageMemoryBarrier toTransfer{};
+    toTransfer.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+    toTransfer.oldLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+    toTransfer.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+    toTransfer.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    toTransfer.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    toTransfer.image = m_swapchainImages[frame.imageIndex];
+    toTransfer.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+    toTransfer.subresourceRange.baseMipLevel = 0;
+    toTransfer.subresourceRange.levelCount = 1;
+    toTransfer.subresourceRange.baseArrayLayer = 0;
+    toTransfer.subresourceRange.layerCount = 1;
+    toTransfer.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+    toTransfer.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+    vkCmdPipelineBarrier(m_captureCmd, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                         VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1,
+                         &toTransfer);
+
+    VkBufferImageCopy region{};
+    region.bufferOffset = 0;
+    region.bufferRowLength = 0;   // 0 = tightly packed rows (width * 4 bytes)
+    region.bufferImageHeight = 0; // 0 = tightly packed rows
+    region.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+    region.imageSubresource.mipLevel = 0;
+    region.imageSubresource.baseArrayLayer = 0;
+    region.imageSubresource.layerCount = 1;
+    region.imageOffset = {0, 0, 0};
+    region.imageExtent = {m_captureWidth, m_captureHeight, 1};
+    vkCmdCopyImageToBuffer(m_captureCmd, m_swapchainImages[frame.imageIndex],
+                           VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, m_captureBuffer, 1, &region);
+
+    // Return the image to PRESENT_SRC_KHR so vkQueuePresentKHR sees the layout it expects.
+    VkImageMemoryBarrier toPresent = toTransfer;
+    toPresent.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+    toPresent.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+    toPresent.srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+    toPresent.dstAccessMask = 0;
+    vkCmdPipelineBarrier(m_captureCmd, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                         VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, nullptr, 0, nullptr, 1,
+                         &toPresent);
+
+    VK_CHECK(vkEndCommandBuffer(m_captureCmd));
+}
+
+bool Context::CaptureBackBuffer(std::vector<std::uint8_t>& rgba, std::uint32_t& width,
+                                std::uint32_t& height) const {
+    if (!m_hasCapture) {
+        return false;
+    }
+    rgba = m_capturedRgba;
+    width = m_captureWidth;
+    height = m_captureHeight;
+    return true;
+}
+
 void Context::EndFrame(const Frame& frame) {
-    // Submit: wait for "image available" before writing the color attachment, then signal "render finished"
+    if (m_captureRequested) {
+        EnsureCaptureResources();
+        RecordCaptureCommands(frame);
+    }
+
+    // Submit: wait for "image available" before writing the color attachment, then signal "render finished".
+    // In capture mode the submit signals m_captureStart instead; the capture submit waits on it and
+    // signals m_captureDone, which Present waits on. This keeps the chain imageAvailable -> render -> copy -> present
+    // with every semaphore having exactly one signal and one wait (the valid binary-semaphore pattern).
     VkPipelineStageFlags waitStage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
     VkSemaphore waitSemaphore = m_imageAvailable[frame.frameIndex];
-    VkSemaphore signalSemaphore = m_renderFinished[frame.imageIndex]; // indexed by image, cannot be by frame
+    VkSemaphore signalSemaphore = m_captureRequested ? m_captureStart : m_renderFinished[frame.imageIndex];
 
     VkSubmitInfo submit{};
     submit.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
@@ -450,10 +590,29 @@ void Context::EndFrame(const Frame& frame) {
     submit.pSignalSemaphores = &signalSemaphore;
     VK_CHECK(vkQueueSubmit(m_graphicsQueue, 1, &submit, m_inFlightFences[frame.frameIndex]));
 
+    VkSemaphore presentWaitSemaphore = signalSemaphore;
+    if (m_captureRequested) {
+        // Per-image semaphore that Present waits on; the capture submit signals it after the copy.
+        VkSemaphore captureDone = m_captureDone[frame.imageIndex];
+        // The copy command buffer must not start before the render pass has finished: wait on m_captureStart.
+        VkPipelineStageFlags captureWaitStage = VK_PIPELINE_STAGE_TRANSFER_BIT;
+        VkSubmitInfo captureSubmit{};
+        captureSubmit.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+        captureSubmit.waitSemaphoreCount = 1;
+        captureSubmit.pWaitSemaphores = &m_captureStart;
+        captureSubmit.pWaitDstStageMask = &captureWaitStage;
+        captureSubmit.commandBufferCount = 1;
+        captureSubmit.pCommandBuffers = &m_captureCmd;
+        captureSubmit.signalSemaphoreCount = 1;
+        captureSubmit.pSignalSemaphores = &captureDone;
+        VK_CHECK(vkQueueSubmit(m_graphicsQueue, 1, &captureSubmit, m_captureFence));
+        presentWaitSemaphore = captureDone;
+    }
+
     VkPresentInfoKHR present{};
     present.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
     present.waitSemaphoreCount = 1;
-    present.pWaitSemaphores = &signalSemaphore;
+    present.pWaitSemaphores = &presentWaitSemaphore;
     present.swapchainCount = 1;
     present.pSwapchains = &m_swapchain;
     present.pImageIndices = &frame.imageIndex;
@@ -462,6 +621,43 @@ void Context::EndFrame(const Frame& frame) {
     if (presentResult != VK_SUCCESS && presentResult != VK_SUBOPTIMAL_KHR &&
         presentResult != VK_ERROR_OUT_OF_DATE_KHR) {
         Check(presentResult, "vkQueuePresentKHR");
+    }
+
+    if (m_captureRequested) {
+        // Wait for the copy to finish, then read the staging buffer linearly (host-coherent memory).
+        VK_CHECK(vkWaitForFences(m_device, 1, &m_captureFence, VK_TRUE, UINT64_MAX));
+
+        void* mapped = nullptr;
+        VK_CHECK(vkMapMemory(m_device, m_captureMemory, 0, VK_WHOLE_SIZE, 0, &mapped));
+        const auto* source = static_cast<const std::uint8_t*>(mapped);
+        const std::size_t pixelCount = static_cast<std::size_t>(m_captureWidth) * m_captureHeight;
+        m_capturedRgba.resize(pixelCount * 4);
+
+        // The preferred swap chain format is B8G8R8A8_UNORM; our contract is RGBA8, so swap R and B.
+        // The swap chain image stores row 0 at the top, so no vertical flip is needed (the demo's
+        // negative-height viewport already compensates Vulkan's flipped Y clip space).
+        const bool bgra = (m_swapchainFormat == VK_FORMAT_B8G8R8A8_UNORM ||
+                           m_swapchainFormat == VK_FORMAT_B8G8R8A8_SRGB);
+        for (std::size_t i = 0; i < pixelCount; ++i) {
+            const std::uint8_t* p = source + i * 4;
+            std::uint8_t* dst = m_capturedRgba.data() + i * 4;
+            if (bgra) {
+                dst[0] = p[2];
+                dst[1] = p[1];
+                dst[2] = p[0];
+                dst[3] = p[3];
+            } else {
+                dst[0] = p[0];
+                dst[1] = p[1];
+                dst[2] = p[2];
+                dst[3] = p[3];
+            }
+        }
+        vkUnmapMemory(m_device, m_captureMemory);
+        m_hasCapture = true;
+
+        // Reset the fence for the next capture submit (not strictly needed until wait, but explicit).
+        VK_CHECK(vkResetFences(m_device, 1, &m_captureFence));
     }
 
     m_currentFrame = (m_currentFrame + 1) % common::kFramesInFlight;
@@ -485,6 +681,26 @@ void Context::Shutdown() {
         for (VkSemaphore semaphore : m_renderFinished) {
             if (semaphore) vkDestroySemaphore(m_device, semaphore, nullptr);
         }
+        // Capture resources: the command buffer belongs to m_commandPool, so free it before the pool is destroyed.
+        if (m_captureCmd) {
+            vkFreeCommandBuffers(m_device, m_commandPool, 1, &m_captureCmd);
+            m_captureCmd = VK_NULL_HANDLE;
+        }
+        if (m_captureBuffer) vkDestroyBuffer(m_device, m_captureBuffer, nullptr);
+        if (m_captureMemory) vkFreeMemory(m_device, m_captureMemory, nullptr);
+        if (m_captureStart) vkDestroySemaphore(m_device, m_captureStart, nullptr);
+        for (VkSemaphore semaphore : m_captureDone) {
+            if (semaphore) vkDestroySemaphore(m_device, semaphore, nullptr);
+        }
+        if (m_captureFence) vkDestroyFence(m_device, m_captureFence, nullptr);
+        m_captureBuffer = VK_NULL_HANDLE;
+        m_captureMemory = VK_NULL_HANDLE;
+        m_captureStart = VK_NULL_HANDLE;
+        m_captureDone.clear();
+        m_captureFence = VK_NULL_HANDLE;
+        m_capturedRgba.clear();
+        m_hasCapture = false;
+        m_captureRequested = false;
         if (m_commandPool) vkDestroyCommandPool(m_device, m_commandPool, nullptr);
         for (VkFramebuffer fb : m_framebuffers) vkDestroyFramebuffer(m_device, fb, nullptr);
         if (m_renderPass) vkDestroyRenderPass(m_device, m_renderPass, nullptr);

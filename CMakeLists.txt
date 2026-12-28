@@ -117,10 +117,8 @@ function(add_shader_set NAME HLSL)
         PARENT_SCOPE)
 endfunction()
 
-add_shader_set(triangle ${SHADER_DIR}/triangle.hlsl)
-add_shader_set(resource_binding ${SHADER_DIR}/resource_binding.hlsl)
-
-add_custom_target(shaders DEPENDS ${SHADER_OUTPUTS})
+# Shader sets are registered below together with their demo pair (add_graphics_demo), which keeps
+# one demo's HLSL source and its two executables in a single place.
 
 # ---------------------------------------------------------------------------
 # 4. Shared code (all under source/), split into three parts:
@@ -152,39 +150,72 @@ target_include_directories(vulkan_common PUBLIC
 target_link_libraries(vulkan_common PUBLIC common volk)
 
 # ---------------------------------------------------------------------------
-# 5. Minimal triangle: device and swap chain live in the two libraries above, so only the PSO and draw remain here.
-#    Directory layout matches the resource binding pair: source/min_triangle/{d3d12,vulkan}.
-#    Executable names remain d3d12_min_triangle / vulkan_min_triangle.
+# 5. Demo pairs: every demo has the same shape —
+#      source/<demo>/d3d12/   + source/<demo>/vulkan/   + shaders/<shader>.hlsl
+#    and builds into two executables, d3d12_<demo> and vulkan_<demo>.
+#    add_graphics_demo() registers the shader set and both targets in one call, so adding a new
+#    example only means writing its sources and adding one call at the bottom of this file.
+#    (The actual demo -> shader mapping can differ from the directory name, e.g. min_triangle uses
+#    the `triangle` shader set; both target names stay d3d12_<demo> / vulkan_<demo>.)
 # ---------------------------------------------------------------------------
-add_executable(d3d12_min_triangle  ${SOURCE_DIR}/min_triangle/d3d12/main.cpp)
-target_link_libraries(d3d12_min_triangle PRIVATE d3d12_common)
-target_compile_definitions(d3d12_min_triangle PRIVATE SHADER_DIR="${SHADER_OUT_DIR}")
-add_dependencies(d3d12_min_triangle shaders)
-copy_glfw_dll(d3d12_min_triangle)
+set(GRAPHICS_DEMO_TARGETS "")
 
-add_executable(vulkan_min_triangle ${SOURCE_DIR}/min_triangle/vulkan/main.cpp)
-target_link_libraries(vulkan_min_triangle PRIVATE vulkan_common)
-target_compile_definitions(vulkan_min_triangle PRIVATE SHADER_DIR="${SHADER_OUT_DIR}")
-add_dependencies(vulkan_min_triangle shaders)
-copy_glfw_dll(vulkan_min_triangle)
+function(add_graphics_demo DEMO)
+    cmake_parse_arguments(ARG "" "SHADER_SET;HLSL" "D3D12_SOURCES;VULKAN_SOURCES" ${ARGN})
+    if (NOT ARG_SHADER_SET OR NOT ARG_HLSL)
+        message(FATAL_ERROR "add_graphics_demo(${DEMO}) requires SHADER_SET and HLSL")
+    endif()
+    if (NOT ARG_D3D12_SOURCES OR NOT ARG_VULKAN_SOURCES)
+        message(FATAL_ERROR "add_graphics_demo(${DEMO}) requires D3D12_SOURCES and VULKAN_SOURCES")
+    endif()
 
-# ---------------------------------------------------------------------------
-# 6. Resource binding test: two source files per backend.
-#    main.cpp         only owns the PSO / pipeline / main loop
-#    ShaderBinding.*  only owns how the resources the shaders need are created and bound
-# ---------------------------------------------------------------------------
-add_executable(d3d12_resource_binding
-    ${SOURCE_DIR}/resource_binding/d3d12/main.cpp
-    ${SOURCE_DIR}/resource_binding/d3d12/ShaderBinding.cpp)
-target_link_libraries(d3d12_resource_binding PRIVATE d3d12_common)
-target_compile_definitions(d3d12_resource_binding PRIVATE SHADER_DIR="${SHADER_OUT_DIR}")
-add_dependencies(d3d12_resource_binding shaders)
-copy_glfw_dll(d3d12_resource_binding)
+    # Compile the one HLSL source into <SHADER_SET>.{vs,ps}.{cso,spv}; add_shader_set appends to
+    # SHADER_OUTPUTS, so forward the accumulated list to our parent scope (the top-level list).
+    add_shader_set(${ARG_SHADER_SET} ${ARG_HLSL})
+    set(SHADER_OUTPUTS ${SHADER_OUTPUTS} PARENT_SCOPE)
 
-add_executable(vulkan_resource_binding
-    ${SOURCE_DIR}/resource_binding/vulkan/main.cpp
-    ${SOURCE_DIR}/resource_binding/vulkan/ShaderBinding.cpp)
-target_link_libraries(vulkan_resource_binding PRIVATE vulkan_common)
-target_compile_definitions(vulkan_resource_binding PRIVATE SHADER_DIR="${SHADER_OUT_DIR}")
-add_dependencies(vulkan_resource_binding shaders)
-copy_glfw_dll(vulkan_resource_binding)
+    add_executable(d3d12_${DEMO} ${ARG_D3D12_SOURCES})
+    target_link_libraries(d3d12_${DEMO} PRIVATE d3d12_common)
+    target_compile_definitions(d3d12_${DEMO} PRIVATE SHADER_DIR="${SHADER_OUT_DIR}")
+    copy_glfw_dll(d3d12_${DEMO})
+
+    add_executable(vulkan_${DEMO} ${ARG_VULKAN_SOURCES})
+    target_link_libraries(vulkan_${DEMO} PRIVATE vulkan_common)
+    target_compile_definitions(vulkan_${DEMO} PRIVATE SHADER_DIR="${SHADER_OUT_DIR}")
+    copy_glfw_dll(vulkan_${DEMO})
+
+    # The `shaders` target is created after all demo calls (its DEPENDS list needs every shader output);
+    # remember the targets so the dependency can be attached there.
+    set(GRAPHICS_DEMO_TARGETS ${GRAPHICS_DEMO_TARGETS} d3d12_${DEMO} vulkan_${DEMO} PARENT_SCOPE)
+endfunction()
+
+# Minimal triangle: root signature/pipeline layout + PSO + draw a triangle.
+add_graphics_demo(min_triangle
+    SHADER_SET triangle
+    HLSL ${SHADER_DIR}/triangle.hlsl
+    D3D12_SOURCES
+        ${SOURCE_DIR}/min_triangle/d3d12/main.cpp
+        ${SOURCE_DIR}/min_triangle/d3d12/TriangleDemo.h
+    VULKAN_SOURCES
+        ${SOURCE_DIR}/min_triangle/vulkan/main.cpp
+        ${SOURCE_DIR}/min_triangle/vulkan/TriangleDemo.h)
+
+# Resource binding test: vertex buffer + per-frame constants + descriptor table/descriptor set.
+# ShaderBinding.* owns the resources, ResourceBindingDemo.h owns the pipeline and per-frame recording.
+add_graphics_demo(resource_binding
+    SHADER_SET resource_binding
+    HLSL ${SHADER_DIR}/resource_binding.hlsl
+    D3D12_SOURCES
+        ${SOURCE_DIR}/resource_binding/d3d12/main.cpp
+        ${SOURCE_DIR}/resource_binding/d3d12/ResourceBindingDemo.h
+        ${SOURCE_DIR}/resource_binding/d3d12/ShaderBinding.cpp
+    VULKAN_SOURCES
+        ${SOURCE_DIR}/resource_binding/vulkan/main.cpp
+        ${SOURCE_DIR}/resource_binding/vulkan/ResourceBindingDemo.h
+        ${SOURCE_DIR}/resource_binding/vulkan/ShaderBinding.cpp)
+
+# Build all HLSL outputs first; every demo executable depends on this target.
+add_custom_target(shaders DEPENDS ${SHADER_OUTPUTS})
+foreach(_demo_target IN LISTS GRAPHICS_DEMO_TARGETS)
+    add_dependencies(${_demo_target} shaders)
+endforeach()

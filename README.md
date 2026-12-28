@@ -9,11 +9,11 @@ descriptors are bound to the pipeline.
 
 | Directory | Description |
 | --- | --- |
-| `source/common/` | Platform-independent shared code (GLFW window, logging, HRESULT assertions, shader loading, command-line parsing) + shared constants |
+| `source/common/` | Platform-independent shared code (GLFW window, logging, HRESULT assertions, shader loading, command-line parsing, `DemoRunner.h` main loop, `CommonMath.h`/`Vertex.h`, `--screenshot`/`--self-test`) + shared constants |
 | `source/common/d3d12/` | D3D12 foundation: debug layer, device, command queue, swap chain, RTVs, frame slots and synchronization |
 | `source/common/vulkan/` | Vulkan foundation: instance, validation layers, surface, device, swap chain, render pass, command buffers, synchronization |
-| `source/min_triangle/` | Minimal triangle test: one `main.cpp` each under `d3d12/` and `vulkan/` (root signature -> PSO -> record and draw) |
-| `source/resource_binding/` | Resource binding test: vertex buffer + per-frame constants + descriptor table/descriptor set; `main.cpp` owns the pipeline, `ShaderBinding.*` owns the resources |
+| `source/min_triangle/` | Minimal triangle test: `TriangleDemo.h` + a thin `main.cpp` each under `d3d12/` and `vulkan/` (root signature/pipeline layout -> PSO -> draw; the shared loop is in `common/DemoRunner.h`) |
+| `source/resource_binding/` | Resource binding test: vertex buffer + per-frame constants + descriptor table/descriptor set; `ResourceBindingDemo.h` owns the pipeline, `main.cpp` is a thin entry point, `ShaderBinding.*` owns the resources |
 | `shaders/triangle.hlsl` | HLSL for the minimal triangle; built with `dxc` into DXIL (D3D12) and SPIR-V (Vulkan) |
 | `shaders/resource_binding.hlsl` | HLSL for the resource binding test (vertex input + b0 constants + b1 constant buffer) |
 | `ThirdParty/` | Local third-party libraries (prebuilt GLFW binaries + volk sources), each with its own LICENSE |

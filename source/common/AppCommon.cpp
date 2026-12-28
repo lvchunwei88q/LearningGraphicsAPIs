@@ -13,6 +13,12 @@ AppOptions ParseCommandLine(int argc, char** argv) {
             options.frames = std::atoi(arg + 9);
         } else if (std::strcmp(arg, "--frames") == 0 && i + 1 < argc) {
             options.frames = std::atoi(argv[++i]);
+        } else if (std::strncmp(arg, "--screenshot=", 13) == 0) {
+            options.screenshotPath = arg + 13;
+        } else if (std::strcmp(arg, "--screenshot") == 0 && i + 1 < argc) {
+            options.screenshotPath = argv[++i];
+        } else if (std::strcmp(arg, "--self-test") == 0) {
+            options.selfTest = true;
         }
     }
     return options;

@@ -18,8 +18,13 @@
 #include <array>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 #include "CommonConfig.h"
+
+namespace common {
+class Window;
+}
 
 namespace d3d12 {
 
@@ -46,12 +51,27 @@ public:
 
     // Build everything at once: factory / device / queue / swap chain / RTV descriptors / frame slots / fence
     void Init(HWND hwnd, UINT width, UINT height);
+    // Same as above, taking the shared GLFW window directly. This lets generic code (common/DemoRunner.h)
+    // initialize either backend with one call: context.Init(window).
+    void Init(common::Window& window);
     void Shutdown();
+
+    // ---- Optional frame capture (used by --screenshot / --self-test) ----
+    // Both backends share one capture contract so D3D12 and Vulkan frames can be compared pixel by pixel:
+    //   * RGBA8: 4 bytes per pixel, R,G,B,A order (even if the backend swap chain is internally BGRA)
+    //   * row-major and tightly packed: row pitch = width * 4, no padding
+    //   * origin at the top-left: row 0 is the top scanline, matching what the window shows
+    // RequestCapture() arms capture for every following frame; the readback happens inside EndFrame,
+    // after the demo's commands and BEFORE Present (a FLIP_DISCARD back buffer is undefined once presented).
+    void RequestCapture() { m_captureRequested = true; }
+    // Returns the most recently captured frame; false if nothing has been captured yet.
+    bool CaptureBackBuffer(std::vector<std::uint8_t>& rgba, std::uint32_t& width,
+                           std::uint32_t& height) const;
 
     // ---- The fixed per-frame routine (the demo only needs to record commands in between) ----
     // Wait for this slot's previous submission to finish, then reset its allocator; returns the slot index (also the current back buffer index)
     UINT BeginFrame();
-    // Execute the command list + Present + record the fence value for the next BeginFrame to wait on
+    // Execute the command list + optional capture + Present + record the fence value for the next BeginFrame to wait on
     void EndFrame(UINT slot, ID3D12GraphicsCommandList* cmdList);
     // Call this once before destroying any GPU resource
     void WaitForGpu();
@@ -76,6 +96,9 @@ private:
     void CreateSwapChain(HWND hwnd);
     void CreateSyncObjects();
     void WaitForFence(std::uint64_t value);
+    // Capture helpers: allocate the reusable readback resources on first use, then copy the back buffer into them
+    void EnsureCaptureResources();
+    void CaptureCurrentBackBuffer(UINT slot);
 
     ComPtr<IDXGIFactory4> m_factory;
     std::wstring m_adapterName;
@@ -95,6 +118,20 @@ private:
     ComPtr<ID3D12Fence> m_fence;
     std::uint64_t m_fenceValue = 0;
     HANDLE m_fenceEvent = nullptr;
+
+    // Capture resources: kept separate from the per-frame slots so capturing never touches the demo's
+    // allocator/command list. A readback buffer lives in system memory (D3D12_HEAP_TYPE_READBACK) and is
+    // written by a GPU copy; its rows are padded to 256-byte alignment, which we strip when packing RGBA8.
+    bool m_captureRequested = false;
+    bool m_hasCapture = false;
+    ComPtr<ID3D12CommandAllocator> m_captureAllocator;
+    ComPtr<ID3D12GraphicsCommandList> m_captureCmdList;
+    ComPtr<ID3D12Resource> m_captureReadback;
+    D3D12_PLACED_SUBRESOURCE_FOOTPRINT m_captureFootprint{};
+    std::uint64_t m_captureTotalBytes = 0;
+    std::uint32_t m_captureWidth = 0;
+    std::uint32_t m_captureHeight = 0;
+    std::vector<std::uint8_t> m_capturedRgba;
 };
 
 } // namespace d3d12

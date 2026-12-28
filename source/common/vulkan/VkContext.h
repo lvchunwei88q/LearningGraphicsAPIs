@@ -52,6 +52,18 @@ public:
     // Should be called before destroying any GPU resource
     void WaitIdle();
 
+    // ---- Optional frame capture (used by --screenshot / --self-test) ----
+    // Same contract as D3D12Context (so both backends' frames can be compared pixel by pixel):
+    //   * RGBA8, 4 bytes per pixel in R,G,B,A order (the swap chain's BGRA order is swapped on the CPU)
+    //   * row-major and tightly packed: row pitch = width * 4
+    //   * origin at the top-left: row 0 is the top scanline
+    // RequestCapture() arms capture for every following frame; the copy is recorded in EndFrame after
+    // the demo's render pass and BEFORE vkQueuePresentKHR, using a separate command buffer + staging
+    // buffer. A swap chain image must not be touched after it has been handed to the presentation engine.
+    void RequestCapture() { m_captureRequested = true; }
+    bool CaptureBackBuffer(std::vector<std::uint8_t>& rgba, std::uint32_t& width,
+                           std::uint32_t& height) const;
+
     // ---- Pass-through access for the demo: no wrapper layer, the API stays visible as-is ----
     VkDevice Device() const { return m_device; }
     VkPhysicalDevice PhysicalDevice() const { return m_physicalDevice; }
@@ -77,6 +89,10 @@ private:
 
     // Finds a queue family that can both draw and present to this window
     bool FindGraphicsQueueFamily(VkPhysicalDevice device, uint32_t& familyIndex) const;
+    // Capture helpers: lazily allocate the staging buffer/command buffer/semaphores/fence, then copy image->buffer
+    uint32_t FindMemoryType(uint32_t typeFilter, VkMemoryPropertyFlags properties) const;
+    void EnsureCaptureResources();
+    void RecordCaptureCommands(const Frame& frame);
 
     common::Window* m_window = nullptr;
 
@@ -108,6 +124,25 @@ private:
     std::array<VkFence, common::kFramesInFlight> m_inFlightFences{};
     std::vector<VkFence> m_imagesInFlight;
     uint32_t m_currentFrame = 0;
+
+    // Capture resources (allocated on first captured frame, reused afterwards). The copy runs in its own
+    // command buffer and waits on m_captureStart, then signals the per-swap-chain-image m_captureDone[i]
+    // that Present waits on: the frame submit signals m_captureStart instead of the usual renderFinished
+    // semaphore in capture mode. Done is per image (not one global semaphore) because presentation is
+    // asynchronous — the same semaphore must not be re-signaled before the presentation engine has
+    // finished waiting on it for the earlier frame (the same reason m_renderFinished is per image).
+    bool m_captureRequested = false;
+    bool m_hasCapture = false;
+    VkCommandBuffer m_captureCmd = VK_NULL_HANDLE;
+    VkSemaphore m_captureStart = VK_NULL_HANDLE;
+    std::vector<VkSemaphore> m_captureDone;
+    VkFence m_captureFence = VK_NULL_HANDLE;
+    VkBuffer m_captureBuffer = VK_NULL_HANDLE;
+    VkDeviceMemory m_captureMemory = VK_NULL_HANDLE;
+    VkDeviceSize m_captureBufferSize = 0;
+    uint32_t m_captureWidth = 0;
+    uint32_t m_captureHeight = 0;
+    std::vector<std::uint8_t> m_capturedRgba;
 };
 
 } // namespace vk
