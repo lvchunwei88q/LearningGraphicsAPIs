@@ -156,7 +156,9 @@ int RunDemo(int argc, char** argv, const char* title) {
             context.DrainDebugMessages(); // D3D12 debug layer messages (no-op on Vulkan)
         }
         demo.Shutdown(context);
-        LOG_INFO("Rendered %d frames", rendered);
+        // Same wording on both backends (the D3D12 demos used this before the refactor), so line-by-line
+        // baseline checks do not have to special-case the backend.
+        LOG_INFO("Rendered %d frames in total", rendered);
 
         bool ok = true;
         if (needCapture) {
@@ -198,6 +200,10 @@ int RunDemo(int argc, char** argv, const char* title) {
         }
 
         context.Shutdown();
+        // Release log lives here (not inside each Context::Shutdown) so the ending is symmetric:
+        //   [INFO] Rendered <N> frames in total
+        //   [INFO] <D3D12|Vulkan> resources released
+        LOG_INFO("%s resources released", Context::kBackendName);
         return ok ? 0 : 1;
     } catch (const std::exception& e) {
         LOG_ERROR("Exiting with exception: %s", e.what());

@@ -33,6 +33,10 @@ struct Frame {
 
 class Context {
 public:
+    // Backend name used by common/DemoRunner.h for the symmetric shutdown log line:
+    // "[INFO] <Backend> resources released" (D3D12 vs Vulkan), emitted after Context::Shutdown().
+    static constexpr const char* kBackendName = "Vulkan";
+
     Context() = default;
     ~Context();
 

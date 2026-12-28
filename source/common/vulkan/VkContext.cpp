@@ -729,7 +729,9 @@ void Context::Shutdown() {
     m_swapchainImages.clear();
     m_framebuffers.clear();
     m_imagesInFlight.clear();
-    LOG_INFO("Vulkan resources released");
+    // The "Vulkan resources released" line is printed by common/DemoRunner.h right after this
+    // function returns, so D3D12 and Vulkan produce the same startup -> "Rendered ... in total" ->
+    // "<Backend> resources released" ending sequence.
 }
 
 } // namespace vk

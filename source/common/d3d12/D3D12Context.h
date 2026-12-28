@@ -43,6 +43,10 @@ public:
     // making the same clear color look brighter on screen and no longer matching the Vulkan version (which also picks UNORM)
     static constexpr DXGI_FORMAT kBackBufferFormat = DXGI_FORMAT_R8G8B8A8_UNORM;
 
+    // Backend name used by common/DemoRunner.h for the symmetric shutdown log line:
+    // "[INFO] <Backend> resources released" (D3D12 vs Vulkan), emitted after Context::Shutdown().
+    static constexpr const char* kBackendName = "D3D12";
+
     Context() = default;
     ~Context();
 
