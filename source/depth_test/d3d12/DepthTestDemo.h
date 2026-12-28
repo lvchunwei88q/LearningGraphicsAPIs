@@ -13,8 +13,9 @@
 //   D32_FLOAT depth texture + DSV          <-> VkImage depth attachment + VkImageView (aspect DEPTH)
 //   ClearDepthStencilView(1.0)             <-> depth attachment loadOp CLEAR, clearValue {1.0}
 //   DepthStencilState (LESS, write on)     <-> VkPipelineDepthStencilStateCreateInfo (LESS, write on)
-//   CullMode BACK + FrontCounterClockwise  <-> cullMode BACK + negative-height viewport flips winding,
-//                                             so Vulkan sets frontFace = CLOCKWISE to match D3D12's CCW front
+//   CullMode BACK + FrontCounterClockwise  <-> cullMode BACK + frontFace = COUNTER_CLOCKWISE
+//                                             (measured on the Vulkan twin with its negative-height
+//                                             viewport: CLOCKWISE draws the cube inside-out)
 //   IASetIndexBuffer + DrawIndexedInstanced<-> vkCmdBindIndexBuffer + vkCmdDrawIndexed
 //   explicit ResourceBarrier on back buffer<-> render pass handles attachment layouts
 // ---------------------------------------------------------------------------
@@ -93,8 +94,8 @@ private:
     // 36 uint16 indices: 12 triangles covering the 6 faces. Every face is wound counter-clockwise
     // when viewed from OUTSIDE the cube (right-handed cross(b-a, c-a) points along the outward normal).
     // The PSO sets FrontCounterClockwise = TRUE, so these are the front faces and the opposite side
-    // of each face is culled. Vulkan flips winding through its negative-height viewport and must use
-    // frontFace = VK_FRONT_FACE_CLOCKWISE to get the same result.
+    // of each face is culled. The Vulkan twin was measured to need frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE
+    // as well: CLOCKWISE there renders the cube inside-out (see its DepthTestDemo.h for the measurement).
     static constexpr std::uint16_t kCubeIndices[36] = {
         4, 5, 6, 4, 6, 7, // +Z face
         1, 0, 3, 1, 3, 2, // -Z face
@@ -251,8 +252,8 @@ private:
 
         // Rasterization: back-face culling is the new state in this example.
         // D3D12's FrontCounterClockwise defaults to FALSE (clockwise = front); the cube indices are
-        // CCW from the outside, so we set it TRUE. Vulkan's negative-height viewport flips the
-        // winding, which is why the Vulkan side needs frontFace = CLOCKWISE to match.
+        // CCW from the outside, so we set it TRUE. Empirically the Vulkan twin also needs
+        // frontFace = COUNTER_CLOCKWISE (CLOCKWISE draws the cube inside-out there).
         desc.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
         desc.RasterizerState.CullMode = D3D12_CULL_MODE_BACK;
         desc.RasterizerState.FrontCounterClockwise = TRUE;
