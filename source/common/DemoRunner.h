@@ -8,10 +8,12 @@
 //
 //   - AppOptions parsing and the --frames limit
 //   - Window + Context creation and shutdown (Context is d3d12::Context or vk::Context)
-//   - timing (FrameInfo::time is the same glfwGetTime() clock the demos used before)
+//   - timing (FrameInfo::time is the same glfwGetTime() clock the demos used before, or the fixed
+//     --freeze-time value with deltaTime = 0 for reproducible cross-backend screenshots)
 //   - waiting for the GPU + draining debug messages when the backend supports it
 //   - exception handling with ERROR logging
 //   - optional --screenshot <out.ppm> / --self-test through Context::CaptureBackBuffer
+//     (RequestCapture() is armed only on the final frame of the loop)
 //
 // A demo class implements three methods (a compile-time contract, not a virtual
 // base class, because Context differs per backend and RunDemo is templated on it):
@@ -115,16 +117,23 @@ int RunDemo(int argc, char** argv, const char* title) {
         demo.Init(context);
 
         // --screenshot / --self-test need a CPU-readable copy of the last frame.
-        // Arm the context before the loop; the copy is made inside EndFrame, before Present,
-        // because a swap chain image must not be read after it has been presented.
+        // RequestCapture() is armed inside the loop, and ONLY on the frame that turns out to be the
+        // final one (frame limit reached, or the window asked to close during PollEvents). All earlier
+        // frames then stay on the normal fast path — on Vulkan a captured frame costs an extra queue
+        // submit, semaphore handoff and GPU wait, which is far too expensive to do every frame.
+        // The copy itself still happens inside EndFrame before Present, because a swap chain image
+        // must not be read after it has been presented.
         const bool needCapture = !options.screenshotPath.empty() || options.selfTest;
         if (needCapture) {
-            if constexpr (requires(Context& c) { c.RequestCapture(); }) {
-                context.RequestCapture();
-            } else {
+            if constexpr (!requires(Context& c) { c.RequestCapture(); }) {
                 LOG_ERROR("--screenshot/--self-test requested, but this backend has no RequestCapture()");
                 return 1;
             }
+        }
+
+        if (options.hasFreezeTime) {
+            // Visible in the log so scripted comparisons can confirm both backends used the same phase.
+            LOG_INFO("Time frozen at %g s", static_cast<double>(options.freezeTime));
         }
 
         int rendered = 0;
@@ -134,11 +143,27 @@ int RunDemo(int argc, char** argv, const char* title) {
         while (!ShouldQuit(options, rendered, window)) {
             window.PollEvents();
 
-            const float now = static_cast<float>(glfwGetTime());
+            // This frame is the last one the loop will execute when either the --frames limit is
+            // reached with it (rendered + 1 == frames) or the window got its close request (close
+            // button / ESC) during PollEvents above. Arm capture for it alone; every earlier frame
+            // was skipped, and ShouldQuit() will end the loop right after this frame.
+            const bool lastFrame =
+                (options.frames > 0 && rendered + 1 >= options.frames) || window.ShouldClose();
+            if (needCapture && lastFrame) {
+                if constexpr (requires(Context& c) { c.RequestCapture(); }) {
+                    context.RequestCapture();
+                }
+            }
+
+            const float now = options.hasFreezeTime ? options.freezeTime
+                                                    : static_cast<float>(glfwGetTime());
             FrameInfo info;
             info.frameIndex = static_cast<std::uint32_t>(rendered);
             info.time = now;
-            info.deltaTime = (rendered == 0) ? 0.0f : (now - lastTime);
+            // A frozen clock never advances, so deltaTime is 0 on every frame (not just the first).
+            info.deltaTime = options.hasFreezeTime
+                                 ? 0.0f
+                                 : ((rendered == 0) ? 0.0f : (now - lastTime));
             lastTime = now;
 
             demo.DrawFrame(context, info);

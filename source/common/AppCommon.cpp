@@ -19,6 +19,12 @@ AppOptions ParseCommandLine(int argc, char** argv) {
             options.screenshotPath = argv[++i];
         } else if (std::strcmp(arg, "--self-test") == 0) {
             options.selfTest = true;
+        } else if (std::strncmp(arg, "--freeze-time=", 14) == 0) {
+            options.freezeTime = static_cast<float>(std::atof(arg + 14));
+            options.hasFreezeTime = true;
+        } else if (std::strcmp(arg, "--freeze-time") == 0 && i + 1 < argc) {
+            options.freezeTime = static_cast<float>(std::atof(argv[++i]));
+            options.hasFreezeTime = true;
         }
     }
     return options;

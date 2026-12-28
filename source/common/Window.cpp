@@ -41,15 +41,23 @@ void Window::Create(int width, int height, const char* title) {
     m_width = width;
     m_height = height;
 
+    // ESC closes the window, exactly like the close button, by setting GLFW's should-close flag
+    // inside the key callback. Both close paths are therefore observed during PollEvents(), which
+    // lets DemoRunner tell that the frame about to be drawn is the last one (it arms --screenshot
+    // on that frame only). Polling glfwGetKey directly would let ESC flip ShouldClose() between
+    // frames, after the last frame had already been drawn without capture.
+    glfwSetKeyCallback(m_window, [](GLFWwindow* window, int key, int /*scancode*/, int action,
+                                    int /*mods*/) {
+        if (key == GLFW_KEY_ESCAPE && action == GLFW_PRESS) {
+            glfwSetWindowShouldClose(window, GLFW_TRUE);
+        }
+    });
+
     LOG_INFO("Window created: %dx%d \"%s\"", width, height, title);
 }
 
 bool Window::ShouldClose() const {
     if (!m_window) {
-        return true;
-    }
-    // ESC also exits, handy for debugging
-    if (glfwGetKey(m_window, GLFW_KEY_ESCAPE) == GLFW_PRESS) {
         return true;
     }
     return glfwWindowShouldClose(m_window) != 0;

@@ -9,7 +9,7 @@ descriptors are bound to the pipeline.
 
 | Directory | Description |
 | --- | --- |
-| `source/common/` | Platform-independent shared code (GLFW window, logging, HRESULT assertions, shader loading, command-line parsing, `DemoRunner.h` main loop, `CommonMath.h`/`Vertex.h`, `--screenshot`/`--self-test`) + shared constants |
+| `source/common/` | Platform-independent shared code (GLFW window, logging, HRESULT assertions, shader loading, command-line parsing, `DemoRunner.h` main loop, `CommonMath.h`/`Vertex.h`, `--screenshot`/`--self-test`/`--freeze-time`) + shared constants |
 | `source/common/d3d12/` | D3D12 foundation: debug layer, device, command queue, swap chain, RTVs, frame slots and synchronization |
 | `source/common/vulkan/` | Vulkan foundation: instance, validation layers, surface, device, swap chain, render pass, command buffers, synchronization |
 | `source/min_triangle/` | Minimal triangle test: `TriangleDemo.h` + a thin `main.cpp` each under `d3d12/` and `vulkan/` (root signature/pipeline layout -> PSO -> draw; the shared loop is in `common/DemoRunner.h`) |
