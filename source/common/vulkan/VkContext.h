@@ -56,6 +56,22 @@ public:
     // Should be called before destroying any GPU resource
     void WaitIdle();
 
+    // ---- Window resize: rebuild the swap chain and everything that owns pixels ----
+    // Same role as d3d12::Context::Resize(UINT width, UINT height):
+    //   * width == 0 || height == 0 (minimized) -> log and return false BEFORE waiting for the GPU
+    //     or releasing anything; the last valid swap chain stays alive;
+    //   * width/height equal to the current extent -> log and return false, nothing is rebuilt;
+    //   * otherwise -> RebuildSwapChain(): vkDeviceWaitIdle, drop the old capture resources, create
+    //     a new VkSwapchainKHR with oldSwapchain handover, release the old framebuffers/image
+    //     views/renderFinished semaphores (after the new swap chain exists, before the old
+    //     VkSwapchainKHR is destroyed), destroy the old swap chain, fetch the new images and
+    //     recreate the image views, framebuffers, per-image "render finished" semaphores and the
+    //     images-in-flight table. The render pass (formats/layouts only, no pixel extent), command
+    //     pool/buffers, imageAvailable semaphores, in-flight fences and every pipeline / pipeline
+    //     layout / vertex+index buffer are size-independent and kept.
+    // Returns true when a rebuild happened.
+    bool Resize(std::uint32_t width, std::uint32_t height);
+
     // ---- Optional frame capture (used by --screenshot / --self-test) ----
     // Same contract as D3D12Context (so both backends' frames can be compared pixel by pixel):
     //   * RGBA8, 4 bytes per pixel in R,G,B,A order (the swap chain's BGRA order is swapped on the CPU)
@@ -65,6 +81,9 @@ public:
     // the demo's render pass and BEFORE vkQueuePresentKHR, using a separate command buffer + staging
     // buffer. A swap chain image must not be touched after it has been handed to the presentation engine.
     void RequestCapture() { m_captureRequested = true; }
+    // Disarms capture again (one-shot capture; same helper as D3D12Context::CancelCaptureRequest):
+    // --resize-test arms capture for the 10th frame of a stage and cancels it right after that frame.
+    void CancelCaptureRequest() { m_captureRequested = false; }
     bool CaptureBackBuffer(std::vector<std::uint8_t>& rgba, std::uint32_t& width,
                            std::uint32_t& height) const;
 
@@ -75,6 +94,10 @@ public:
     VkSwapchainKHR SwapChain() const { return m_swapchain; }
     VkFormat SwapChainFormat() const { return m_swapchainFormat; }
     VkExtent2D Extent() const { return m_swapchainExtent; }
+    // The GLFW-backed window that owns the VkSurfaceKHR. A Vulkan Win32 surface ties the swap chain
+    // extent to the window's client area (caps.maxImageExtent == currentExtent on Windows), so a
+    // scripted resize must resize the real window too before calling Resize().
+    common::Window* Window() const { return m_window; }
     VkRenderPass RenderPass() const { return m_renderPass; }
     VkFramebuffer Framebuffer(uint32_t imageIndex) const { return m_framebuffers[imageIndex]; }
 
@@ -85,6 +108,19 @@ private:
     void PickPhysicalDevice();
     void CreateLogicalDevice();
     void CreateSwapChain();
+    // Creates a VkSwapchainKHR (oldSwapchain handover supported), updates m_swapchainFormat and
+    // m_swapchainExtent, and RETURNS the new handle without touching m_swapchain: the caller adopts
+    // it, fetches its images (FetchSwapChainImages) and destroys the old swap chain at the right
+    // point. With requestedExtent == nullptr the surface's currentExtent (or the window size when
+    // the surface reports UINT32_MAX) is used, exactly like a first-time initialization.
+    VkSwapchainKHR CreateSwapChain(VkSwapchainKHR oldSwapchain, const VkExtent2D* requestedExtent);
+    void FetchSwapChainImages();
+    // Core rebuild shared by public Resize() and by the OUT_OF_DATE/SUBOPTIMAL recovery path.
+    // Preconditions: width > 0 and height > 0 (zero/same-size guards live in Resize()).
+    bool RebuildSwapChain(std::uint32_t width, std::uint32_t height);
+    // OUT_OF_DATE/SUBOPTIMAL recovery: rebuild through RebuildSwapChain() for the window's current
+    // size (or the same extent when the window size did not change). Returns false if minimized.
+    bool RecoverSwapChainFromOutOfDate(const char* reason);
     void CreateImageViews();
     void CreateRenderPass();
     void CreateFramebuffers();
@@ -97,6 +133,11 @@ private:
     uint32_t FindMemoryType(uint32_t typeFilter, VkMemoryPropertyFlags properties) const;
     void EnsureCaptureResources();
     void RecordCaptureCommands(const Frame& frame);
+    // Destroys every capture resource (staging buffer/memory, copy command buffer, capture semaphores
+    // and fence) and resets the capture state. Used by Shutdown() and by every swap chain rebuild:
+    // the staging buffer was sized for the old extent and m_captureDone has one semaphore per old
+    // swap chain image, so both are re-created lazily on the next captured frame.
+    void DestroyCaptureResources();
 
     common::Window* m_window = nullptr;
 
@@ -128,6 +169,18 @@ private:
     std::array<VkFence, common::kFramesInFlight> m_inFlightFences{};
     std::vector<VkFence> m_imagesInFlight;
     uint32_t m_currentFrame = 0;
+
+    // Resize / out-of-date bookkeeping:
+    //   m_swapchainOutOfDate     = set when vkAcquireNextImageKHR / vkQueuePresentKHR returned
+    //                              VK_SUBOPTIMAL_KHR or VK_ERROR_OUT_OF_DATE_KHR; consumed at the
+    //                              start of the next BeginFrame, which rebuilds through
+    //                              RebuildSwapChain() (the same core Resize() uses).
+    //   m_swapchainWindowWidth/Height = window client size at the moment the current swap chain was
+    //                              created, so recovery can tell "the window changed size" from
+    //                              "same size, driver asked for a rebuild" (DPI/monitor move).
+    bool m_swapchainOutOfDate = false;
+    int m_swapchainWindowWidth = 0;
+    int m_swapchainWindowHeight = 0;
 
     // Capture resources (allocated on first captured frame, reused afterwards). The copy runs in its own
     // command buffer and waits on m_captureStart, then signals the per-swap-chain-image m_captureDone[i]

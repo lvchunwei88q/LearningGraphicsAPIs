@@ -55,7 +55,7 @@
 | # | Demo | 一句话概念 | D3D12 ↔ Vulkan 要点 |
 | --- | --- | --- | --- |
 | 6 | `blending_msaa` | 重叠几何之间的 alpha 混合，以及带解析的 4x MSAA；过程中解释剔除和混合状态。 | 混合状态（PSO `RenderTargetBlendDesc` ↔ `VkPipelineColorBlendAttachmentState`）、MSAA 采样数与附件（`ID3D12Resource` MSAA 目标 ↔ 多采样 `VkImage`）、解析（`ResolveSubresource` ↔ `vkCmdResolveImage` 或 render-pass 自动解析）、PSO 中的 `SampleDesc` |
-| 7 | `resize_swapchain_rebuild` | 让窗口可缩放，并在缩放时重建交换链、深度缓冲和视口。 | `ResizeBuffers` + 重建 RTV ↔ 等待 GPU（`vkDeviceWaitIdle`）后重建 `VkSwapchainKHR` / 图像视图 / render pass / framebuffer；处理 `VK_ERROR_OUT_OF_DATE_KHR` / `VK_SUBOPTIMAL_KHR` 与 `DXGI_ERROR_*`；缩放事件（`WM_SIZE` ↔ `glfwSetFramebufferSizeCallback`） |
+| 7 | `resize_swapchain_rebuild` | 让窗口可缩放，并在缩放时重建交换链、深度缓冲和视口。 | `ResizeBuffers` + 重建 RTV ↔ 等待 GPU（`vkDeviceWaitIdle`）后以 `oldSwapchain` 交接重建 `VkSwapchainKHR` / 图像视图 / framebuffer / 深度目标（保留 `VkRenderPass`、管线与管线布局）；处理 `VK_ERROR_OUT_OF_DATE_KHR` / `VK_SUBOPTIMAL_KHR`；缩放事件（Win32 子类 `WM_ENTERSIZEMOVE` / `WM_SIZE` / `WM_EXITSIZEMOVE`，最小化 0x0 跳过） |
 
 ### 可选的第二条线（三批完成后再做）
 
@@ -116,8 +116,8 @@
 | `render_to_texture` | [render_to_texture.md](render_to_texture.md) | `d3d12_render_to_texture` | `vulkan_render_to_texture` | done |
 | `compute_shader` | [compute_shader.md](compute_shader.md) | `d3d12_compute_shader` | `vulkan_compute_shader` | done（Vulkan 侧在 D3D12 之后落地；两侧均通过门禁） |
 | `blending_msaa` | [blending_msaa.md](blending_msaa.md) | `d3d12_blending_msaa` | `vulkan_blending_msaa` | done |
-| `resize_swapchain_rebuild` | [resize_swapchain_rebuild.md](resize_swapchain_rebuild.md) | `d3d12_resize_swapchain_rebuild` | `vulkan_resize_swapchain_rebuild` | in progress（D3D12 已完成；Vulkan 进行中 —— 占位目标，契约已发布；文档 Vulkan 节标明待复核） |
-| `compute_buffer_readback` | [compute_buffer_readback.md](compute_buffer_readback.md) | `d3d12_compute_buffer_readback` | `vulkan_compute_buffer_readback` | in progress（D3D12 已完成；Vulkan 为占位目标，验证待完成） |
+| `resize_swapchain_rebuild` | [resize_swapchain_rebuild.md](resize_swapchain_rebuild.md) | `d3d12_resize_swapchain_rebuild` | `vulkan_resize_swapchain_rebuild` | done |
+| `compute_buffer_readback` | [compute_buffer_readback.md](compute_buffer_readback.md) | `d3d12_compute_buffer_readback` | `vulkan_compute_buffer_readback` | done |
 | `shadow_map`（可选） | 页面尚未编写 | `d3d12_shadow_map` | `vulkan_shadow_map` | planned |
 | `gpu_timing`（可选） | 页面尚未编写 | `d3d12_gpu_timing` | `vulkan_gpu_timing` | planned |
 

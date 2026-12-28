@@ -1,10 +1,9 @@
 # `resize_swapchain_rebuild` — 调整窗口尺寸，只重建真正依赖新尺寸的资源
 
 你将看到：`depth_test` 的旋转彩色立方体，现在位于一个**可调整大小**的窗口中。调整窗口大小（或运行脚本化的 `--resize-test`）时，立方体在每种尺寸下都保持居中且不变形：swap-chain 后台缓冲、RTV、深度缓冲/DSV、viewport、scissor 和投影宽高比都跟随新的客户区尺寸，而 PSO、root signature、顶点/索引缓冲和着色器只创建一次，永不重建。
-目标：`d3d12_resize_swapchain_rebuild`、`vulkan_resize_swapchain_rebuild`（Vulkan 目标目前是占位符，等待 Vulkan 实现落地）—— HLSL：`shaders/depth_test.hlsl`（原样复用，不复制）—— 源码：`source/resize_swapchain_rebuild/d3d12/`，`source/resize_swapchain_rebuild/vulkan/`（待实现），共享 resize 钩子位于 `source/common/`。
+目标：`d3d12_resize_swapchain_rebuild`、`vulkan_resize_swapchain_rebuild` —— HLSL：`shaders/depth_test.hlsl`（原样复用，不复制）—— 源码：`source/resize_swapchain_rebuild/d3d12/`、`source/resize_swapchain_rebuild/vulkan/`，共享 resize 钩子位于 `source/common/`。
 
-> **状态：** D3D12 已实现并验证；Vulkan 侧仍是占位目标。
-> [Vulkan 对比](#vulkan-comparison-pending-vulkan-implementation) 是根据约定写的，明确**尚未验证** —— Vulkan 侧落地时必须重新核对并修正。
+> **状态：** D3D12 和 Vulkan 都已实现并验证。[Vulkan 章节](#vulkan-实现与对比) 记录 Vulkan 重建路径（`VkContext::Resize` / `RebuildSwapChain`）、测试中发现的 Win32 surface 约束和实测 Vulkan 数字。
 
 ## 概览
 
@@ -17,7 +16,7 @@
 - **与尺寸相关的 GPU 资源必须重建：** swap-chain 后台缓冲（通过 `ResizeBuffers`）、它们的 RTV、深度缓冲及其 DSV，以及每帧动态状态中的 viewport、scissor 和投影宽高比。
 - **与尺寸无关的对象必须保留：** PSO（`m_pipelineState`）、root signature（`m_rootSignature`）、立方体顶点/索引缓冲（`m_vertexBuffer` / `m_indexBuffer`）、着色器（`depth_test.vs.cso` / `depth_test.ps.cso`）以及每个 slot 的命令分配器。它们都不编码像素尺寸。
 
-后半部分正是初学者容易做错的地方：每次 resize 都重建与尺寸无关的对象（尤其是图形 PSO）是常见的性能事故。PSO 在启动时编译一次，`ResizeBuffers` 之后继续工作；只重建真正拥有像素的对象。
+后半部分正是初学者容易做错的地方：每次 resize 都重建与尺寸无关的对象（尤其是图形 PSO）是常见的性能事故。PSO 在启动时编译一次，`ResizeBuffers` 之后继续工作；只重建真正拥有像素的对象。Vulkan 侧遵循同样的规则，只是对象名不同（保留 `VkRenderPass` / `VkPipeline` / 管线布局 / 顶点和索引缓冲；重建 swap chain、图像视图、framebuffer、深度图像和每图像信号量）—— 见下方 Vulkan 表格。
 
 场景特意使用 `depth_test` 立方体 —— 本课讲的是重建生命周期，而不是新渲染特性。`shaders/depth_test.hlsl` 通过 `CMakeLists.txt` 中的 `REUSE_SHADER_SET depth_test` 原样复用。
 
@@ -30,6 +29,8 @@
 ```
 
 一个可调整大小的 1280x720 窗口打开，背景、相机和旋转彩色立方体都与 `depth_test` 相同。拖拽窗口边框时，按住鼠标期间最后一帧已呈现画面被拉伸（拖拽过程中不重建 swap chain）；松开边框后，下一帧按新尺寸渲染，立方体居中且不拉伸。最大化、还原以及最小化/还原也都会以正确尺寸的帧结束。
+
+Vulkan 可执行文件（`.\out\zhmgr\debug\bin\vulkan_resize_swapchain_rebuild.exe`）从用户角度看行为相同：可调整大小的 1280x720 窗口、相同立方体、相同 `--resize-test` 脚本。
 
 自动化脚本 `--resize-test` 在不碰鼠标的情况下依次经过四个尺寸，每个 10 帧：
 
@@ -51,6 +52,8 @@
 [resize-test] finished: 4 sizes x 10 frames verified, result=PASS
 [INFO] Rendered 40 frames in total
 ```
+
+在 Vulkan 上，同一脚本记录共享的 `[window] resize committed: 960x540 -> pending swap chain rebuild`，随后是 `Swap chain: 960x540, 3 images`、`[resize] swap chain rebuilt: 960x540 (3 images, oldSwapchain handover), image views + framebuffers recreated; render pass, pipelines, pipeline layout and command buffers kept (size-independent)`，以及相同的 `[resize-test] stage ...` 行（实测数字见下方 Vulkan 验证表）。
 
 场景本身从不变化：`world = Multiply(RotateY(angle), RotateX(angle * 0.6f))`，相同的 `LookAt({2.6f, 2.0f, 3.4f}, ...)`，相同的 `Perspective(0.9f, aspect, 0.1f, 100.0f)` —— 只是 `aspect = width / height` 每帧都从**当前**后台缓冲尺寸计算。三个脚本尺寸恰好都是 16:9，所以自动化运行中立方体比例不变；手动拖拽到非 16:9 宽高比时，投影跟随窗口，立方体仍保持方形像素比例而不拉伸。
 
@@ -143,14 +146,14 @@ while (window.ConsumeResizeRequest(resizeWidth, resizeHeight)) {
 
 ### 零尺寸请求有三重保护
 
-最小化窗口绝不能以 0 宽或 0 高到达 `ResizeBuffers`。保护是分层的：
+最小化窗口绝不能以 0 宽或 0 高到达 `ResizeBuffers`（D3D12）或 `vkCreateSwapchainKHR`（Vulkan）。保护是分层的：
 
 1. `Window::HandleNativeMessage` 把 `SIZE_MINIMIZED` 视为“记录 0、打日志、不提交”。
-2. `ResizeSwapchainDemo::Resize(context, width, height)` 检查 `width <= 0 || height <= 0`，保存
+2. `ResizeSwapchainDemo::Resize(context, width, height)`（两个后端）检查 `width <= 0 || height <= 0`，保存
    `m_pendingWidth`/`m_pendingHeight`，记录
    `[resize] request %dx%d (minimized/zero size): deferred, keeping swap chain %ux%u and depth %ux%u`
    并在不触碰任何东西的情况下返回。
-3. `d3d12::Context::Resize(width, height)` 独立检查 `width == 0 || height == 0`，记录 `[resize] zero-size request ...` 消息后返回 `false`。
+3. `d3d12::Context::Resize(width, height)` 和 `vk::Context::Resize(width, height)` 独立检查 `width == 0 || height == 0`，记录 `[resize] zero-size request ...` 消息后返回 `false` —— Vulkan 上这发生在 `vkDeviceWaitIdle` **之前**，因此最小化窗口绝不会在 GPU 上卡住。
 
 之后有效尺寸到达（还原）时，正常路径提交它并重建一次。
 
@@ -163,6 +166,8 @@ while (window.ConsumeResizeRequest(resizeWidth, resizeHeight)) {
 
 `Context::Resize` 先调用 `WaitForGpu()`。只有等所有命令列表都完成后，它才释放 RTV 堆和后台缓冲并调用 `ResizeBuffers`。demo 在 `context.Resize()` 返回**之后**才在 `RebuildDepthTarget` 中释放旧深度缓冲和 DSV，因此同样的 GPU 空闲保证也覆盖深度资源。
 
+Vulkan 有相同规则，只是 API 名不同。`vk::Context::RebuildSwapChain` 在 `DestroyCaptureResources()` 之前、释放任何东西之前调用 `WaitIdle()`（`vkDeviceWaitIdle`）；`demo.Resize` 调用 `context.WaitIdle()` 并在 `context.Resize()` **之前**释放自己的 framebuffer、深度图像/视图和颜色视图，因为 demo 对象包裹旧 swap chain 图像，而 `VkImageView` 不能比创建它的 `VkSwapchainKHR` 活得更久。`RebuildSwapChain` 内部顺序：等待空闲 -> 以 `oldSwapchain` 交接创建新 swap chain -> 销毁旧 framebuffer/图像视图/每图像信号量 -> `vkDestroySwapchainKHR(oldSwapchain)` -> 采用新链并重建视图/framebuffer。旧 swap chain（以及包裹它的一切）绝不在 `vkCreateSwapchainKHR` 成功之前释放。
+
 ### 为什么只改 viewport 是错的
 
 Viewport 是跟随新尺寸的部分之一，但它不是像素存储。如果只以新尺寸调用 `RSSetViewports`/`RSSetScissorRects`，而让 swap chain 和深度缓冲停在 1280x720：
@@ -171,7 +176,7 @@ Viewport 是跟随新尺寸的部分之一，但它不是像素存储。如果�
 - RTV 尺寸（1280x720）不再匹配新 viewport/scissor（或深度缓冲），调试层会报告 viewport/scissor 或深度范围的验证错误；
 - 深度缓冲仍是 1280x720 的深度分辨率，深度测试与新颜色目标不匹配。
 
-真正重新分配后台缓冲像素存储的是 `ResizeBuffers`；viewport、RTV、深度缓冲/DSV 和投影都围绕这份新存储重建。
+真正重新分配后台缓冲像素存储的是 `ResizeBuffers`；viewport、RTV、深度缓冲/DSV 和投影都围绕这份新存储重建。Vulkan 同理，只是像素存储步骤是 `vkCreateSwapchainKHR`：过时的 1280x720 viewport/scissor 超出新渲染区域会触发验证错误，按 1280x720 创建的 `VkImage` 深度附件不能挂到 960x540 framebuffer，`vkCmdBeginRenderPass` 的 `renderArea.extent` 与 framebuffer 的 `width/height` 都必须等于 `context.Extent()`。
 
 ### `--resize-test` 状态机
 
@@ -180,15 +185,15 @@ Viewport 是跟随新尺寸的部分之一，但它不是像素存储。如果�
 `demo.ConfigureResizeTest(options.resizeTest, options.resizeOutDir, options.screenshotPath)`。
 每次 `DrawFrame` 后，`demo.IsFinished()` 可以提前结束循环；退出时 `demo.ExitOk()` 可以让进程退出码非零。
 
-在 `ResizeSwapchainDemo.h` 中：
+在两个 `ResizeSwapchainDemo.h` 文件（D3D12 和 Vulkan）中：
 
 - `kResizeTestStageCount = 4`、`kResizeTestFramesPerStage = 10`、
   `kResizeTestSizes = {{1280, 720}, {960, 540}, {1600, 900}, {1280, 720}}`。
 - `StepResizeTest` 递增 `m_frameInStage`；每个阶段的第 10 帧，它在 `RenderFrame` **之前**调用
-  `context.RequestCapture()`，使 `Context::EndFrame` 在命令列表执行完、`Present` 之前读取后台缓冲。随后调用
-  `context.CancelCaptureRequest()`（一次性捕获）并运行 `VerifyStage` + `AdvanceStage`。
+  `context.RequestCapture()`，使 `EndFrame` 在命令列表执行完、present 之前读取后台缓冲。随后调用
+  `context.CancelCaptureRequest()`（两个后端都是一次性捕获）并运行 `VerifyStage` + `AdvanceStage`。
 - `VerifyStage` 调用 `context.CaptureBackBuffer(rgba, capturedW, capturedH)`，要求捕获的
-  宽/高同时等于期望脚本尺寸和 `context.Width()/Height()`，并调用
+  宽/高同时等于期望脚本尺寸和 context 当前后台缓冲尺寸（D3D12 为 `context.Width()/Height()`，Vulkan 为 `context.Extent()`），并调用
   `CountNonBackgroundPixels`（与 `DemoRunner` self-test 相同的 `dr + dg + db > 24` 标准）要求 `differing > 0`。它记录
   `[resize-test] stage %d/%d %dx%d: back buffer actual %ux%u, viewport %ux%u, self-test PASS: %zu pixels differ from clear color`
   并写出 `resize_<W>x<H>.ppm`。
@@ -199,55 +204,96 @@ Viewport 是跟随新尺寸的部分之一，但它不是像素存储。如果�
   `!m_resizeTestFailed`。
 - PPM 目标目录：给了 `--resize-out-dir` 就用它；否则如果给了 `--screenshot` 就用其父目录；否则当前工作目录。文件名为
   `resize_<W>x<H>.ppm`（`P6\n<W> <H>\n255\n` 头，RGB 字节由捕获的 RGBA 转换）。
+- Vulkan 在 `Resize` 中多一步：当请求尺寸与窗口客户区尺寸不同时，demo 先调用 `glfwSetWindowSize(window->Native(), width, height)`（见 Vulkan 章节的 Win32 surface 约束）。手动拖拽时窗口尺寸已经匹配，所以这里无操作。
 
-## Vulkan 对比（等待 Vulkan 实现）
+## Vulkan 实现与对比
 
-> **PENDING —— Vulkan 侧落地后需要重新验证。本节尚未验证任何内容。** D3D12 侧已实现并测试；Vulkan 可执行文件目前是生成的占位符（`vulkan_resize_swapchain_rebuild`）。下文是 Vulkan 实现的约定，而不是运行中 Vulkan demo 的报告。真实 Vulkan 源码与测试存在后，必须修正这里的 API 细节和数字。
+Vulkan 侧实现位于 `source/resize_swapchain_rebuild/vulkan/ResizeSwapchainDemo.h` 和共享的 `source/common/vulkan/VkContext.{h,cpp}`。本节每个 API 细节和数字都在下方“验证（Vulkan —— 实测）”所述的构建上实测过。后端无关的部分原样共享：
 
-共享部分已经是后端无关的，Vulkan demo 直接接入：
-
-- `Window::Create(..., resizable=true)` 完全按上文处理 `WM_ENTERSIZEMOVE` / `WM_SIZE` /
-  `WM_EXITSIZEMOVE` / `SIZE_MINIMIZED`，并暴露 `ConsumeResizeRequest`。
+- `Window::Create(..., resizable=true)` 完全按上文处理 `WM_ENTERSIZEMOVE` / `WM_SIZE` / `WM_EXITSIZEMOVE` / `SIZE_MINIMIZED`，并暴露 `ConsumeResizeRequest`。
 - `AppOptions::resizeTest` / `resizeOutDir` 解析 `--resize-test` / `--resize-out-dir`。
 - `DemoRunner` 看到 `static constexpr bool kResizableWindow = true`，调用
   `ConfigureResizeTest(options.resizeTest, options.resizeOutDir, options.screenshotPath)`，并在
   `PollEvents()` 之后把 `window.ConsumeResizeRequest(w, h)` 排入 `demo.Resize(context, w, h)`。
 - `demo.IsFinished()` 结束脚本化测试；`demo.ExitOk()` 决定退出码。
 
-Vulkan 的 `Resize(context, width, height)` 必须按同样的“只重建拥有像素的对象”规则执行：
+### Vulkan demo 保留什么、重建什么
 
-1. 零尺寸 / 同尺寸请求：提前返回，不触碰 swap chain。
-2. 等待 GPU 空闲（`vkDeviceWaitIdle`，或等待所有在途围栏），使没有命令缓冲或呈现操作仍引用旧 swap-chain 图像。
-3. 销毁尺寸相关对象：每图像 `VkFramebuffer`、swap-chain `VkImageView`、深度 `VkImage`/`VkImageView`（及其内存），以及任何固化了尺寸的对象。
-4. 用新 extent（`VkExtent2D{width, height}`）和 surface 能力通过 `vkCreateSwapchainKHR` 创建新 swap chain；排空/退役旧 `VkSwapchainKHR`。
-5. 用 `vkGetSwapchainImagesKHR` 获取新图像，创建新 `VkImageView`，重建深度图像/视图和 framebuffer（以及 render pass，如果其附件尺寸语义依赖 extent；使用 dynamic rendering 时没有 render-pass 对象需要重建）。
-6. 以新 extent 重新设置 viewport/scissor，并从新宽/高计算投影宽高比。
-7. 保留尺寸无关对象：图形管线（`VkPipeline`）、管线布局、描述符集布局/集、`depth_test` 着色器模块（`depth_test.vs.spv` / `depth_test.ps.spv`，`REUSE_SHADER_SET depth_test`）、顶点/索引 `VkBuffer` 和立方体数据。
+| 部分 | 与尺寸相关？ | resize 时 | 本 demo 的 Vulkan 调用 | 原因 |
+| --- | --- | --- | --- | --- |
+| Swap chain（`VkSwapchainKHR`） | **必须重建** | 重建 | `VkContext::RebuildSwapChain`：`vkDeviceWaitIdle` -> 以 `imageExtent = {width, height}` 和 `oldSwapchain = old chain` 调用 `vkCreateSwapchainKHR`（相同 surface/格式/FIFO 呈现模式，`usage = COLOR_ATTACHMENT \| TRANSFER_SRC`）-> 销毁旧包装对象 -> `vkDestroySwapchainKHR(old)` -> `vkGetSwapchainImagesKHR` | 与 `ResizeBuffers` 角色相同。`oldSwapchain` 交接让驱动复用呈现资源。`vkDeviceWaitIdle` 对应 `WaitForGpu()`；跳过它相当于 Vulkan 版的 `DXGI_ERROR_INVALID_CALL` / 释放后使用。 |
+| Context 图像视图 + framebuffer | **必须重建** | 重建 | `FetchSwapChainImages()` 之后 `Context::CreateImageViews()` / `CreateFramebuffers()` | 视图包裹新图像；`VkFramebuffer` 还存储宽/高。视图必须在所包裹的 `VkSwapchainKHR` 之前销毁。 |
+| 每图像 `m_renderFinished` 信号量 + `m_imagesInFlight` | **必须重建** | 重建 | 新链存在后在 `RebuildSwapChain` 中销毁，按新 `m_swapchainImages.size()` 重建 | “渲染完成”信号量是每 swap chain 图像一个（呈现是异步的），新链可能报告不同图像数量（这里每个实测阶段都是 3 张）。 |
+| 捕获 staging 资源 | **失效** | 延迟丢弃 | `Context::DestroyCaptureResources()`：释放 `m_captureCmd`、staging 缓冲/内存、`m_captureStart`、`m_captureDone`（每图像）、`m_captureFence`，重置 `m_captureWidth/Height`、`m_hasCapture`、`m_capturedRgba`、`m_captureRequested`；`EnsureCaptureResources()` 在下一个被捕获帧按新 extent 重新分配 | staging 缓冲按旧 extent 定尺寸，`m_captureDone` 每个旧图像一个信号量。`CancelCaptureRequest()` 在捕获帧后解除一次性捕获（与 D3D12 相同辅助函数）。 |
+| Demo swap chain 颜色视图 | **必须重建**（demo） | 重建 | `CreateColorImageViews()`：`vkGetSwapchainImagesKHR(context.SwapChain())` + `vkCreateImageView` | demo 带深度的 render pass 需要自己的 framebuffer；`VkContext` 的视图/framebuffer 只有颜色。在 `Context::Resize` 销毁旧 swap chain **之前**释放。 |
+| 深度缓冲（`D32_SFLOAT`） | **必须重建**（demo） | 重建 | `CreateDepthResources()`：`vkCreateImage`（`VK_FORMAT_D32_SFLOAT`、新 extent、`VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT`）+ device-local 内存 + `vkCreateImageView`（`VK_IMAGE_ASPECT_DEPTH_BIT`） | `VkImage` 的 extent 创建时固定；1280x720 深度图像不能挂到 960x540 framebuffer。D3D12 对应：`RebuildDepthTarget` + DSV。 |
+| Demo framebuffer | **必须重建**（demo） | 重建 | `CreateFramebuffers()`：每个新图像一个 `VkFramebuffer`，附件 `{color view, depth view}`，`width/height = context.Extent()` | `VkFramebuffer` 内嵌具体附件视图和 extent。 |
+| Viewport / scissor | **必须重建** | 每帧 | 从 `context.Extent()` 调用 `vkCmdSetViewport`（负高度 Y 翻转）/ `vkCmdSetScissor`；管线声明 `VK_DYNAMIC_STATE_VIEWPORT` + `VK_DYNAMIC_STATE_SCISSOR` | 按当前渲染目标尺寸设置的动态状态；缩小后残留 1280x720 矩形会触发验证（超出渲染区域）。 |
+| 投影宽高比 | **必须重建** | 每帧 | `aspect = extent.width / extent.height` -> `Perspective(0.9f, aspect, 0.1f, 100.0f)` | 在任何窗口宽高比下保持方形像素比例。 |
+| **`VkRenderPass`** | **保留** | **不重建** | 在 `CreateRenderPass()` 创建一次（颜色 = swap chain 格式，深度 = `D32_SFLOAT`） | 只编码附件格式、采样数、load/store 操作、布局和 subpass 依赖 —— 没有像素 extent。在验证开启下跨全部四个脚本尺寸验证通过。 |
+| **`VkPipeline` / `VkPipelineLayout`** | **保留** | **不重建** | 在 `CreatePipeline()` 创建一次；日志 `VkPipeline created once from depth_test shaders ...; it has no size dependency and is reused across resize rebuilds` | 着色器、顶点布局、光栅/深度/混合状态和格式；viewport/scissor 是动态状态，`mvp` 是 64 字节 push constant。 |
+| **立方体顶点/索引缓冲** | **保留** | **不重建** | `CreateGeometryBuffers()` 一次；每帧绑定 | 模型空间几何；resize 改变投影，不改变网格。 |
+| **命令池/缓冲、`imageAvailable` 信号量、在途围栏** | **保留** | **不重建** | `m_commandBuffers[2]`、`m_imageAvailable[2]`、`m_inFlightFences[2]` 跨每次重建存活（`vkDeviceWaitIdle` 后全部空闲；在途围栏对下一帧保持 signaled） | 按帧 slot 而非按 swap chain 图像。 |
+| **着色器**（`depth_test.vs.spv` / `.ps.spv`） | **保留** | **不重建** | `REUSE_SHADER_SET depth_test`；在 `CreatePipeline()` 中加载一次 | 与 depth_test 相同 HLSL 源，无副本。 |
 
-### 为什么 Vulkan render pass 可能依赖尺寸，而 D3D12 PSO 不依赖
+### `vk::Context::Resize` / `RebuildSwapChain` 内的重建顺序
 
-在 D3D12 上，图形 PSO（`m_pipelineState`）只保存着色器字节码、输入布局、光栅化器、深度/混合状态、采样数和 RTV/DSV **格式**。渲染目标和深度纹理、它们的 RTV/DSV 以及 viewport/scissor 是独立对象或命令列表动态状态，因此同一个 PSO 原样跨 `ResizeBuffers` 存活 —— 这就是 D3D12 侧保留 PSO、只重建尺寸绑定资源的原因。
+1. `vk::Context::Resize(width, height)`（public；由 `demo.Resize` 调用）：
+   - `width == 0 || height == 0` -> 记录 `[resize] zero-size request %ux%u (minimized) -> skip swap chain rebuild; keeping %ux%u`，返回 `false`。这发生在 `vkDeviceWaitIdle` **之前**：最小化不能在 GPU 上等待或释放任何东西。
+   - width/height 等于当前 extent -> 记录 `[resize] request %ux%u equals current size -> nothing to rebuild`，返回 `false`。
+   - 否则 -> `RebuildSwapChain(width, height)`。
+2. `vk::Context::RebuildSwapChain(width, height)` —— 单一重建核心，也被 OUT_OF_DATE/SUBOPTIMAL 恢复路径使用：
+   1. `WaitIdle()`（`vkDeviceWaitIdle`）—— 触碰任何旧资源前 GPU 空闲。
+   2. `DestroyCaptureResources()` —— 丢弃按旧 extent 定尺寸的 staging 资源。
+   3. `CreateSwapChain(oldSwapchain, &requestedExtent)` —— 重新查询 `vkGetPhysicalDeviceSurfaceCapabilitiesKHR` 和 surface 格式，把请求 extent 钳制到 `[minImageExtent, maxImageExtent]`，保持相同首选格式（`B8G8R8A8_UNORM`），用 `info.oldSwapchain = old chain` 创建新链。**新链在任何旧对象销毁之前存在。**
+   4. 释放包裹旧链的旧对象：context framebuffer、context 图像视图、每图像 `m_renderFinished` 信号量、`m_imagesInFlight.clear()` —— 在新 swap chain 存在之后、旧链销毁之前。
+   5. `vkDestroySwapchainKHR(oldSwapchain)`。
+   6. 采用新句柄：`FetchSwapChainImages()`（`vkGetSwapchainImagesKHR`，日志 `Swap chain: %ux%u, %u images`），然后 `CreateImageViews()` 和 `CreateFramebuffers()`。
+   7. 为每个新图像重建一个 `m_renderFinished` 信号量并 `m_imagesInFlight.assign(count, VK_NULL_HANDLE)`。
+   8. 记录 `[resize] swap chain rebuilt: %ux%u (%u images, oldSwapchain handover), image views + framebuffers recreated; render pass, pipelines, pipeline layout and command buffers kept (size-independent)` 并返回 `true`。
+3. 回到 `demo::ResizeSwapchainDemo::Resize(context, width, height)`：
+   - 跟随窗口：当 `window->Width()/Height()` 与请求尺寸不同时调用 `glfwSetWindowSize(window->Native(), width, height)`（见下方 Win32 surface 约束）。
+   - `context.WaitIdle()`，然后在 `context.Resize()` 销毁旧 `VkSwapchainKHR` **之前** `DestroySwapChainTargets()`（demo framebuffer、深度图像/视图/内存、demo 颜色视图）。
+   - `context.Resize(width, height)`；如果重建了，`CreateSwapChainTargets(context)`（从新 swap chain 图像创建新颜色视图、新 extent 的深度图像、新 framebuffer）。如果被拒绝，目标为未变化的链重建并返回。
+   - 检查 `context.Extent()` 等于请求尺寸（不匹配记录 `[resize] size mismatch after rebuild: requested %dx%d, swap chain reports %ux%u` 并把测试标记为失败），然后记录 `[resize] viewport/scissor updated to %ux%u, swap chain image views + depth target %ux%u + framebuffers recreated; VkRenderPass, VkPipeline, pipeline layout and vertex/index buffers kept (size-independent)`。
 
-在 Vulkan 上，`VkPipeline` 和 `VkPipelineLayout` 同样与尺寸无关，但经典 `VkRenderPass` + `VkFramebuffer` 对不纯粹是格式/状态对象：`VkFramebuffer` 把 render pass 与特定 extent 的具体 `VkImageView` 组合在一起，而 `VkRenderPass` 编码附件格式、采样数、load/store 操作和布局以及 subpass 依赖；如果实现使用的 render pass 的附件尺寸语义、依赖渲染区域的反馈布局或附件重建逻辑依赖旧 extent，那么该 render pass 和所有 framebuffer 都必须按新 extent 重建。使用 `VK_KHR_dynamic_rendering` 可以把 `VkRenderPass`/`VkFramebuffer` 对象从 resize 等式中移除（管线保留，附件视图和渲染区域在绘制时提供），这更接近 D3D12 模型。**本段属于待定约定，Vulkan 真实实现落地时必须核对。**
+### 测试中发现的 Win32 surface 约束
 
-### D3D12 ↔ Vulkan 映射（约定 —— 待验证）
+第一次 `--resize-test` 运行失败于 `requested 960x540, swap chain reports 1280x720`：在 Vulkan Win32 surface 上，`vkGetPhysicalDeviceSurfaceCapabilitiesKHR` 报告 swap chain extent 为窗口客户区（`maxImageExtent == currentExtent`，GLFW 窗口为 1280x720），因此与窗口不同的请求 extent 会被钳制/拒绝。D3D12 的 `ResizeBuffers(0, 960, 540, ...)` 没有这种联系 —— 它的后台缓冲可以与 HWND 不同。修复诚实地跟随 surface：当请求尺寸与窗口客户区尺寸不同时，demo 先调用 `glfwSetWindowSize`。Windows 上 `SetWindowPos` 同步派发 `WM_SIZE`，因此 `vkCreateSwapchainKHR` 运行时 `caps.currentExtent` 已是 960x540；共享 `Window` 子类也会提交该 `WM_SIZE`（`[window] resize committed: 960x540 -> pending swap chain rebuild`），下一帧的 `ConsumeResizeRequest` 再次调用 `demo.Resize(960, 540)`，由于 `context.Extent()` 已等于请求而立即返回（同尺寸无操作）。结果：在 `--resize-test` 中，Vulkan 上的脚本阶段真的会调整 OS 窗口尺寸。
 
-| 步骤 | D3D12（已验证） | Vulkan（约定，待验证） |
+### VK_ERROR_OUT_OF_DATE_KHR / VK_SUBOPTIMAL_KHR 处理（已实现）
+
+`VkContext` 维护 `m_swapchainOutOfDate` 和一个重建核心（`RebuildSwapChain`），因此 public `Resize()` 与恢复路径是同一份代码：
+
+- `vkAcquireNextImageKHR` 返回 `VK_ERROR_OUT_OF_DATE_KHR`：没有获取到图像。`BeginFrame` 调用 `RecoverSwapChainFromOutOfDate(...)`，通过 `RebuildSwapChain` 重建并重试获取，最多 `kOutOfDateRetryLimit = 3` 次；若仍失败则跳过该帧（`Frame::cmd == VK_NULL_HANDLE`）。最小化窗口拒绝重建并跳过该帧。
+- `vkAcquireNextImageKHR` 返回 `VK_SUBOPTIMAL_KHR`：获取的图像用于本帧；设置标志，下一次 `BeginFrame` 在获取前重建。
+- `vkQueuePresentKHR` 返回 `VK_ERROR_OUT_OF_DATE_KHR` 或 `VK_SUBOPTIMAL_KHR`：都不致命（帧已呈现）；设置标志，下一次 `BeginFrame` 重建。
+- 恢复目标 extent：如果窗口客户区尺寸自 swap chain 创建以来变化（`m_swapchainWindowWidth/Height`）用窗口客户区，否则用当前 extent —— 该路径允许同尺寸重建，因为 DPI/显示器/驱动事件可以在尺寸不变时使 swap chain 失效。
+- D3D12 对应：DXGI 没有“out-of-date acquire”结果；最接近的类比是失败的 `Present`（`DXGI_ERROR_DEVICE_REMOVED/RESET`）和以 `DXGI_ERROR_INVALID_CALL` 失败的 `ResizeBuffers`。两个后端的正常 resize 都保持显式：`Window` -> `DemoRunner` -> `demo.Resize`。
+- 实测：`--resize-test`（真实窗口被调整）期间这些分支都没有触发 —— 每次 `vkQueuePresentKHR` 返回 `VK_SUCCESS`，4 个阶段正好需要 3 次显式重建。
+
+### 为什么 Vulkan render pass 不重建（以及什么重建）
+
+这里的 `VkRenderPass` 只编码附件格式、采样数、load/store 操作、布局和 subpass 依赖 —— 都不依赖像素 extent。它在 `CreateRenderPass()` 创建一次并跨四个尺寸复用（验证层保持沉默）。Vulkan 上真正依赖尺寸的是 `VkFramebuffer`（绑定具体 `VkImageView` 并存储 `width`/`height`）和附件 `VkImage`（深度 extent 创建时固定）。使用 `VK_KHR_dynamic_rendering` 可以把 `VkRenderPass`/`VkFramebuffer` 从 resize 等式中移除，但跨 resize 保留 render pass 并不需要它。`VkPipeline` 同样与尺寸无关，因为 viewport/scissor 是 `VK_DYNAMIC_STATE_*` 且投影是 push constant —— 与 D3D12 PSO 完全一样。
+
+### D3D12 ↔ Vulkan 映射（两者均已实现并实测）
+
+| 步骤 | D3D12（已验证） | Vulkan（已实现、实测） |
 | --- | --- | --- |
-| Resize 触发 | Win32 子类 `WM_ENTERSIZEMOVE` / `WM_SIZE` / `WM_EXITSIZEMOVE` → `ConsumeResizeRequest` → `demo.Resize` | 相同的共享 `Window`/`DemoRunner` 钩子；`GLFW_RESIZABLE` 窗口 surface 必须用 `VK_KHR_surface` + `VK_KHR_win32_surface` 创建；framebuffer 尺寸变化经同一共享 `ConsumeResizeRequest` 到达 |
-| 等待 GPU | `WaitForGpu()`（围栏等待所有在途命令列表） | `vkDeviceWaitIdle(device)` 或等待所有在途 `VkFence` / 提交到空闲队列 |
-| Swap-chain 像素存储 | `IDXGISwapChain::ResizeBuffers(0, width, height, DXGI_FORMAT_UNKNOWN, 0)` | 以 `VkSwapchainCreateInfoKHR.imageExtent = {width, height}` 调用 `vkCreateSwapchainKHR`（在 `vkDeviceWaitIdle` 之后）；新 swap chain 创建完成且不再从旧 swap chain 获取图像后退役/销毁旧 swap chain |
-| 后台缓冲视图 | 在重建的 RTV 堆上 `GetBuffer(i, ...)` + `CreateRenderTargetView` | `vkGetSwapchainImagesKHR` + 为每张图像 `vkCreateImageView`（2D、`VK_IMAGE_ASPECT_COLOR_BIT`、swap-chain 格式） |
-| 深度缓冲 | 按新宽/高重建 `D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL` 的 `D32_FLOAT` 纹理；重建 DSV 堆/描述符 | 重建 `VkImage`（深度格式、`VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT`、新 `VkExtent2D`）+ 分配/绑定内存 + `vkCreateImageView`；按 render pass 要求转换到深度附件布局 |
-| 每帧绑定的渲染目标 | 无 framebuffer 对象；每帧 `OMSetRenderTargets(1, &rtv, FALSE, &dsv)` | 每个 swap-chain 图像一个 `VkFramebuffer`，引用新颜色 `VkImageView` 和深度 `VkImageView`；新视图创建后重建所有 framebuffer |
-| Render pass / 管线状态 | PSO（`CreateGraphicsPipelineState`）与尺寸无关并保留 | `VkPipeline` 和 `VkPipelineLayout` 与尺寸无关并保留；`VkRenderPass` 可能内嵌附件尺寸语义 —— 仅在现有 render pass 依赖旧 extent 时重建（或使用 `VK_KHR_dynamic_rendering` 使 render pass 无需重建） |
-| Viewport / scissor / 投影 | 从 `context.Width()/Height()` 调用 `RSSetViewports` / `RSSetScissorRects`；`Perspective(0.9f, width / height, ...)` | 每帧从新 `VkExtent2D` 调用 `vkCmdSetViewport` / `vkCmdSetScissor`；相同的投影宽高比公式 |
-| 尺寸无关几何与着色器 | 保留立方体 VB/IB 和 root signature；`depth_test.vs.cso` / `depth_test.ps.cso` 只加载一次 | 保留立方体 `VkBuffer`（顶点/索引）和描述符集；由共享 HLSL 创建一次 `depth_test.vs.spv` / `depth_test.ps.spv` |
-| Out-of-date 处理 | `ResizeBuffers` 失败返回 `HRESULT`（例如仍有后台缓冲引用时 `DXGI_ERROR_INVALID_CALL`）；`Present` 可返回设备移除/重置错误；本 demo 用 `HR(hr)` 检查 `ResizeBuffers` 失败并抛出 | 检查 `vkAcquireNextImageKHR` 和 `vkQueuePresentKHR` 的 `VK_ERROR_OUT_OF_DATE_KHR` / `VK_SUBOPTIMAL_KHR` 并重建 swap chain；若 extent 变化则在 suboptimal 时重建 |
-| 用于 self-test 的后台缓冲捕获 | `Context::CaptureBackBuffer`：把后台缓冲屏障到 `COPY_SOURCE`，`CopyTextureRegion` 到回读缓冲，映射；footprint 按每次捕获设定 | 把 swap-chain 图像拷贝到 host-visible staging `VkBuffer`（`vkCmdCopyImageToBuffer`，要求 swap-chain 图像带 `VK_IMAGE_USAGE_TRANSFER_SRC_BIT`），或先渲染到可拷贝的离屏图像；检查 `VkContext.cpp` 中的 swap-chain 图像 usage 标志 —— 若缺少 `VK_IMAGE_USAGE_TRANSFER_DST_BIT`，不要假设 resolve/拷贝到 swap-chain 图像可行；任何 `VkContext` 改动需与经理协调 |
-| 脚本化 `--resize-test` | 4 阶段 x 10 帧：`{1280x720, 960x540, 1600x900, 1280x720}`；第 10 帧一次性捕获；PPM `resize_<W>x<H>.ppm` | 相同四个尺寸和每阶段 10 帧；阶段间调用同一个 `Resize()` 方法；验证后台缓冲尺寸和非背景像素；日志 `[resize-test] finished: 4 sizes x 10 frames verified, result=PASS` |
+| Resize 触发 | Win32 子类 `WM_ENTERSIZEMOVE` / `WM_SIZE` / `WM_EXITSIZEMOVE` -> `ConsumeResizeRequest` -> `demo.Resize` | 相同共享 `Window`/`DemoRunner` 钩子；`VK_KHR_surface` + `VK_KHR_win32_surface`；调整 OS 窗口发出相同 `WM_SIZE` 提交（脚本阶段先调用 `glfwSetWindowSize`） |
+| 等待 GPU | `WaitForGpu()`（围栏等待所有在途命令列表） | `RebuildSwapChain` 中经 `Context::WaitIdle()` 调用 `vkDeviceWaitIdle`，并在 `demo.Resize` 中释放 demo 视图/framebuffer/深度之前调用 |
+| Swap-chain 像素存储 | `IDXGISwapChain::ResizeBuffers(0, width, height, DXGI_FORMAT_UNKNOWN, 0)` | `vkCreateSwapchainKHR`（`imageExtent = {width, height}`，`oldSwapchain = old chain`），随后 `vkDestroySwapchainKHR(oldSwapchain)`；extent 钳制到 `[minImageExtent, maxImageExtent]`；Win32 上 caps 把它绑定到窗口，因此 demo 先调整窗口 |
+| 后台缓冲视图 | `GetBuffer(i, ...)` + 在重建的 RTV 堆上 `CreateRenderTargetView` | context 用 `vkGetSwapchainImagesKHR` + `vkCreateImageView`（2D、`VK_IMAGE_ASPECT_COLOR_BIT`、swap-chain 格式），demo 为带深度的 pass 再建一组 |
+| 深度缓冲 | 按新宽/高重建 `D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL` 的 `D32_FLOAT` 纹理；重建 DSV 堆/描述符 | `CreateDepthResources()`：新 `VkImage`（`VK_FORMAT_D32_SFLOAT`、`VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT`、新 `VkExtent2D`）+ device-local 内存 + `vkCreateImageView`（`VK_IMAGE_ASPECT_DEPTH_BIT`）；render pass 的 `UNDEFINED -> DEPTH_STENCIL_ATTACHMENT_OPTIMAL` 转换处理布局 |
+| 每帧绑定的渲染目标 | 无 framebuffer 对象；每帧 `OMSetRenderTargets(1, &rtv, FALSE, &dsv)` | 每图像 demo `VkFramebuffer` 引用新颜色 `VkImageView` 和深度 `VkImageView`；通过 `vkCmdBeginRenderPass` 绑定 |
+| Render pass / 管线状态 | PSO（`CreateGraphicsPipelineState`）与尺寸无关并保留 | `VkRenderPass`、`VkPipeline`、`VkPipelineLayout` 均与尺寸无关并保留（只有格式/状态；动态 viewport/scissor） |
+| Viewport / scissor / 投影 | 从 `context.Width()/Height()` 调用 `RSSetViewports` / `RSSetScissorRects`；`Perspective(0.9f, width / height, ...)` | 每帧从 `context.Extent()` 调用 `vkCmdSetViewport`（负高度 Y 翻转）/ `vkCmdSetScissor`；相同投影宽高比公式 |
+| 尺寸无关几何与着色器 | 保留立方体 VB/IB 和 root signature；`depth_test.vs.cso` / `depth_test.ps.cso` 加载一次 | 保留立方体顶点/索引 `VkBuffer`；由共享 HLSL 加载一次 `depth_test.vs.spv` / `depth_test.ps.spv`（`REUSE_SHADER_SET depth_test`） |
+| Out-of-date 处理 | `ResizeBuffers` 失败返回 `HRESULT`（例如仍有后台缓冲引用时 `DXGI_ERROR_INVALID_CALL`）；`Present` 可返回设备移除/重置；本 demo 用 `HR(hr)` 检查并抛出 | acquire/present 的 `VK_ERROR_OUT_OF_DATE_KHR` / `VK_SUBOPTIMAL_KHR`：`m_swapchainOutOfDate` + 通过同一 `RebuildSwapChain` 核心重建（acquire OUT_OF_DATE 立即有界重试，SUBOPTIMAL/present 下一帧重建）；从不致命 |
+| 用于 self-test 的后台缓冲捕获 | `Context::CaptureBackBuffer`：屏障到 `COPY_SOURCE`，`CopyTextureRegion` 到回读缓冲，映射 | `VkContext` staging `VkBuffer` + present 之前在独立命令缓冲中 `vkCmdCopyImageToBuffer`；swap-chain `imageUsage` 已包含 `VK_IMAGE_USAGE_TRANSFER_SRC_BIT`；`CancelCaptureRequest()` 在捕获帧后解除；`DestroyCaptureResources()` 在 resize 时丢弃 staging 状态 |
+| 脚本化 `--resize-test` | 4 阶段 x 10 帧：`{1280x720, 960x540, 1600x900, 1280x720}`；第 10 帧一次性捕获；PPM `resize_<W>x<H>.ppm` | 相同四个尺寸、每阶段 10 帧、阶段间调用同一个 `Resize()` 方法、相同 `VerifyStage`/`WriteStagePpm`；`VerifyStage` 把捕获尺寸与期望尺寸和 `context.Extent()` 比较；日志 `[resize-test] finished: 4 sizes x 10 frames verified, result=PASS` |
 
-功能门禁（`scripts/verify.ps1`）在窗口 resize 过程中不做逐像素跨后端比较：它对每个可用目标运行 `--resize-test`，要求退出码 0、零 `[ERROR]` 行且每个目标至少三条 resize 记录。在 Vulkan 目标实现之前，Vulkan 占位符无法满足该检查。
+功能门禁（`scripts/verify.ps1`）在窗口 resize 过程中不做逐字节后端比较：它对每个可用目标运行 `--resize-test`，要求退出码 0、零 `[ERROR]` 行且每个目标至少三条 resize 记录。本次构建中 `d3d12_resize_swapchain_rebuild` 和 `vulkan_resize_swapchain_rebuild` 都通过该检查（见下方实测表）。
 
 ## 代码地图 + 运行与验证
 
@@ -259,10 +305,13 @@ Vulkan 的 `Resize(context, width, height)` 必须按同样的“只重建拥有
 | `source/common/AppCommon.h`、`source/common/AppCommon.cpp` | `AppOptions::resizeTest`、`AppOptions::resizeOutDir`；解析 `--resize-test`、`--resize-out-dir <dir>` / `--resize-out-dir=<dir>`。 |
 | `source/common/DemoRunner.h` | 检测 `Demo::kResizableWindow`；调用 `ConfigureResizeTest`；在 `PollEvents` 之后把 `window.ConsumeResizeRequest` 排入 `demo.Resize(context, width, height)`；支持 `IsFinished()` 提前退出和 `ExitOk()` 退出码。其他 demo 通过 `if constexpr (requires ...)` 把这些钩子编译掉。 |
 | `source/common/d3d12/D3D12Context.h`、`.cpp` | `Context::Resize(UINT width, UINT height)`：零/同尺寸保护、`WaitForGpu()`、丢弃捕获资源、释放 RTV 堆/后台缓冲、调用 `ResizeBuffers(0, w, h, DXGI_FORMAT_UNKNOWN, 0)`、重建 RTV 堆 + 后台缓冲 + RTV、更新 `m_width/m_height`。还有用于一次性注册捕获的 `CancelCaptureRequest()`。 |
+| `source/common/vulkan/VkContext.h`、`source/common/vulkan/VkContext.cpp` | `Context::Resize(width, height)`（零/同尺寸保护在 `vkDeviceWaitIdle` **之前**返回 `false`）、`RebuildSwapChain`（与 out-of-date 路径共享的单一重建核心）、`RecoverSwapChainFromOutOfDate`、`CreateSwapChain(oldSwapchain, requestedExtent)` + `FetchSwapChainImages`、`CreateImageViews` / `CreateFramebuffers` / 每图像 `renderFinished` 信号量、`DestroyCaptureResources`、`CancelCaptureRequest()`、`Window()` 访问器、`m_swapchainOutOfDate` 延迟恢复。跨重建保留 render pass、命令缓冲、`imageAvailable` 信号量、在途围栏和管线对象。 |
 | `source/resize_swapchain_rebuild/d3d12/main.cpp` | 薄入口：`common::RunDemo<d3d12::Context, demo::ResizeSwapchainDemo>(argc, argv, "D3D12 Resize Swap Chain Rebuild")`。 |
 | `source/resize_swapchain_rebuild/d3d12/ResizeSwapchainResources.h` | 一次性尺寸无关初始化：root signature（b0 16 DWORD）、立方体 `VertexPC` VB/IB、由共享 `depth_test.vs.cso` / `depth_test.ps.cso` 创建的 PSO、命令列表；`RebuildDepthTarget(device, width, height)` 处理尺寸相关的 `D32_FLOAT` 深度缓冲 + DSV。 |
 | `source/resize_swapchain_rebuild/d3d12/ResizeSwapchainDemo.h` | `kResizableWindow = true`；`kResizeTestStageCount` / `kResizeTestFramesPerStage` / `kResizeTestSizes`；`ConfigureResizeTest`；唯一的 `Resize(context, width, height)` 入口；`RenderFrame`；`StepResizeTest` / `VerifyStage` / `CountNonBackgroundPixels` / `WriteStagePpm` / `AdvanceStage`；`IsFinished` / `ExitOk`。 |
-| `CMakeLists.txt` | `add_graphics_demo(resize_swapchain_rebuild ...)` 配合 `REUSE_SHADER_SET depth_test`；D3D12 源加上 `VULKAN_SOURCES ${RESIZE_SWAPCHAIN_VULKAN_SOURCES}`。如果 `source/resize_swapchain_rebuild/vulkan/main.cpp` 尚未存在，CMake 只在构建树生成 `resize_swapchain_rebuild_vulkan_placeholder.cpp`（永不提交）；该文件存在后重新配置会 glob Vulkan 源。 |
+| `source/resize_swapchain_rebuild/vulkan/main.cpp` | 薄入口：`common::RunDemo<vk::Context, demo::ResizeSwapchainDemo>(argc, argv, "Vulkan Resize Swap Chain Rebuild")`。 |
+| `source/resize_swapchain_rebuild/vulkan/ResizeSwapchainDemo.h` | `kResizableWindow = true`；`kResizeTestStageCount` / `kResizeTestFramesPerStage` / `kResizeTestSizes`；`ConfigureResizeTest`；`CreateRenderPass`（swap chain 格式 + `D32_SFLOAT`，创建一次）；`CreateSwapChainTargets` / `DestroySwapChainTargets`（自有颜色视图、深度图像/视图/内存、framebuffer）；`CreateGeometryBuffers` + `CreatePipeline`（一次，`VK_DYNAMIC_STATE_VIEWPORT/SCISSOR`）；`Resize(context, width, height)`（需要时用 `glfwSetWindowSize` 跟随窗口，`WaitIdle`，在 `context.Resize` **之前**释放 demo 目标，之后重建）；`RenderFrame` 从 `context.Extent()` 设置动态 viewport/scissor 和投影宽高比；`StepResizeTest` / `VerifyStage` / `CountNonBackgroundPixels` / `WriteStagePpm` / `AdvanceStage`；`IsFinished` / `ExitOk`。 |
+| `CMakeLists.txt` | `add_graphics_demo(resize_swapchain_rebuild ...)` 配合 `REUSE_SHADER_SET depth_test`；D3D12 源加上 `VULKAN_SOURCES ${RESIZE_SWAPCHAIN_VULKAN_SOURCES}`。`source/resize_swapchain_rebuild/vulkan/main.cpp` 存在后，`CONFIGURE_DEPENDS` glob 会拾取真实 Vulkan 源；生成的 `resize_swapchain_rebuild_vulkan_placeholder.cpp`（只在构建树，永不提交）保持为缺失目录的回退。 |
 | `shaders/depth_test.hlsl` | 原样复用；不存在 `shaders/resize_swapchain_rebuild.hlsl`。 |
 | `README.md`、`docs/learning-path.md` | 本 demo 的索引行与状态板条目。 |
 
@@ -273,17 +322,20 @@ Vulkan 的 `Resize(context, width, height)` 必须按同样的“只重建拥有
 .\out\zhmgr\debug\bin\d3d12_resize_swapchain_rebuild.exe --frames 120
 .\out\zhmgr\debug\bin\d3d12_resize_swapchain_rebuild.exe --resize-test --resize-out-dir capture
 .\out\zhmgr\debug\bin\d3d12_resize_swapchain_rebuild.exe --frames 30 --freeze-time 0.723 --screenshot capture\resize_frozen.ppm --self-test
+.\out\zhmgr\debug\bin\vulkan_resize_swapchain_rebuild.exe --frames 120
+.\out\zhmgr\debug\bin\vulkan_resize_swapchain_rebuild.exe --resize-test --resize-out-dir capture
+.\out\zhmgr\debug\bin\vulkan_resize_swapchain_rebuild.exe --frames 30 --freeze-time 0.723 --screenshot capture\resize_frozen_vk.ppm --self-test
 ```
 
 手动测试：拖拽窗口边框（观察日志在松开鼠标时提交一次）、最大化/还原（非拖拽 `WM_SIZE` 立即提交）、最小化再还原（最小化的 `SIZE_MINIMIZED` 被跳过；还原时重建一次）。
 
 ### 验证（D3D12 —— 实测）
 
-这些数字来自 zh 分支 `zhmgr` 构建（`build.bat debug zhmgr`，增量构建，exit 0）后运行 D3D12 可执行文件的实测。
+这些数字来自 zh 分支 `zhmgr` 构建（`build.bat clean zhmgr` / `build.bat debug zhmgr`，exit 0）后运行 D3D12 可执行文件的实测。
 
 | 检查项 | D3D12 结果 |
 | --- | --- |
-| 构建（`build.bat debug zhmgr`） | PASS —— exit 0；`d3d12_resize_swapchain_rebuild.exe` 由真实源码链接；`vulkan_resize_swapchain_rebuild.exe` 是生成的占位符 |
+| 构建（`build.bat clean zhmgr`） | PASS —— exit 0，20 个可执行文件；`d3d12_resize_swapchain_rebuild.exe` 由真实源码链接 |
 | `--frames 120` | exit 0；`[ERROR]` 0；`[WARN]` 0；以 `[INFO] Rendered 120 frames in total` / `[INFO] D3D12 resources released` 结束 |
 | `--resize-test --resize-out-dir capture` | exit 0；`[ERROR]` 0；`[WARN]` 0；`Rendered 40 frames in total`；4/4 阶段 PASS；3 条 `[resize] back buffers now ...` 重建日志（960x540、1600x900、1280x720） |
 | 阶段 1/4 — 1280x720 | 后台缓冲实际 1280x720，viewport 1280x720；self-test PASS —— **167745** 个像素与清屏色不同；`resize_1280x720.ppm` 2,764,816 字节 |
@@ -291,14 +343,31 @@ Vulkan 的 `Resize(context, width, height)` 必须按同样的“只重建拥有
 | 阶段 3/4 — 1600x900 | 后台缓冲实际 1600x900，viewport 1600x900；self-test PASS —— **266621** 个像素与清屏色不同；`resize_1600x900.ppm` 4,320,016 字节 |
 | 阶段 4/4 — 1280x720 | 后台缓冲实际 1280x720，viewport 1280x720；self-test PASS —— **167087** 个像素与清屏色不同；`resize_1280x720.ppm` 2,764,816 字节（与阶段 1 同名；阶段 4 覆盖它） |
 | 阶段汇总 | `[resize-test] finished: 4 sizes x 10 frames verified, result=PASS` |
-| 冻结帧（`--frames 30 --freeze-time 0.723 --screenshot ... --self-test`） | exit 0；`[ERROR]` 0；`[WARN]` 0；self-test PASS —— **170120** 个像素与清屏色不同；1280x720 PPM 2,764,816 字节；SHA-256 `DE0748E749065E1673C37BD1F3C26F24F871EB394A7F6704A5314C33240E9121`（与 `depth_test` 冻结帧一致） |
+| 冻结帧（`--frames 30 --freeze-time 0.723 --screenshot ... --self-test`） | exit 0；`[ERROR]` 0；`[WARN]` 0；self-test PASS —— **170120** 个像素与清屏色不同；1280x720 PPM 2,764,816 字节；SHA-256 `DE0748E749065E1673C37BD1F3C26F24F871EB394A7F6704A5314C33240E9121` |
 | `--resize-test` 日志不变量 | 每个阶段日志的 `back buffer actual` = 期望尺寸 = `viewport`；`[resize] back buffers now` 出现在 960x540、1600x900 和 1280x720 |
-| 原生 `WM_*` 路径（手动 Win32 消息测试） | `WM_ENTERSIZEMOVE` → `WM_SIZE(960, 540)` → `WM_EXITSIZEMOVE`：一条 `[window] resize committed: 960x540 -> pending swap chain rebuild`、一条 `[resize] back buffers now 960x540, viewport 960x540 ...`、exit 0、0 `[ERROR]` / 0 `[WARN]`；`WM_SIZE(SIZE_MINIMIZED)` 记录 `[window] WM_SIZE SIZE_MINIMIZED -> keep current swap chain, defer resize` 且不重建，随后还原 `WM_SIZE(960, 540)` 重建一次、exit 0、0 `[ERROR]` / 0 `[WARN]` |
-| 门禁（`pwsh scripts/verify.ps1 -BuildTag zhmgr`） | 功能检查：运行 `--resize-test`，要求 exit 0、零 `[ERROR]` 行和 ≥ 3 条 resize 记录（`-MinResizeEvents 3`）；Vulkan 占位目标在 Vulkan 实现落地前预期失败 |
+| 门禁（`pwsh scripts/verify.ps1 -BuildTag zhmgr`） | 功能检查 PASS：exit 0、零 `[ERROR]`、4 stage(s) / 26 resize record(s) |
 
-Vulkan 列：**pending** —— Vulkan 源码尚不存在；`vulkan_resize_swapchain_rebuild` 是占位符，运行后立即以 0 退出且不写任何帧，因此没有 Vulkan 验证数字可报告。不要把这些 D3D12 数字复制到 Vulkan 列，直到 Vulkan 侧实现并实测。
+### 验证（Vulkan —— 实测）
 
-各阶段像素数不同是因为立方体随 `time` 持续旋转：960x540 阶段的像素数约为 1280x720 阶段的四分之一（总像素 518,400 对 921,600），两个 1280x720 阶段（阶段 1 和阶段 4）在不同动画相位捕获，所以非清屏像素数不同（167745 对 167087），尽管帧尺寸相同。冻结运行（`--freeze-time 0.723`）固定了相位，因此与 `depth_test` 冻结帧一致（170120 个非清屏像素）。
+这些数字来自同一 zh `zhmgr` 构建的 Vulkan 可执行文件（`vulkan_resize_swapchain_rebuild.exe` 由 `source/resize_swapchain_rebuild/vulkan/main.cpp` 等真实源链接，无占位符），在门禁 `verify.ps1` 及其 `--resize-test` 日志中实测。
+
+| 检查项 | Vulkan 结果 |
+| --- | --- |
+| 构建（`build.bat clean zhmgr`） | PASS —— exit 0，20 个可执行文件；`vulkan_resize_swapchain_rebuild.exe` 由真实源链接，无占位符 |
+| `--frames 120` | exit 0；`[ERROR]` 0；`[WARN]` 1（白名单 `vkCreateSwapchainKHR` MUTABLE_FORMAT 误报）；`[INFO] Rendered 120 frames in total` / `[INFO] Vulkan resources released` |
+| `--resize-test --resize-out-dir <dir>` | exit 0；`[ERROR]` 0；`[WARN]` 4（初始创建 + 3 次重建，均为同一白名单误报）；`Rendered 40 frames in total`；4/4 阶段 PASS；3 条 `[resize] swap chain rebuilt: ...` 日志（960x540、1600x900、1280x720），每条都是 `3 images, oldSwapchain handover`；没有 `VK_SUBOPTIMAL_KHR` / `VK_ERROR_OUT_OF_DATE_KHR` 恢复触发 |
+| 阶段 1/4 — 1280x720 | 后台缓冲实际 1280x720，viewport 1280x720；self-test PASS —— **165738** 个像素与清屏色不同；`resize_1280x720.ppm` 2,764,816 字节 |
+| 阶段 2/4 — 960x540 | 后台缓冲实际 960x540，viewport 960x540；self-test PASS —— **91549** 个像素与清屏色不同；`resize_960x540.ppm` 1,555,215 字节 |
+| 阶段 3/4 — 1600x900 | 后台缓冲实际 1600x900，viewport 1600x900；self-test PASS —— **255677** 个像素与清屏色不同；`resize_1600x900.ppm` 4,320,016 字节 |
+| 阶段 4/4 — 1280x720 | 后台缓冲实际 1280x720，viewport 1280x720；self-test PASS —— **159560** 个像素与清屏色不同；`resize_1280x720.ppm` 2,764,816 字节（与阶段 1 同名；阶段 4 覆盖它） |
+| 阶段汇总 | `[resize-test] finished: 4 sizes x 10 frames verified, result=PASS` |
+| 冻结帧（`--frames 30 --freeze-time 0.723 --screenshot ... --self-test`） | exit 0；`[ERROR]` 0；`[WARN]` 1（白名单）；self-test PASS —— **170120** 个像素与清屏色不同；1280x720 PPM 2,764,816 字节；SHA-256 `DE0748E749065E1673C37BD1F3C26F24F871EB394A7F6704A5314C33240E9121`；**与 D3D12 冻结 PPM 逐字节一致**（SHA-256 相同） |
+| `--resize-test` 日志不变量 | 每个阶段日志的 `back buffer actual` = 期望尺寸 = `viewport` = 报告的 swap chain extent；`[resize] swap chain rebuilt:` 出现在 960x540、1600x900 和 1280x720 |
+| 门禁（`pwsh scripts/verify.ps1 -BuildTag zhmgr`） | 目标行 PASS；功能检查 PASS：exit 0、零 `[ERROR]`、4 stage(s) / 25 resize record(s) |
+
+阶段像素数在运行间不是确定的，因为 `time` 是真实墙钟；门禁内相同脚本运行给出不同计数（相同尺寸、相同 PASS）。只有冻结时间运行（`--freeze-time 0.723`）可逐位复现，并且与 D3D12 完全一致。
+
+各阶段像素数不同是因为立方体随 `time` 持续旋转：960x540 阶段的像素数约为 1280x720 阶段的四分之一（总像素 518,400 对 921,600），两个 1280x720 阶段在不同动画相位捕获，所以非清屏像素数不同。冻结运行（`--freeze-time 0.723`）固定了相位，因此与 `depth_test` 冻结帧一致（170120 个非清屏像素）。
 
 ## 踩坑
 
@@ -308,7 +377,9 @@ Vulkan 列：**pending** —— Vulkan 源码尚不存在；`vulkan_resize_swapc
 - **拖拽时每次 `WM_SIZE` 都重建 swap chain** —— 症状：拖拽时窗口边框卡顿或闪烁；调整大小感觉“卡住”。原因：模态移动/调整循环持续发出 `WM_SIZE`，每个像素都执行完整的 `WaitForGpu` + `ResizeBuffers` + 深度重建代价过高。修复：`WM_ENTERSIZEMOVE` 设置 `m_inSizeMove`；拖拽期间只记住待处理尺寸；在 `WM_EXITSIZEMOVE` 提交一次（非拖拽的 `WM_SIZE` 如最大化/还原立即提交）。
 - **resize 时重建 PSO、root signature、顶点/索引缓冲或着色器** —— 症状：每次 resize 帧时间尖峰；日志显示重复的 `CreateGraphicsPipelineState` / 着色器加载。原因：把 resize 当作“重建渲染器”。这些对象都不依赖像素尺寸：PSO 捕获格式/状态/着色器/采样数，viewport 和 scissor 是动态状态，`mvp` 是每帧常量，立方体网格位于模型空间。修复：只创建一次（日志打印 `PSO created once from depth_test shaders ...; it has no size dependency and is reused across ResizeBuffers`），resize 时只重建 swap-chain 后台缓冲/RTV、深度缓冲/DSV、viewport、scissor 和投影宽高比。
 - **留下硬编码的 1280x720 viewport 或固定 16:9 投影宽高比** —— 症状：resize 后立方体被画到角落或被裁剪（调试层：viewport/scissor 超出渲染目标），或在非 16:9 窗口尺寸下立方体拉伸。原因：viewport/scissor/投影在启动时只计算一次。修复：每帧从 `context.Width()/Height()` 计算 `viewport`、`scissor` 和 `aspect = width / height`（本 demo 在 `RenderFrame` 中做，而不仅在 `Resize` 中）。
-- **陈旧的深度/DSV 和捕获资源** —— 症状：resize 后把旧 DSV 绑定到新尺寸 RTV 导致验证错误，或捕获回读 footprint 错误 / PPM 损坏。原因：深度缓冲/DSV 和捕获回读 footprint 都是按旧 extent 创建的。修复：`RebuildDepthTarget` 重置 `m_dsvHeap` 和 `m_depthBuffer` 并按新尺寸重建两者；`Context::Resize` 丢弃 `m_captureReadback`/footprint/捕获数据，重置捕获命令列表/分配器，使下一次捕获按新尺寸分配。
+- **陈旧的深度/DSV 和捕获资源** —— 症状：resize 后把旧 DSV 绑定到新尺寸 RTV 导致验证错误，或捕获回读 footprint 错误 / PPM 损坏。原因：深度缓冲/DSV 和捕获回读 footprint 都是按旧 extent 创建的。修复：`RebuildDepthTarget` 重置 `m_dsvHeap` 和 `m_depthBuffer` 并按新尺寸重建两者；`Context::Resize` 丢弃 `m_captureReadback`/footprint/捕获数据，重置捕获命令列表/分配器，使下一次捕获按新尺寸分配。Vulkan 同理：demo 按新 extent 重建深度 `VkImage`/视图，`DestroyCaptureResources()` 释放 staging 缓冲和每图像 `captureDone` 信号量，使 `EnsureCaptureResources()` 按新尺寸重新分配。
 - **以为 resize 会重置深度缓冲状态** —— 症状：如果你像仍在拷贝状态那样把全新深度缓冲从 `DEPTH_WRITE` 转换，或期待旧深度缓冲的转换，会出现调试层状态提升/屏障混乱。原因：新深度纹理直接以 `D3D12_RESOURCE_STATE_DEPTH_WRITE` 和 `D3D12_CLEAR_VALUE` 为 `1.0f` 创建；它从不离开 `DEPTH_WRITE`。修复：每帧绑定并 `ClearDepthStencilView`；本 demo 不需要显式深度转换。
 - **以为 `--resize-test` 的两个 1280x720 阶段会产生两个不同文件** —— 症状：测试后只有一个 `resize_1280x720.ppm`；其非清屏像素数匹配阶段 4 而非阶段 1。原因：两个阶段都写 `resize_1280x720.ppm`；后面的阶段覆盖前面的。修复：如果需要两者，可依赖阶段 1 的日志尺寸/self-test 计数，或修改测试在阶段间复制文件以保留两张图像。
-- **以为 Vulkan 在这里与 D3D12 行为相同** —— 症状：Vulkan 上不存在 `ResizeBuffers`，且如果 swap-chain 图像的 `usage` 标志缺少 `VK_IMAGE_USAGE_TRANSFER_DST_BIT`，它可能不能作为拷贝/resolve 目标；重建 swap chain 后旧 `VkFramebuffer` 和图像视图失效，render pass 还可能固化附件尺寸语义。原因：Vulkan swap chain、图像视图、framebuffer 和深度附件是独立对象；呈现可能返回 `VK_ERROR_OUT_OF_DATE_KHR` / `VK_SUBOPTIMAL_KHR`。修复：释放前 `vkDeviceWaitIdle`，重建 swap chain + 视图 + framebuffer + 深度图像，保留管线/管线布局/顶点缓冲，并在 Vulkan 侧落地前把上述 Vulkan 章节视为未验证。
+- **以为 Vulkan 在这里与 D3D12 行为相同** —— 不存在 `ResizeBuffers`；swap chain 用 `vkCreateSwapchainKHR` + `oldSwapchain` 交接重建，旧视图/framebuffer/每图像信号量必须在新链存在之后、旧链销毁之前销毁（`VkImageView` 不能比它的 `VkSwapchainKHR` 活得更久）。`VkFramebuffer` 和深度 `VkImage` 绑定 extent 必须重建；`VkRenderPass` 只含格式因此保留（实测 —— 验证层跨四个尺寸沉默），`VkPipeline` 因为 viewport/scissor 是动态状态而保留。呈现可能返回 `VK_ERROR_OUT_OF_DATE_KHR` / `VK_SUBOPTIMAL_KHR`；`VkContext` 通过 `Resize()` 使用的同一 `RebuildSwapChain` 核心吞掉两者（acquire 有界重试，下一 `BeginFrame` 延迟重建）。
+- **请求 Win32 窗口并不具备的 Vulkan swap chain extent** —— 症状：`[resize] size mismatch after rebuild: requested 960x540, swap chain reports 1280x720`；阶段以旧 1280x720 帧失败。原因：Windows surface 上 `caps.maxImageExtent == caps.currentExtent`（窗口客户区），请求 extent 会被钳回窗口尺寸。修复：先调整真实窗口（在 `context.Resize()` 之前调用 `glfwSetWindowSize(window->Native(), width, height)`）；`SetWindowPos` 同步派发 `WM_SIZE`，因此 `vkCreateSwapchainKHR` 运行时 surface extent 已匹配，挂起的 `ConsumeResizeRequest` 在下一帧成为同尺寸无操作。
+- **忘记 Vulkan 每图像信号量跟随图像数量** —— `m_renderFinished`（以及捕获的 `m_captureDone`）每个 swap chain 图像一个。重建后新链可能报告不同图像数量；按新 `m_swapchainImages.size()` 销毁并重建 `m_renderFinished` 并重置 `m_imagesInFlight`，否则下一帧会用已不存在图像对应的信号量提交。本次实测每个阶段都报告 3 张图像。

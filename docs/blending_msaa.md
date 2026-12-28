@@ -48,7 +48,7 @@
 **D3D12**（`source/blending_msaa/d3d12/BlendingMsaaDemo.h`）：MSAA 目标是单独的 `D3D12_RESOURCE_DESC` 纹理，`SampleDesc {4, 0}`（`DXGI_FORMAT_R8G8B8A8_UNORM` + `DXGI_FORMAT_D32_FLOAT`）和 `TEXTURE2DMS` 视图（`D3D12_RTV_DIMENSION_TEXTURE2DMS`、`D3D12_DSV_DIMENSION_TEXTURE2DMS`）。`ResolveSubresource(backBuffer, 0, m_msaaColor, 0, kMsaaColorFormat)` 在四个屏障之间把每像素四个采样平均到后台缓冲：MSAA 颜色 `RENDER_TARGET -> RESOLVE_SOURCE`、后台缓冲 `PRESENT -> RESOLVE_DEST`、后台缓冲 `RESOLVE_DEST -> PRESENT`、MSAA 颜色 `RESOLVE_SOURCE -> RENDER_TARGET`。深度目标整个生命周期留在 `DEPTH_WRITE`（无屏障）。
 
 **Vulkan**（`source/blending_msaa/vulkan/BlendingMsaaResources.h` + `BlendingMsaaDemo.h`）：
-- 4x 颜色图像为 `VK_FORMAT_R8G8B8A8_UNORM`、`samples = VK_SAMPLE_COUNT_4_BIT`、`VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT`；4x 深度图像为 `VK_FORMAT_D32_SFLOAT`、`samples = VK_SAMPLE_COUNT_4_BIT`、`VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT`。两者均为 `DEVICE_LOCAL`、`VK_IMAGE_TILING_OPTIMAL`，并在 `CreateSampleTargets` 的一次性命令缓冲中从 `UNDEFINED` 转到 `COLOR_ATTACHMENT_OPTIMAL`；render pass 中深度附件使用 `initialLayout = UNDEFINED`、`loadOp = CLEAR`、`storeOp = DONT_CARE`、`finalLayout = DEPTH_STENCIL_ATTACHMENT_OPTIMAL`。
+- 4x 颜色图像为 `VK_FORMAT_R8G8B8A8_UNORM`、`samples = VK_SAMPLE_COUNT_4_BIT`、`VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT`；4x 深度图像为 `VK_FORMAT_D32_SFLOAT`、`samples = VK_SAMPLE_COUNT_4_BIT`、`VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT`。两者均为 `DEVICE_LOCAL`、`VK_IMAGE_TILING_OPTIMAL`。4x 颜色图像在 `CreateSampleTargets` 的一次性命令缓冲中从 `UNDEFINED` 转到 `COLOR_ATTACHMENT_OPTIMAL`，匹配离屏 render pass 的 `initialLayout`；4x 深度图像没有一次性屏障，保持在 `VK_IMAGE_LAYOUT_UNDEFINED` —— render pass 声明 `initialLayout = UNDEFINED`、`loadOp = CLEAR`、`storeOp = DONT_CARE`、`finalLayout = DEPTH_STENCIL_ATTACHMENT_OPTIMAL`。
 - demo 创建自己的 render pass（`CreateOffscreenRenderPass`）：附件 0 = 4x 颜色（进出均为 `COLOR_ATTACHMENT_OPTIMAL`），附件 1 = 4x 深度，一个 subpass，以及与 `render_to_texture` 相同的外部 -> 0 / 0 -> 外部依赖对。`CreateOffscreenFramebuffer` 用这两个视图构建一个 framebuffer。
 - **resolved 图像**是一张单采样 `VK_FORMAT_R8G8B8A8_UNORM` `VkImage`，带 `VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT`（`m_resolvedImage` / `m_resolvedSampledView`），创建为 `UNDEFINED` 并一次性转到 `TRANSFER_DST_OPTIMAL`。
 - 每帧 resolve + present（四个显式屏障，`RecordMsaaColorBarrier` / `RecordResolvedBarrier`）：
@@ -60,10 +60,10 @@
   6. resolved 图像 `SHADER_READ_ONLY_OPTIMAL -> TRANSFER_DST_OPTIMAL`（`FRAGMENT_SHADER/SHADER_READ` -> `TRANSFER/TRANSFER_WRITE`）—— 下一帧的 resolve 目标。
 
 为什么 Vulkan 走中间图像路线而不是直接解析到 swap chain：
-- **在 render pass 内 resolve**（`pResolveAttachments` 指向 swap-chain 图像视图）是最干净的 Vulkan 方案（`vkCmdEndRenderPass` 时隐式 resolve，swap-chain 图像只处于 `COLOR_ATTACHMENT_OPTIMAL`），但 `vk::Context` 把 `m_swapchainImageViews` 设为私有（只暴露 `RenderPass()`、`Framebuffer(imageIndex)`、`SwapChain()`、`Extent()`、`SwapChainFormat()`），因此 demo 不改共享 context 就无法构建带 resolve 附件的 framebuffer。
-- **`vkCmdResolveImage` 直接写入 swap-chain 图像**需要 swap-chain `VkImage` 句柄以及 `imageUsage` 中包含 `VK_IMAGE_USAGE_TRANSFER_DST_BIT`；`vk::Context` 创建 swap chain 时用 `VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT`（TRANSFER_SRC 用于 `--screenshot`）且不暴露图像。修改 `vk::Context` 是共享基础改动，这里有意不做。
+- **在 render pass 内 resolve**（`pResolveAttachments` 指向 swap-chain 图像视图）是最干净的 Vulkan 方案（`vkCmdEndRenderPass` 时隐式 resolve，swap-chain 图像只处于 `COLOR_ATTACHMENT_OPTIMAL`），但 `vk::Context` 把 swap-chain 颜色视图（`m_swapchainImageViews`）和 framebuffer 设为私有（暴露 `RenderPass()`、`Framebuffer(imageIndex)`、`SwapChain()`、`Extent()`、`SwapChainFormat()`，以及较新的 `Device()` / `PhysicalDevice()` / `GraphicsQueueFamily()` / `Window()` 访问器和自 `resize_swapchain_rebuild` 起的 `Resize()`），因此 demo 不改共享 context 就无法基于 swap-chain 视图构建带 resolve 附件的 framebuffer。
+- **`vkCmdResolveImage` 直接写入 swap-chain 图像**需要 swap-chain `VkImage` 句柄以及 `imageUsage` 中包含 `VK_IMAGE_USAGE_TRANSFER_DST_BIT`；`vk::Context` 创建 swap chain 时用 `VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT`（TRANSFER_SRC 用于 `--screenshot`，没有 TRANSFER_DST）。原始图像可以用 `vkGetSwapchainImagesKHR(context.SwapChain())` 获取（`depth_test` 获取颜色视图时就是这样做的），但没有 TRANSFER_DST usage，把 `vkCmdResolveImage` 写入 swap-chain 图像是非法的。修改 `vk::Context` 的 swap-chain usage 属于共享基础改动，这里有意不做。
 - 额外代价是每帧一个全屏 `vkCmdDraw(3)`（1:1 POINT 采样拷贝）；present pass 复用现有的 `render_to_texture_present.{vs,ps}.spv` 及其 POINT + CLAMP 采样器，与 `compute_shader` 和 `render_to_texture` 完全一样。
-- **Resize**：`vk::Context` 目前没有 swap-chain 重建路径（固定尺寸窗口；`VK_ERROR_OUT_OF_DATE_KHR` 时 `BeginFrame()` 返回 `cmd == VK_NULL_HANDLE` 并跳过该帧）。MSAA 颜色、深度和 resolved 图像在 `Init` 中按 `m_context->Extent()` 一次创建，resize 不重建——与 D3D12 孪生实现及其他 Vulkan demo 相同限制。resize 时重建 swap-chain + 目标是 `resize_swapchain_rebuild` 的主题（`docs/resize_swapchain_rebuild.md`）。
+- **Resize**：本 demo 是固定尺寸窗口（未声明 `kResizableWindow`，因此 `DemoRunner` 创建不可缩放窗口，从不调用 demo 的 `Resize`）。`vk::Context` 本身自 `resize_swapchain_rebuild` 起已有 swap-chain 重建路径：`Context::Resize(width, height)` 以及自动的 `VK_ERROR_OUT_OF_DATE_KHR` / `VK_SUBOPTIMAL_KHR` 恢复会通过同一个 `RebuildSwapChain` 核心重建 swap chain（`oldSwapchain` 交接）、图像视图、render pass 和 framebuffer。该重建只触碰 `vk::Context` 拥有的对象：MSAA 颜色、深度和 resolved 图像在 `Init` 中按 `m_context->Extent()` 一次创建，extent 变化时不会重建 —— 与 D3D12 孪生实现相同的限制。resize 时重建 swap-chain + demo 目标是 `resize_swapchain_rebuild` 的主题（`docs/resize_swapchain_rebuild.md`）。
 
 D3D12 <-> Vulkan 差异：
 
@@ -81,7 +81,7 @@ D3D12 <-> Vulkan 差异：
 | 结果上屏 | present 引擎直接显示后台缓冲 | 全屏三角形（POINT + CLAMP）把 resolved 图像采样进 `vk::Context` 的 swap-chain render pass |
 | Swap-chain 屏障 | 后台缓冲手动 `ResourceBarrier` | 无：`vk::Context` render pass 转换 `UNDEFINED -> COLOR_ATTACHMENT_OPTIMAL -> PRESENT_SRC_KHR` |
 | 深度生命周期 | 留在 `DEPTH_WRITE`，无屏障 | 只在 render pass 内（`loadOp CLEAR`、`storeOp DONT_CARE`），无屏障 |
-| Resize | 目标不重建（固定尺寸） | 目标不重建（`vk::Context` 尚无重建路径） |
+| Resize | 目标不重建（固定尺寸） | 目标不重建（固定尺寸、不可缩放窗口；demo 目标只在 Init 创建，而 `vk::Context` 本身在 `Resize` / out-of-date 时重建其 swap chain） |
 
 ## 代码地图
 
@@ -129,6 +129,7 @@ D3D12 <-> Vulkan 差异：
 
 ## 踩坑
 
+- **透明几何必须在所有不透明几何之后、按固定远 -> 近顺序绘制** —— 混合方程（`SRC_ALPHA` / `ONE_MINUS_SRC_ALPHA`）读取目标像素，因此不可交换。`RenderFrame` 先画不透明立方体（混合 OFF、深度写入 ON、`vkCmdDrawIndexed(36, 1, 0, 0, 0)`），再按 `kQuads` 存储顺序（深度 5.2、3.0、2.6、2.2、1.8，远 -> 近）画 5 个世界空间透明四边形（混合 ON、深度测试 LESS、深度写入 OFF、cull NONE、`vkCmdDraw(30, 1, 0, 0)`）。在立方体之前画四边形或交换两个重叠四边形的顺序会改变混合颜色，即使每次 draw call 仍成功；Q0（在立方体后面）被深度测试拒绝，正是因为立方体先写了深度。
 - **4x MSAA 颜色图像必须以 `VK_IMAGE_USAGE_TRANSFER_SRC_BIT` 创建** —— 本 demo 第一次构建只用 `COLOR_ATTACHMENT_BIT` 创建。validation layer 随后每帧报告 `vkCmdPipelineBarrier(): pImageMemoryBarriers[0].newLayout (VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL) is not compatible with VkImage ... usage flags VK_IMAGE_USAGE_2_COLOR_ATTACHMENT_BIT_KHR`（`VUID-VkImageMemoryBarrier-oldLayout-01212`）和 `vkCmdResolveImage(): srcImage ... requires VK_IMAGE_USAGE_2_TRANSFER_SRC_BIT_KHR`（`VUID-vkCmdResolveImage-srcImage-06762`），触发重复消息上限（10x）——BARRIER 4 的 `oldLayout` 方向也遵循同一规则。修复：resolve 源使用 `VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT`；resolved 目标需要 `VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT`。
 - **4x render pass 要求每个附件都是 4x，且管线必须声明 `rasterizationSamples = 4`** —— MSAA 颜色附件、MSAA 深度附件（`createInfo.samples` 和 `VkAttachmentDescription::samples`，格式 `VK_FORMAT_D32_SFLOAT`）以及两条 MSAA 管线（`VkPipelineMultisampleStateCreateInfo::rasterizationSamples = VK_SAMPLE_COUNT_4_BIT`）必须一致。全屏 present 管线在 `vk::Context` 的单采样 render pass 中运行，因此必须声明 `VK_SAMPLE_COUNT_1_BIT` 并使用 `m_context->RenderPass()`——在离屏 pass 内绑定 present 管线（或在 swap-chain pass 内用 MSAA 管线）是 render-pass 兼容性错误。
 - **本驱动上 4x MSAA 采样位置与 D3D12 默认一致** —— 冻结截图逐字节一致（`maxDelta 0`，delta 0 下 `0` 个不同像素），包括四边形对角边和立方体轮廓。这发生在 Vulkan 标准采样位置的默认 4x 模式与 D3D12 默认 4x 模式重合时，并非代码强制。若未来改变采样数或驱动采用别的模式，应按门禁的 `ΔRGB > 8` 规则比较，而不是期望逐字节相等。
@@ -137,7 +138,7 @@ D3D12 <-> Vulkan 差异：
 - **清屏值是离屏 pass 的两项数组，present pass 的一项值** —— `VkRenderPassBeginInfo::pClearValues` 必须按附件顺序为每个附件列一个值：`clears[0]` = 颜色（`common::kClearColor`），`clears[1].depthStencil.depth = 1.0f`、`stencil = 0`。present pass（`vk::Context::RenderPass()`）只有一个颜色附件，因此 `clearValueCount = 1`。
 - **Push constant 块大小与阶段** —— `TransformData` 为 64 字节（`static_assert`），以 `VK_SHADER_STAGE_VERTEX_BIT` 推送；MSAA 管线布局有 `setLayoutCount = 0` 和一个 `VkPushConstantRange { VK_SHADER_STAGE_VERTEX_BIT, 0, 64 }`。遗漏 range 或阶段不匹配会让 `vkCmdPushConstants` 触发 validation 错误。MSAA 管线完全不需要描述符集（只有 present 管线有一个：`m_presentSetLayout`）。
 - **Vulkan swap chain 格式是 `B8G8R8A8_UNORM`，不是 `R8G8B8A8_UNORM`** —— 离屏目标和 resolved 图像是 `VK_FORMAT_R8G8B8A8_UNORM`（匹配 D3D12 `DXGI_FORMAT_R8G8B8A8_UNORM`），present 管线让格式转换发生在写入时（同 `render_to_texture`）。demo 中没有手动通道 swizzle；`vk::Context` 的 `--screenshot` 路径负责 BGRA -> RGBA 的 CPU 交换。
-- **MSAA 目标在 resize 时不重建** —— `vk::Context` 目前没有 swap-chain 重建路径（固定尺寸窗口，out-of-date 时 `BeginFrame` 返回 `frame.cmd == VK_NULL_HANDLE` 且 demo 跳过该帧）；4x 颜色、4x 深度和 resolved 图像在 `Init` 中按 `m_context->Extent()` 一次确定尺寸。窗口 resize 需要 `resize_swapchain_rebuild` 展示的 swap-chain + 目标重建。
+- **MSAA 目标在 resize 时不重建** —— 本 demo 不可缩放（未声明 `kResizableWindow`；固定 1280x720 窗口），其 4x 颜色、4x 深度和 resolved 图像在 `Init` 中按 `m_context->Extent()` 一次确定尺寸。`vk::Context` 会在 `Context::Resize()` 和 `VK_ERROR_OUT_OF_DATE_KHR` / `VK_SUBOPTIMAL_KHR` 时重建它自己的 swap chain（包括图像视图、render pass 和 framebuffer，随 `resize_swapchain_rebuild` 加入），但该路径不触碰 demo 拥有的目标；随 swap chain 一起重建 demo 目标是 `resize_swapchain_rebuild` 展示的内容。
 - **`vkCreateSwapchainKHR(): pCreateInfo->flags has ... VK_SWAPCHAIN_CREATE_MUTABLE_FORMAT_BIT_KHR`** —— Vulkan 运行中唯一的 `[WARN]` 行是 `vk::Context` 发出的已知 validation layer 误报（零初始化 swap-chain flags），在 `scripts/known-warnings.txt` 共享白名单中（`docs/verification.md`）；不是本 demo 的缺陷。
 
 ---
