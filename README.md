@@ -1,30 +1,35 @@
 # LearningGraphicsAPIs
 
 A minimal, runnable side-by-side study of **Direct3D 12** and **Vulkan**: one shader, one picture.
-Each backend builds its device and pipeline (PSO) from scratch to draw a single triangle; a separate
-`resource_binding` pair shows how "resources" such as vertex buffers, per-frame constants, and
-descriptors are bound to the pipeline.
+Every topic is a pair of demos — `d3d12_<demo>` and `vulkan_<demo>` — that do the same thing from the
+same HLSL and the same command line, so the two APIs can be read line for line. The set currently
+covers the minimal triangle, resource binding, depth testing, texture sampling, instancing,
+render-to-texture, a compute-shader pass, and (in progress) blending with MSAA.
 
 ## Contents
 
-| Directory | Description |
-| --- | --- |
-| `source/common/` | Platform-independent shared code (GLFW window, logging, HRESULT assertions, shader loading, command-line parsing, `DemoRunner.h` main loop, `CommonMath.h`/`Vertex.h`, `--screenshot`/`--self-test`/`--freeze-time`) + shared constants |
-| `source/common/d3d12/` | D3D12 foundation: debug layer, device, command queue, swap chain, RTVs, frame slots and synchronization |
-| `source/common/vulkan/` | Vulkan foundation: instance, validation layers, surface, device, swap chain, render pass, command buffers, synchronization |
-| `source/min_triangle/` | Minimal triangle test: `TriangleDemo.h` + a thin `main.cpp` each under `d3d12/` and `vulkan/` (root signature/pipeline layout -> PSO -> draw; the shared loop is in `common/DemoRunner.h`) |
-| `source/resource_binding/` | Resource binding test: vertex buffer + per-frame constants + descriptor table/descriptor set; `ResourceBindingDemo.h` owns the pipeline, `main.cpp` is a thin entry point, `ShaderBinding.*` owns the resources |
-| `source/depth_test/` | Depth test test: rotating 3D cube with a D32_FLOAT depth buffer, back-face culling and MVP constants (D3D12 implemented; Vulkan counterpart pending its source files) |
-| `source/texture_sampling/` | Texture sampling test: rotating textured cube with a procedural 64x64 RGBA8 texture, staging upload, SRV and a LINEAR+WRAP sampler (D3D12 implemented; Vulkan counterpart pending its source files) |
-| `source/instancing/` | Instancing test: 5x5x5 grid of 125 cubes in ONE `DrawIndexedInstanced(36, 125)` call; per-instance float4x4 model + color in an 80-byte-step instance buffer bound as input slot 1, with one shared RotateY matrix per frame (D3D12 implemented; Vulkan counterpart pending its source files) |
-| `source/render_to_texture/` | Render-to-texture test: pass 1 draws the cube into an offscreen RGBA8_UNORM texture with its own D32_FLOAT depth, pass 2 presents it with a `SV_VertexID` fullscreen triangle sampling the offscreen SRV (RENDER_TARGET -> PIXEL_SHADER_RESOURCE -> RENDER_TARGET barriers; D3D12 implemented; Vulkan counterpart pending its source files) |
-| `source/compute_shader/` | Compute shader test: `compute_plasma.hlsl` (`[numthreads(8,8,1)]`, Dispatch 160x90x1) fills an RGBA8_UNORM UAV texture with animated plasma + coordinate rulers, then the unmodified `render_to_texture_present.hlsl` samples it as an SRV (UNORDERED_ACCESS -> PIXEL_SHADER_RESOURCE -> UNORDERED_ACCESS barriers; D3D12 implemented; Vulkan counterpart pending its source files) |
-| `source/blending_msaa/` | Blending + MSAA test: opaque rotating cube (blend OFF, depth write ALL) then 5 semi-transparent view-aligned quads drawn far->near (SRC_ALPHA/INV_SRC_ALPHA + ADD, depth write ZERO, shared `blending_msaa.hlsl`), all rendered into 4x MSAA RGBA8_UNORM + D32_FLOAT targets and resolved to the single-sampled back buffer (ResolveSubresource with explicit barriers; D3D12 implemented; Vulkan counterpart pending its source files) |
-| `shaders/triangle.hlsl` | HLSL for the minimal triangle; built with `dxc` into DXIL (D3D12) and SPIR-V (Vulkan) |
-| `shaders/resource_binding.hlsl` | HLSL for the resource binding test (vertex input + b0 constants + b1 constant buffer) |
-| `ThirdParty/` | Local third-party libraries (prebuilt GLFW binaries + volk sources), each with its own LICENSE |
-| `VERSION` | Version number computed by `vcalc` from git history, read at CMake configure time |
-| `docs/` | Design notes, how the two APIs map to each other, and pitfalls encountered |
+Every demo below ships as a **pair** of executables — `d3d12_<demo>.exe` and `vulkan_<demo>.exe` —
+built from the same HLSL shader and driven by the same command line. The order matches the reading
+order in [docs/learning-path.md](docs/learning-path.md); that page also says which demos are still
+in progress.
+
+| Directory | Docs page | Description |
+| --- | --- | --- |
+| `source/common/` | [graphics-pipeline-notes.md](docs/graphics-pipeline-notes.md) | Platform-independent shared code (GLFW window, logging, HRESULT assertions, shader loading, command-line parsing, `DemoRunner.h` main loop, `CommonMath.h`/`Vertex.h`, `--screenshot`/`--self-test`/`--freeze-time`) + shared constants |
+| `source/common/d3d12/` | [graphics-pipeline-notes.md](docs/graphics-pipeline-notes.md) | D3D12 foundation: debug layer, device, command queue, swap chain, RTVs, frame slots and synchronization |
+| `source/common/vulkan/` | [graphics-pipeline-notes.md](docs/graphics-pipeline-notes.md) | Vulkan foundation: instance, validation layers, surface, device, swap chain, render pass, command buffers, synchronization |
+| `source/min_triangle/` | [graphics-pipeline-notes.md](docs/graphics-pipeline-notes.md) | Minimal triangle: `TriangleDemo.h` + a thin `main.cpp` each under `d3d12/` and `vulkan/` (root signature/pipeline layout -> PSO -> draw; the shared loop is in `common/DemoRunner.h`) — **D3D12 + Vulkan** |
+| `source/resource_binding/` | [graphics-pipeline-notes.md](docs/graphics-pipeline-notes.md) | Resource binding: vertex buffer + per-frame constants + descriptor table/descriptor set; `ResourceBindingDemo.h` owns the pipeline, `main.cpp` is a thin entry point, `ShaderBinding.*` owns the resources — **D3D12 + Vulkan** |
+| `source/depth_test/` | [depth_test.md](docs/depth_test.md) | Depth test: rotating 3D cube with a D32_FLOAT depth buffer, back-face culling and MVP constants — **D3D12 + Vulkan** |
+| `source/texture_sampling/` | [texture_sampling.md](docs/texture_sampling.md) | Texture sampling: rotating textured cube with a procedural 64x64 RGBA8 texture, staging upload, SRV/image view and a LINEAR+WRAP sampler — **D3D12 + Vulkan** |
+| `source/instancing/` | [instancing.md](docs/instancing.md) | Instancing: 5x5x5 grid of 125 cubes in ONE `DrawIndexedInstanced(36, 125)` / `vkCmdDrawIndexed(36, 125)` call; per-instance float4x4 model + colour in an 80-byte-step instance buffer bound as input slot 1, with one shared RotateY matrix per frame — **D3D12 + Vulkan** |
+| `source/render_to_texture/` | [render_to_texture.md](docs/render_to_texture.md) | Render-to-texture: pass 1 draws the cube into an offscreen RGBA8_UNORM texture with its own D32_FLOAT depth, pass 2 presents it with a `SV_VertexID` fullscreen triangle sampling the offscreen SRV (render-target -> shader-resource -> render-target barriers / `initialLayout`-`finalLayout`) — **D3D12 + Vulkan** |
+| `source/compute_shader/` | [compute_shader.md](docs/compute_shader.md) | Compute shader: `compute_plasma.hlsl` (`[numthreads(8,8,1)]`, `Dispatch` / `vkCmdDispatch` 160x90x1) fills an RGBA8_UNORM UAV/storage-image with animated plasma + coordinate rulers, then the unmodified `render_to_texture_present.hlsl` samples it as an SRV (UAV -> shader-resource -> UAV barriers) — **D3D12 + Vulkan** |
+| `source/blending_msaa/` | page not written yet | Blending + MSAA: opaque rotating cube (blend OFF, depth write ALL) then 5 semi-transparent view-aligned quads drawn far->near (SRC_ALPHA/INV_SRC_ALPHA + ADD, depth write ZERO, shared `blending_msaa.hlsl`), all rendered into 4x MSAA RGBA8_UNORM + D32_FLOAT targets and resolved to the single-sampled back buffer (ResolveSubresource with explicit barriers) — **D3D12 done, Vulkan still a placeholder** |
+| `shaders/` | each demo page | HLSL sources built with `dxc` twice: `triangle.hlsl`, `resource_binding.hlsl`, `depth_test.hlsl`, `texture_sampling.hlsl`, `instancing.hlsl`, `render_to_texture_scene.hlsl` + `render_to_texture_present.hlsl`, `compute_plasma.hlsl`, `blending_msaa.hlsl` (DXIL for D3D12, SPIR-V for Vulkan) |
+| `ThirdParty/` | — | Local third-party libraries (prebuilt GLFW binaries + volk sources), each with its own LICENSE |
+| `VERSION` | — | Version number computed by `vcalc` from git history, read at CMake configure time |
+| `docs/` | [verification.md](docs/verification.md) | Design notes, how the two APIs map to each other, per-demo pages, and the regression/pixel-gate results |
 
 For more details see [docs/graphics-pipeline-notes.md](docs/graphics-pipeline-notes.md);
 for third-party components and licenses see [ThirdPartyNotices.md](ThirdPartyNotices.md).
@@ -53,11 +58,16 @@ The third-party libraries (GLFW, volk) are already in `ThirdParty/`, so configur
 The easiest way is `build.bat` in the repository root (locates VS, calls vcvars64, builds Debug by default):
 
 ```powershell
-.\build.bat              # Debug
-.\build.bat release      # Release
-.\build.bat clean        # delete out/ and rebuild from scratch (Debug by default)
+.\build.bat                    # Debug
+.\build.bat release            # Release
+.\build.bat clean              # wipe out/debug and rebuild from scratch (Debug by default)
 .\build.bat clean release
+.\build.bat clean orion        # isolated tree: out/orion/debug
+.\build.bat release orion      # out/orion/release
 ```
+
+`clean` removes only the configuration being built, never all of `out/`. The optional tag gives each
+person/build job its own tree (see Outputs below), which is what makes parallel builds safe.
 
 Equivalent manual commands (run from an **x64 Developer Command Prompt**, or use `build.bat`):
 
@@ -77,12 +87,16 @@ cache. All build output stays under `out/`, keeping the repository root clean.
 Outputs:
 
 ```
-out/debug/bin/d3d12_min_triangle.exe           # Debug
-out/debug/bin/vulkan_min_triangle.exe
-out/debug/bin/d3d12_resource_binding.exe
-out/debug/bin/vulkan_resource_binding.exe
+out/debug/bin/d3d12_<demo>.exe                 # Debug
+out/debug/bin/vulkan_<demo>.exe
 out/release/bin/...                            # same names for Release
+out/<tag>/debug/bin/...                        # tagged build, see below
 ```
+
+`<demo>` is every demo in the Contents table — 16 executables today (8 pairs). A tagged build keeps
+its own tree (`build.bat clean orion` -> `out/orion/debug`), so two people can build at the same time
+without deleting each other's binaries; `pwsh scripts/verify.ps1 -BuildTag orion` uses the same tree.
+The default `out/debug` is unchanged.
 
 ## Running
 
@@ -90,11 +104,17 @@ out/release/bin/...                            # same names for Release
 .\out\debug\bin\d3d12_min_triangle.exe
 .\out\debug\bin\vulkan_min_triangle.exe
 
-.\out\debug\bin\d3d12_resource_binding.exe            # resource binding test: D3D12
-.\out\debug\bin\vulkan_resource_binding.exe           # resource binding test: Vulkan
+.\out\debug\bin\d3d12_depth_test.exe                 # depth test, D3D12
+.\out\debug\bin\vulkan_depth_test.exe                # depth test, Vulkan
+.\out\debug\bin\d3d12_compute_shader.exe             # compute pass, D3D12
+.\out\debug\bin\vulkan_compute_shader.exe            # compute pass, Vulkan
 
 .\out\debug\bin\vulkan_min_triangle.exe --frames 120   # exits automatically after 120 frames, handy for scripted verification
 ```
+
+Every executable accepts `--frames N`; `--screenshot <file.ppm>` writes the last frame,
+`--self-test` fails when the frame is just the clear colour, and `--freeze-time <s>` pins the
+animation to a fixed phase so two backends can be compared pixel by pixel.
 
 Press ESC or close the window to exit.
 

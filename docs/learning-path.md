@@ -38,7 +38,7 @@ For the shared design of the first two demos and the build setup see
 
 The list is grouped into batches. Within a batch the demos are independent; across batches each demo
 only relies on concepts introduced earlier (especially the shared scaffolding: `common/DemoRunner.h`,
-`common/Math.h`, `common/Vertex.h`).
+`common/CommonMath.h`, `common/Vertex.h`).
 
 ### Batch 1 — geometry and textures
 
@@ -97,22 +97,39 @@ The full tables live on each demo page; this one lists the concepts that appear 
 | Debug / validation | debug layer (`D3D12GetDebugInterface`) | validation layers (`VK_LAYER_KHRONOS_validation`) |
 | Resolve MSAA | `ResolveSubresource` | `vkCmdResolveImage` or render-pass resolve attachment |
 | Query / timestamp | `ID3D12QueryHeap` + `ResolveQueryData` | `VkQueryPool` + `vkCmdWriteTimestamp` |
+| Texture object + upload | `CreateCommittedResource` + `CopyTextureRegion` from an upload heap | `VkImage` + staging `VkBuffer` + `vkCmdCopyBufferToImage` + layout barrier |
+| Sampler state | `D3D12_SAMPLER_DESC` in a sampler descriptor heap | `VkSamplerCreateInfo` (`VkSampler`) |
+| Per-instance input layout | `D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA` + `InstanceDataStepRate` | `VK_VERTEX_INPUT_RATE_INSTANCE` + `VkVertexInputBindingDescription` |
+| Offscreen colour target | RTV on a committed texture, then `ResourceBarrier` to `PIXEL_SHADER_RESOURCE` | second `VkFramebuffer` over a `VkImage`, `initialLayout`/`finalLayout` or an explicit `VkImageMemoryBarrier` |
+| Compute dispatch | `Dispatch(x, y, z)` | `vkCmdDispatch(x, y, z)` |
+| Compute read/write texture | UAV (`D3D12_UAV_DESC`) + `D3D12_RESOURCE_STATE_UNORDERED_ACCESS` | storage image (`VK_DESCRIPTOR_TYPE_STORAGE_IMAGE`) + `VK_IMAGE_LAYOUT_GENERAL` |
+| Compute barrier loop | `ResourceBarrier` UAV -> UAV, and `UNORDERED_ACCESS` <-> `PIXEL_SHADER_RESOURCE` | `vkCmdPipelineBarrier` (`COMPUTE_SHADER` -> `COMPUTE_SHADER`, then -> `FRAGMENT_SHADER`) + `VkImageMemoryBarrier` |
+| Blend state (batch 3) | PSO `D3D12_RENDER_TARGET_BLEND_DESC` (`SrcBlend` / `DestBlend` / `BlendOp`) | `VkPipelineColorBlendAttachmentState` |
+| MSAA sample count (batch 3) | `DXGI_SAMPLE_DESC` in the PSO plus a multisampled resource | `VkSampleCountFlagBits` plus a multisampled `VkImage` |
 
 ## Status board
 
+Status meanings: **done** = both backends implemented, reviewed and green in the gate;
+**in progress** = at least one backend is still missing; **planned** = not started.
+
 | Demo | Docs page | D3D12 target | Vulkan target | Status |
 | --- | --- | --- | --- | --- |
-| `min_triangle` | graphics-pipeline-notes.md | `d3d12_min_triangle` | `vulkan_min_triangle` | done |
-| `resource_binding` | graphics-pipeline-notes.md | `d3d12_resource_binding` | `vulkan_resource_binding` | done |
-| `depth_test` | `docs/depth_test.md` | `d3d12_depth_test` | `vulkan_depth_test` | batch 1 |
-| `texture_sampling` | `docs/texture_sampling.md` | `d3d12_texture_sampling` | `vulkan_texture_sampling` | batch 1 |
-| `instancing` | `docs/instancing.md` | `d3d12_instancing` | `vulkan_instancing` | batch 2 |
-| `render_to_texture` | `docs/render_to_texture.md` | `d3d12_render_to_texture` | `vulkan_render_to_texture` | batch 2 |
-| `compute_shader` | `docs/compute_shader.md` | `d3d12_compute_shader` | `vulkan_compute_shader` | batch 2 |
-| `blending_msaa` | `docs/blending_msaa.md` | `d3d12_blending_msaa` | `vulkan_blending_msaa` | batch 3 |
-| `resize_swapchain_rebuild` | `docs/resize_swapchain_rebuild.md` | `d3d12_resize_swapchain_rebuild` | `vulkan_resize_swapchain_rebuild` | batch 3 |
-| `shadow_map` (optional) | `docs/shadow_map.md` | `d3d12_shadow_map` | `vulkan_shadow_map` | optional |
-| `gpu_timing` (optional) | `docs/gpu_timing.md` | `d3d12_gpu_timing` | `vulkan_gpu_timing` | optional |
+| `min_triangle` | [graphics-pipeline-notes.md](graphics-pipeline-notes.md) | `d3d12_min_triangle` | `vulkan_min_triangle` | done |
+| `resource_binding` | [graphics-pipeline-notes.md](graphics-pipeline-notes.md) | `d3d12_resource_binding` | `vulkan_resource_binding` | done |
+| `depth_test` | [depth_test.md](depth_test.md) | `d3d12_depth_test` | `vulkan_depth_test` | done |
+| `texture_sampling` | [texture_sampling.md](texture_sampling.md) | `d3d12_texture_sampling` | `vulkan_texture_sampling` | done |
+| `instancing` | [instancing.md](instancing.md) | `d3d12_instancing` | `vulkan_instancing` | done |
+| `render_to_texture` | [render_to_texture.md](render_to_texture.md) | `d3d12_render_to_texture` | `vulkan_render_to_texture` | done |
+| `compute_shader` | [compute_shader.md](compute_shader.md) | `d3d12_compute_shader` | `vulkan_compute_shader` | done (Vulkan side landed after the D3D12 one; both green in the gate) |
+| `blending_msaa` | page not written yet | `d3d12_blending_msaa` | `vulkan_blending_msaa` | in progress (D3D12 done; Vulkan side is a placeholder target, so the gate still reports it) |
+| `resize_swapchain_rebuild` | page not written yet | `d3d12_resize_swapchain_rebuild` | `vulkan_resize_swapchain_rebuild` | planned |
+| `shadow_map` (optional) | page not written yet | `d3d12_shadow_map` | `vulkan_shadow_map` | planned |
+| `gpu_timing` (optional) | page not written yet | `d3d12_gpu_timing` | `vulkan_gpu_timing` | planned |
+
+Only demos marked **done** have a page under `docs/`; `min_triangle` and `resource_binding`
+predate the one-page-per-demo convention and are covered by
+[graphics-pipeline-notes.md](graphics-pipeline-notes.md) instead. The current gate numbers
+for every row are in [verification.md](verification.md).
 
 ## Conventions every demo follows
 

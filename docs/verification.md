@@ -102,7 +102,12 @@ Current entry:
 Adding an entry requires a written reason in this file. A new warning that nobody
 explains must fail the gate - that is the point of the whitelist.
 
-## Baseline on master (648d352)
+## Baseline on master (648d352, historical)
+
+The first recorded baseline, kept for comparison because it is the smallest one: four targets, no
+pixel step yet. **It is not the current expectation** - the repository now builds 16 targets and the
+gate also compares the two backends pixel by pixel; the live numbers are in
+[Cross-backend pixel gate](#cross-backend-pixel-gate) below.
 
 Recorded 2026-12-28, Debug build, `--frames 120`, single run of
 `pwsh scripts/verify.ps1`:
@@ -265,6 +270,55 @@ Capture cost, same commit (`--frames 120 --self-test --screenshot <abs.ppm>`): D
 Vulkan 2.9 s. Before T10 the Vulkan capture path copied the back buffer every frame and the
 same run took 61.8 s (~0.5 s/frame); the copy now happens only on the final frame, so
 screenshot runs are no longer something to avoid.
+
+## Cross-backend pixel gate
+
+Step 6 of the gate answers the question the log cannot: *do the two backends draw the same picture?*
+A wrong winding order, a flipped depth function or a transposed matrix all keep stdout perfectly
+clean, so every pair `d3d12_<name>` / `vulkan_<name>` is captured at the same frozen phase
+(`--frames 30 --freeze-time 0.723`, overridable via `-PixelFrames` / `-FreezeTime`) and the two PPM
+files are compared by `scripts/compare-ppm.ps1`.
+
+**The verdict is the number of pixels outside the tolerance band, not equality.**
+
+| Rule | Value |
+| --- | --- |
+| Per-channel tolerance | `max(|dR|, |dG|, |dB|) <= 8` (8-bit channels) |
+| Pass condition | **zero** pixels outside that band, i.e. `beyond-tolerance pixels = 0%` (the script allows up to `-PixelMaxDiffPct` 0.5% by default and the committed runs report 0.000%) |
+| `maxDelta` column | informational: it may be 1 LSB without failing, as long as no pixel exceeds the tolerance |
+| Not a criterion | `SHA-256` of the two files. The D3D12 (DXIL) and Vulkan (SPIR-V) compile of the same HLSL round differently in the last bit, so equal hashes are coincidence, not proof |
+
+That last row is the one that keeps getting argued about, so state it plainly: **`maxDelta = 1` on a
+handful of pixels is legal and the pair still passes; two byte-identical captures would also pass,
+but a differing hash alone says nothing.** The reason `render_to_texture` shows `maxDelta 1` (2 pixels
+off by one) is the `frac()` bright band: DXIL and SPIR-V round the fractional coordinate differently
+in the last bit. Judging by "how many pixels exceed the tolerance" makes that a non-issue while still
+catching any real difference, which shows up as thousands of pixels, not two.
+
+**Why `--freeze-time` is mandatory here.** Without it every capture happens at a wall-clock-dependent
+animation phase and the comparison is meaningless: the very first attempt compared `depth_test` once
+per backend at `--frames 30` and got **19.9% differing pixels, max delta 255**. That number was a
+phase difference, not a defect - do not record it as a regression. Frozen at any fixed phase the two
+backends are bit-identical, which is why `resource_binding` (constants driven by `sin(0.9t)` etc.) is
+no longer exempt from the comparison.
+
+Measured on a clean `git archive` export of `9c24d18` (the commit that introduced this section),
+`pwsh scripts/verify.ps1 -BuildTag orion`, Debug, 16 targets:
+
+| Pair | Pixels beyond tolerance | Max channel delta | Result | Note |
+| --- | --- | --- | --- | --- |
+| `depth_test` | 0.000% | 0 | PASS | |
+| `min_triangle` | 0.000% | 0 | PASS | static demo |
+| `resource_binding` | 0.000% | 0 | PASS | bit-identical once frozen |
+| `texture_sampling` | 0.000% | 0 | PASS | |
+| `instancing` | 0.000% | 0 | PASS | |
+| `render_to_texture` | 0.000% | 1 | PASS | 2 pixels 1 LSB apart (`frac()` rounding), still inside the tolerance |
+| `compute_shader` | 0.000% | 1 | PASS | same 1-LSB story on the plasma `frac()` band |
+| `blending_msaa` | - | - | FAIL | `vulkan_blending_msaa` is still a placeholder: no output, no screenshot |
+
+7 of 8 pairs pass with 0.000% beyond tolerance, which means at most two pixels per pair differ and
+they differ by one unit. The one red pair is a missing implementation, not a pixel difference - the
+same run reports `15 PASS / 1 FAIL` over the 16 targets.
 
 ## Isolated build directories (`build.bat <tag>`)
 
