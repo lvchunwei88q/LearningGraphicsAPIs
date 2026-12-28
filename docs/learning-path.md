@@ -1,0 +1,132 @@
+# Learning path — D3D12 and Vulkan side by side
+
+This page is the map of the repository. Every topic below ships as a **pair of executables** that do
+the same thing — `d3d12_<demo>.exe` and `vulkan_<demo>.exe` — built from the same HLSL shader and
+driven by the same command line, so the two APIs can be read side by side line for line.
+
+For the shared design of the first two demos and the build setup see
+[graphics-pipeline-notes.md](graphics-pipeline-notes.md). Each demo also has its own page,
+`docs/<demo>.md`, written from [_demo-template.md](_demo-template.md).
+
+## How to use this path
+
+1. **Run it.** Every executable accepts `--frames N` (render N frames, then exit 0), so any demo can be
+   checked from a script without touching the mouse:
+
+   ```powershell
+   .\out\debug\bin\d3d12_depth_test.exe --frames 120
+   .\out\debug\bin\vulkan_depth_test.exe --frames 120
+   ```
+
+2. **Read the two sources together.** `source/<demo>/d3d12/main.cpp` and `source/<demo>/vulkan/main.cpp`
+   are written with the same function order and the same field names; the HLSL in `shaders/<demo>.hlsl`
+   is compiled twice by `dxc` (DXIL for D3D12, SPIR-V for Vulkan).
+3. **Read `docs/<demo>.md`.** It lists what the demo shows, the step-by-step D3D12 and Vulkan recipes,
+   the field-by-field mapping table, and the pitfalls ("Things that bite").
+4. **Compare the result.** The two windows should look identical (same clear color, same geometry, same
+   animation speed). The verification section of each demo page records the `--frames 120` run and the
+   screenshot comparison.
+
+## Foundations (already in the repository)
+
+| Demo | What it teaches | Docs |
+| --- | --- | --- |
+| `min_triangle` | Instance → device → swap chain → render pass/PSO → draw → release. Vertices are generated from `SV_VertexID`, so there are no buffers yet. | [graphics-pipeline-notes.md](graphics-pipeline-notes.md) |
+| `resource_binding` | Resource entry points: root signature ↔ pipeline layout + descriptor set layout; vertex buffer; constant buffer (CBV ↔ UBO); root constants ↔ push constants; descriptor heap ↔ descriptor set. | [graphics-pipeline-notes.md](graphics-pipeline-notes.md) |
+
+## The demos, in order
+
+The list is grouped into batches. Within a batch the demos are independent; across batches each demo
+only relies on concepts introduced earlier (especially the shared scaffolding: `common/DemoRunner.h`,
+`common/Math.h`, `common/Vertex.h`).
+
+### Batch 1 — geometry and textures
+
+| # | Demo | One-line concept | D3D12 ↔ Vulkan highlights |
+| --- | --- | --- | --- |
+| 1 | `depth_test` | Indexed cube (MVP transform, back-face culling) with a real depth buffer so the hidden faces are rejected in hardware. | index buffer (`IASetIndexBuffer` ↔ `vkCmdBindIndexBuffer`), depth buffer (`ID3D12Resource` + DSV ↔ `VkImage` + `VkImageView` as depth attachment), depth-stencil state in the PSO (`DepthEnable/DepthFunc` ↔ `VkPipelineDepthStencilStateCreateInfo`), `ClearDepthStencilView` ↔ depth attachment `loadOp = CLEAR`, cull/winding (`CullMode` / `FrontCounterClockwise` ↔ `cullMode` / `frontFace`, flipped because of the negative-height viewport) |
+| 2 | `texture_sampling` | Upload a procedurally generated checker texture, create a sampler, scroll the UVs. No image decoder is involved. | texture resource & upload (`CopyTextureRegion` staging ↔ staging buffer + `vkCmdCopyBufferToImage` + layout barrier), shader resource view ↔ `VkImageView` + `VkSampler`, descriptor range type `SRV` + sampler ↔ `COMBINED_IMAGE_SAMPLER`, mip chain (`GenerateMips` ↔ `vkCmdBlitImage`), sampler state (filter/address/repeat) |
+
+### Batch 2 — many objects, offscreen passes, compute
+
+| # | Demo | One-line concept | D3D12 ↔ Vulkan highlights |
+| --- | --- | --- | --- |
+| 3 | `instancing` | Draw N instances of one mesh in a single draw call; each instance has its own offset/color (per-instance data and dynamic updates). | `DrawIndexedInstanced` ↔ `vkCmdDrawIndexed(instanceCount = N)`, per-instance input layout (`D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA` ↔ `VK_VERTEX_INPUT_RATE_INSTANCE`), per-instance data (instance buffer or dynamically indexed constant buffer / `VK_DESCRIPTOR_TYPE_STORAGE_BUFFER`), buffer upload and update |
+| 4 | `render_to_texture` | Render the scene into an offscreen color target, then draw a full-screen triangle that samples it (post-process: grayscale or invert). | offscreen color target: `CreateCommittedResource` + RTV ↔ `VkImage` + `VkImageView` + framebuffer, `Transition` before/after ↔ render-pass `initialLayout`/`finalLayout` + subpass dependency, sampling the result (`SRV` ↔ `COMBINED_IMAGE_SAMPLER`), layout between passes (`D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE` ↔ `VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL`) |
+| 5 | `compute_shader` | Run a compute shader that writes into a buffer (or texture), read it back to the CPU to verify, and optionally draw it. | compute pipeline (`ID3D12PipelineState` with `CS` ↔ `VkPipeline` with `VK_SHADER_STAGE_COMPUTE_BIT`), UAV ↔ storage buffer / storage image, `Dispatch` ↔ `vkCmdDispatch`, UAV barrier / memory barrier, readback buffer ↔ `VkBuffer` with `TRANSFER_DST` + `vkCmdCopyBuffer` |
+
+### Batch 3 — pipeline state and the swap chain
+
+| # | Demo | One-line concept | D3D12 ↔ Vulkan highlights |
+| --- | --- | --- | --- |
+| 6 | `blending_msaa` | Alpha blending between overlapping geometry plus 4x MSAA with resolve; cull and blend state are explained along the way. | blend state (PSO `RenderTargetBlendDesc` ↔ `VkPipelineColorBlendAttachmentState`), MSAA sample count and attachment (`ID3D12Resource` MSAA target ↔ multisampled `VkImage`), resolve (`ResolveSubresource` ↔ `vkCmdResolveImage` or render-pass auto-resolve), `SampleDesc` in the PSO |
+| 7 | `resize_swapchain_rebuild` | Make the window resizable and rebuild the swap chain, depth buffer and viewports on resize. | `ResizeBuffers` + recreate RTVs ↔ wait for the GPU (`vkDeviceWaitIdle`), then recreate `VkSwapchainKHR` / image views / render pass / framebuffers; handle `VK_ERROR_OUT_OF_DATE_KHR` / `VK_SUBOPTIMAL_KHR` vs `DXGI_ERROR_*`; resize event (`WM_SIZE` ↔ `glfwSetFramebufferSizeCallback`) |
+
+### Optional second line (only after the three batches are done)
+
+| Demo | Concept | D3D12 ↔ Vulkan highlights |
+| --- | --- | --- |
+| `shadow_map` | Depth-only pass rendered from the light, then sampled as a texture in the main pass — ties depth, render-to-texture and sampling together. | shadow map as depth target + `SRV` ↔ depth image sampled in a shader (`VK_IMAGE_ASPECT_DEPTH_BIT`), shadow pass PSO with no color attachment ↔ render pass with a depth-only subpass, comparison sampler (`SamplerComparisonState` ↔ `VK_COMPARE_OP_LESS_OR_EQUAL`) |
+| `gpu_timing` | Measure GPU time of a pass with timestamps. | `EndQuery`/`ResolveQueryData` on a timestamp query heap ↔ `vkCmdWriteTimestamp` + `vkGetQueryPoolResults` / `vkCmdCopyQueryPoolResults` |
+
+## Cross-cutting mapping table
+
+The full tables live on each demo page; this one lists the concepts that appear again and again.
+
+| Concept | D3D12 | Vulkan |
+| --- | --- | --- |
+| Adapter / device | `IDXGIAdapter4`, `ID3D12Device` | `VkPhysicalDevice`, `VkDevice` |
+| GPU queue | `ID3D12CommandQueue` | `VkQueue` |
+| Command recording | `ID3D12GraphicsCommandList` | `VkCommandBuffer` |
+| Reusable command memory | `ID3D12CommandAllocator` | `VkCommandPool` |
+| Resource binding contract | root signature (`ID3D12RootSignature`) | pipeline layout (`VkPipelineLayout`) + descriptor set layouts |
+| Pipeline state | `ID3D12PipelineState` (PSO) | `VkPipeline` |
+| Descriptor storage | descriptor heap (`ID3D12DescriptorHeap`) | descriptor pool + descriptor set (`VkDescriptorSet`) |
+| Vertex buffer | `IASetVertexBuffers` + `D3D12_INPUT_ELEMENT_DESC` | `vkCmdBindVertexBuffers` + `VkVertexInputBinding/AttributeDescription` |
+| Index buffer | `IASetIndexBuffer` | `vkCmdBindIndexBuffer` |
+| Small per-frame constants | root constants (`SetGraphicsRoot32BitConstants`) | push constants (`vkCmdPushConstants`) |
+| Constant buffer | CBV / `D3D12_CONSTANT_BUFFER_VIEW_DESC` | `UNIFORM_BUFFER` descriptor / `VkDescriptorBufferInfo` |
+| Texture access | SRV (`D3D12_SRV_DESC`) | `VkImageView` + `VkSampler` (`COMBINED_IMAGE_SAMPLER`) |
+| Read/write resource | UAV (`D3D12_UAV_DESC`) | storage buffer / storage image (`VkDescriptorType`) |
+| Color output | RTV (`ID3D12RenderTargetView`) | color attachment in `VkRenderPass` + `VkFramebuffer` |
+| Depth output | DSV (`ID3D12DepthStencilView`) | depth attachment in `VkRenderPass` + `VkFramebuffer` |
+| Layout / state transition | `ResourceBarrier` (`D3D12_RESOURCE_STATES`) | `VkImageMemoryBarrier` / render-pass `initialLayout`–`finalLayout` |
+| Clear | `ClearRenderTargetView`, `ClearDepthStencilView` | `VkClearValue` + attachment `loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR` |
+| CPU waits for GPU | fence (`ID3D12Fence`) | fence (`VkFence`) |
+| GPU waits for GPU / present | fence / queue ordering | semaphores (`VkSemaphore`) |
+| Debug / validation | debug layer (`D3D12GetDebugInterface`) | validation layers (`VK_LAYER_KHRONOS_validation`) |
+| Resolve MSAA | `ResolveSubresource` | `vkCmdResolveImage` or render-pass resolve attachment |
+| Query / timestamp | `ID3D12QueryHeap` + `ResolveQueryData` | `VkQueryPool` + `vkCmdWriteTimestamp` |
+
+## Status board
+
+| Demo | Docs page | D3D12 target | Vulkan target | Status |
+| --- | --- | --- | --- | --- |
+| `min_triangle` | graphics-pipeline-notes.md | `d3d12_min_triangle` | `vulkan_min_triangle` | done |
+| `resource_binding` | graphics-pipeline-notes.md | `d3d12_resource_binding` | `vulkan_resource_binding` | done |
+| `depth_test` | `docs/depth_test.md` | `d3d12_depth_test` | `vulkan_depth_test` | batch 1 |
+| `texture_sampling` | `docs/texture_sampling.md` | `d3d12_texture_sampling` | `vulkan_texture_sampling` | batch 1 |
+| `instancing` | `docs/instancing.md` | `d3d12_instancing` | `vulkan_instancing` | batch 2 |
+| `render_to_texture` | `docs/render_to_texture.md` | `d3d12_render_to_texture` | `vulkan_render_to_texture` | batch 2 |
+| `compute_shader` | `docs/compute_shader.md` | `d3d12_compute_shader` | `vulkan_compute_shader` | batch 2 |
+| `blending_msaa` | `docs/blending_msaa.md` | `d3d12_blending_msaa` | `vulkan_blending_msaa` | batch 3 |
+| `resize_swapchain_rebuild` | `docs/resize_swapchain_rebuild.md` | `d3d12_resize_swapchain_rebuild` | `vulkan_resize_swapchain_rebuild` | batch 3 |
+| `shadow_map` (optional) | `docs/shadow_map.md` | `d3d12_shadow_map` | `vulkan_shadow_map` | optional |
+| `gpu_timing` (optional) | `docs/gpu_timing.md` | `d3d12_gpu_timing` | `vulkan_gpu_timing` | optional |
+
+## Conventions every demo follows
+
+- **Two branches, one content.** `master` is the English main branch (updated first); `zh` is the
+  Chinese secondary branch and follows `master`. The two branches may differ only in comments, docs
+  and log strings — never in code or behaviour.
+- **Same HLSL, same command line.** One `shaders/<demo>.hlsl` compiled twice by `dxc`; every executable
+  supports `--frames N` and uses the window size, frames in flight and clear color from
+  `common/CommonConfig.h`.
+- **Scaffolding is shared, the API stays visible.** `common/DemoRunner.h` runs the window/loop/
+  command-line boilerplate (`RunDemo<Context, Demo>`); a demo only implements `Init`, `DrawFrame` and
+  `Shutdown`, and calls the native D3D12 / Vulkan API directly — no wrapper is hidden on top.
+- **Comments explain why.** Each non-obvious step says what would go wrong without it and which
+  D3D12 ↔ Vulkan piece it corresponds to.
+- **Verification is repeatable.** `scripts/verify.ps1` builds and runs every demo with `--frames 120`,
+  and `docs/verification.md` holds the results table; pixel comparisons use the shared screenshot
+  readback from `CaptureBackBuffer`.
