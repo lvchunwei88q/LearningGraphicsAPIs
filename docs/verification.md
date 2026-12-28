@@ -43,7 +43,15 @@ gate can run unattended (CI style, no prompts, no UI interaction).
    A pair `PASS`es when at least `100 - PixelMaxDiffPct` percent of its pixels are within
    `PixelTolerance` (default: 99.5% of the pixels within 8 per channel). This is the only
    check that can see a wrong winding order, depth function or matrix convention, because
-   those mistakes keep the log perfectly clean. Skipped with `-SkipPixel`.
+   those mistakes keep the log perfectly clean. Skipped with `-SkipPixel`. Demos named in
+   `-FunctionalDemos` are deliberately left out of this step (see
+   [Functional check: resize_swapchain_rebuild](#functional-check-resize_swapchain_rebuild)).
+7. **Functional checks** - a demo that cannot be compared pixel by pixel (today:
+   `resize_swapchain_rebuild`) is run with `--resize-test` instead. Each backend must exit
+   `0`, print no `[ERROR]` record and report at least `-MinResizeEvents` (default 3)
+   size changes. The table has one row per backend; the demo counts as **one** functional
+   check and passes only when both backends pass. Reasons why this demo is not a pixel
+   pair are in the section of that name below.
 
 Per-target stdout/stderr is kept in `out/<config>/verify-logs/` for later inspection
 (the folder is inside the build tree, therefore ignored by Git).
@@ -71,6 +79,9 @@ pwsh scripts/verify.ps1 -SkipBuild -SkipPixel
 
 # Compare a different animation phase, or tighten/loosen the pixel rule
 pwsh scripts/verify.ps1 -SkipBuild -FreezeTime 1.15 -PixelTolerance 4 -PixelMaxDiffPct 0.1
+
+# Demos that are checked functionally instead of pixel by pixel (comma separated)
+pwsh scripts/verify.ps1 -SkipBuild -FunctionalDemos resize_swapchain_rebuild -MinResizeEvents 4
 
 # Isolated build directory (see "Isolated build directories" below)
 pwsh scripts/verify.ps1 -BuildTag orion
@@ -105,8 +116,8 @@ explains must fail the gate - that is the point of the whitelist.
 ## Baseline on master (648d352, historical)
 
 The first recorded baseline, kept for comparison because it is the smallest one: four targets, no
-pixel step yet. **It is not the current expectation** - the repository now builds 16 targets and the
-gate also compares the two backends pixel by pixel; the live numbers are in
+pixel step yet. **It is not the current expectation** - the repository now builds 18 targets
+(9 demo pairs) and the gate also compares the two backends pixel by pixel; the live numbers are in
 [Cross-backend pixel gate](#cross-backend-pixel-gate) below.
 
 Recorded 2026-12-28, Debug build, `--frames 120`, single run of
@@ -302,8 +313,8 @@ phase difference, not a defect - do not record it as a regression. Frozen at any
 backends are bit-identical, which is why `resource_binding` (constants driven by `sin(0.9t)` etc.) is
 no longer exempt from the comparison.
 
-Measured on a clean `git archive` export of `9c24d18` (the commit that introduced this section),
-`pwsh scripts/verify.ps1 -BuildTag orion`, Debug, 16 targets:
+Measured on a clean `git archive` export of the commit that introduced this section, then re-measured
+after batch 3 landed (`pwsh scripts/verify.ps1 -BuildTag orion`, Debug, 18 targets):
 
 | Pair | Pixels beyond tolerance | Max channel delta | Result | Note |
 | --- | --- | --- | --- | --- |
@@ -314,11 +325,52 @@ Measured on a clean `git archive` export of `9c24d18` (the commit that introduce
 | `instancing` | 0.000% | 0 | PASS | |
 | `render_to_texture` | 0.000% | 1 | PASS | 2 pixels 1 LSB apart (`frac()` rounding), still inside the tolerance |
 | `compute_shader` | 0.000% | 1 | PASS | same 1-LSB story on the plasma `frac()` band |
-| `blending_msaa` | - | - | FAIL | `vulkan_blending_msaa` is still a placeholder: no output, no screenshot |
+| `blending_msaa` | 0.000% | 0 | PASS | bit-identical once frozen, including the 4x MSAA resolve |
 
-7 of 8 pairs pass with 0.000% beyond tolerance, which means at most two pixels per pair differ and
-they differ by one unit. The one red pair is a missing implementation, not a pixel difference - the
-same run reports `15 PASS / 1 FAIL` over the 16 targets.
+**8 of 8 pairs pass with 0.000% beyond tolerance**: at most two pixels per pair differ and they
+differ by one unit, on the two demos that use `frac()` in a bright band. `resize_swapchain_rebuild`
+is deliberately absent from the table - it is a functional check, see
+[Functional check: resize_swapchain_rebuild](#functional-check-resize_swapchain_rebuild).
+
+## Functional check: resize_swapchain_rebuild
+
+This demo exists on both backends but is **not** part of the pixel table, on purpose. It
+teaches "rebuild everything after a size change", and the two APIs get there in different
+ways and different orders:
+
+- D3D12: `ResizeBuffers` (after releasing every back-buffer reference), recreate RTV heap and
+  views, recreate the depth resource + DSV, then a new viewport/scissor.
+- Vulkan: `vkDeviceWaitIdle`, destroy the old `VkSwapchainKHR`, create the new one, recreate
+  image views, render pass and framebuffers, and handle `VK_ERROR_OUT_OF_DATE_KHR` /
+  `VK_SUBOPTIMAL_KHR`.
+
+So the pictures are allowed to differ while a resize is in flight (different back-buffer
+counts, different intermediate sizes, different frame timing), and comparing two captures of
+"a window that is being resized" would produce failures that mean nothing. What must be
+proved instead is that the rebuild *works*: the window ends up drawing at the new size, the
+self test still sees real geometry, and nothing errors out.
+
+The demo therefore has a scripted mode, and the gate drives it:
+
+```powershell
+out\orion\debug\bin\d3d12_resize_swapchain_rebuild.exe --resize-test
+out\orion\debug\bin\vulkan_resize_swapchain_rebuild.exe --resize-test
+```
+
+Contract for `--resize-test` (what a new demo of this kind has to implement):
+
+| Requirement | Why |
+| --- | --- |
+| Runs a fixed script of at least three size changes without a human (today: 1280x720 -> 960x540 -> 1600x900 -> 1280x720, 10 frames each) | The rebuild path is the subject; one resize would only test the easy first case |
+| Prints one `[INFO] [resize-test] ...` record per stage, plus `[INFO] [resize] ...` lines for what was rebuilt | The gate counts lines mentioning `resize` and needs `>= -MinResizeEvents` (3) of them, so a demo that silently skips the script cannot pass |
+| Exits `0` and keeps the normal `[INFO] Rendered <N> frames in total` behaviour for `--frames` | Same "the binary really ran" guard as every other target |
+| Prints no `[ERROR]` | The resize path is where stale resource references surface (RTV still alive during `ResizeBuffers`, image views still bound during swap chain recreation) |
+
+A functional check `FAIL`s with a note that names the reason (`only 0 resize record(s), need
+>= 3 (does the demo support --resize-test?)`, `exit N`, `[ERROR] present`, `killed after N s`),
+so a placeholder target is reported as "the demo does not implement `--resize-test`" rather
+than as a mysterious pixel failure. Current state (`18` targets, batch 3 in flight):
+`d3d12` side `PASS` with 26 resize records, `vulkan` side still the placeholder target.
 
 ## Isolated build directories (`build.bat <tag>`)
 
@@ -353,8 +405,21 @@ build or the gate.
 ## Extending the gate
 
 - New demo: add the target to `CMakeLists.txt` and make it accept `--frames <N>` (the
-  shared runner does this for you). The next `verify.ps1` run includes it automatically.
+  shared runner does this for you). The next `verify.ps1` run includes it automatically:
+  discovery, the per-target run and the pixel pair are all name-driven
+  (`d3d12_<name>` / `vulkan_<name>`).
+- New demo whose two backends are not expected to produce the same pixels (a resize or a
+  timing demo): pass its name to `-FunctionalDemos` and give it a `--resize-test`-style
+  scripted mode that prints at least `-MinResizeEvents` records. Do not add it to the pixel
+  table and do not paper over it with a high `-PixelMaxDiffPct`.
 - New deliberate warning: append the substring to `scripts/known-warnings.txt` **and**
   document the reason there and in this file.
 - If a demo needs more than the default time budget, raise `-TimeoutSec` rather than
   removing the timeout.
+- The last line is the machine-readable verdict, so a log can be scraped without parsing
+  the tables:
+
+  ```
+  VERIFY OK, 18 target(s) 18 PASS, 8 pair(s) 8 PASS, 1 functional check(s) 1 PASS
+  VERIFY FAILED: vulkan_resize_swapchain_rebuild | resize_swapchain_rebuild vulkan (functional)
+  ```

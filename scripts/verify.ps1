@@ -58,6 +58,17 @@
 .PARAMETER PixelTolerance
     Per-channel tolerance for the pixel check, 0..255. Default 8.
 
+.PARAMETER FunctionalDemos
+    Demos that are verified with a functional check instead of the cross-backend pixel
+    comparison, because "the two windows show the same pixels" is not a property they
+    have: `resize_swapchain_rebuild` rebuilds the swap chain, RTV/DSV and viewports on a
+    window resize, and the two backends reach the same state through different call
+    sequences and timings. They are instead run with `--resize-test` and must report at
+    least three size changes with no [ERROR]. Default: resize_swapchain_rebuild.
+
+.PARAMETER MinResizeEvents
+    How many resize records `--resize-test` must print to count as exercised. Default 3.
+
 .EXAMPLE
     pwsh scripts/verify.ps1
     Clean rebuild, run all demos with --frames 120, print the table.
@@ -84,7 +95,9 @@ param(
     [double] $FreezeTime = 0.723,
     [double] $PixelMaxDiffPct = 0.5,
     [ValidateRange(0, 255)]
-    [int]    $PixelTolerance = 8
+    [int]    $PixelTolerance = 8,
+    [string[]] $FunctionalDemos = @('resize_swapchain_rebuild'),
+    [int]    $MinResizeEvents = 3
 )
 
 Set-StrictMode -Version Latest
@@ -181,6 +194,7 @@ if ($SkipBuild) {
 # --- 2. Discover executables ------------------------------------------------------
 $results = @()
 $pixelRows = @()
+$functionalRows = @()
 $patterns = Get-Whitelist
 
 if ($buildOk) {
@@ -358,8 +372,25 @@ if ($buildOk) {
 
             foreach ($name in ($pairs.Keys | Sort-Object)) {
                 $pair = $pairs[$name]
+                if ($FunctionalDemos -contains $name) {
+                    continue   # not a pixel-comparable demo: checked functionally below
+                }
                 if (-not ($pair.ContainsKey('d3d12') -and $pair.ContainsKey('vulkan'))) {
-                    continue   # one-backend-only demo: nothing to compare against
+                    # A demo is promised as a pair, so "only one backend was built" is a
+                    # failure, not a reason to skip silently. Renaming or deleting one of the
+                    # two executables (this gate's negative test) lands exactly here, and a
+                    # half-landed batch shows up as a red row instead of a missing row.
+                    $present = (@($pair.Keys | Sort-Object) -join '/')
+                    $absent  = $(if ($pair.ContainsKey('d3d12')) { 'vulkan' } else { 'd3d12' })
+                    $pixelRows += [pscustomobject]@{
+                        Pair      = $name
+                        BeyondTol = '-'
+                        MaxDelta  = '-'
+                        Result    = 'FAIL'
+                        Note      = ("only $present built; ${absent}_$name is missing")
+                    }
+                    Write-Host "    ${name}: only $present built - ${absent}_$name is missing" -ForegroundColor Yellow
+                    continue
                 }
 
                 $ppm = @{}
@@ -425,6 +456,72 @@ if ($buildOk) {
                 Write-Host '    no pair with both d3d12 and vulkan build - pixel check skipped' -ForegroundColor Yellow
             }
         }
+
+        # --- 6. Functional checks ---------------------------------------------
+        # Some demos cannot be compared pixel by pixel even though both backends exist.
+        # `resize_swapchain_rebuild` is the case here: it is about *rebuilding* the swap
+        # chain, render targets and viewports after a size change, and the two APIs reach
+        # that state through different sequences (ResizeBuffers + recreate RTVs vs
+        # vkDeviceWaitIdle + new VkSwapchainKHR + render pass + framebuffers). The pictures
+        # are allowed to differ while the windows are mid-resize, so the honest check is a
+        # functional one: run `--resize-test`, require exit 0, no [ERROR] record, and at
+        # least -MinResizeEvents size changes reported.
+        $functionalRows = @()
+        Write-Header 'Functional checks (demos that are not pixel-comparable)'
+        foreach ($name in $FunctionalDemos) {
+            $pairFound = @()
+            foreach ($backend in 'd3d12', 'vulkan') {
+                $targetName = "${backend}_$name"
+                $exe = $exes | Where-Object { $_.BaseName -eq $targetName } | Select-Object -First 1
+                if (-not $exe) { continue }   # demo not implemented on this backend yet
+                $pairFound += $targetName
+
+                $log = Join-Path $logDir ($targetName + '.resize-test.log')
+                Remove-Item -LiteralPath $log -ErrorAction SilentlyContinue
+                $timer = [System.Diagnostics.Stopwatch]::StartNew()
+                try {
+                    $proc = Start-Process -FilePath $exe.FullName -ArgumentList '--resize-test' `
+                        -WorkingDirectory $exe.DirectoryName -PassThru -NoNewWindow `
+                        -RedirectStandardOutput $log -RedirectStandardError ($log + '.err')
+                } catch {
+                    $functionalRows += [pscustomobject]@{
+                        Demo = $name; Backend = $backend; ResizeEvents = '-'; Result = 'FAIL'
+                        Note = 'could not start: ' + $_.Exception.Message
+                    }
+                    continue
+                }
+                $finished = $proc.WaitForExit($TimeoutSec * 1000)
+                $timer.Stop()
+                if (-not $finished) {
+                    try { $proc.Kill() } catch { }
+                    $functionalRows += [pscustomobject]@{
+                        Demo = $name; Backend = $backend; ResizeEvents = '-'; Result = 'FAIL'
+                        Note = "killed after $TimeoutSec s"
+                    }
+                    continue
+                }
+                $lines = if (Test-Path -LiteralPath $log) { @(Get-Content -LiteralPath $log) } else { @() }
+                $errorCount = @($lines | Where-Object { $_ -match '^\[ERROR\]' }).Count
+                $resizeCount = @($lines | Where-Object { $_ -match 'resize' }).Count
+                $passed = ($proc.ExitCode -eq 0) -and ($errorCount -eq 0) -and ($resizeCount -ge $MinResizeEvents)
+                $note = ('{0:N1}s' -f $timer.Elapsed.TotalSeconds)
+                if ($proc.ExitCode -ne 0) { $note += "; exit $($proc.ExitCode)" }
+                if ($errorCount -gt 0)    { $note += "; [ERROR] present" }
+                if ($resizeCount -lt $MinResizeEvents) {
+                    $note += "; only $resizeCount resize record(s), need >= $MinResizeEvents (does the demo support --resize-test?)"
+                }
+                $functionalRows += [pscustomobject]@{
+                    Demo = $name; Backend = $backend; ResizeEvents = $resizeCount
+                    Result = $(if ($passed) { 'PASS' } else { 'FAIL' }); Note = $note
+                }
+            }
+            if ($pairFound.Count -eq 0) {
+                Write-Host "    ${name}: no executable yet - functional check skipped" -ForegroundColor Yellow
+            }
+        }
+        if ($functionalRows.Count -gt 0) {
+            $functionalRows | Format-Table -AutoSize | Out-String | Write-Host
+        }
     }
 }
 
@@ -446,6 +543,7 @@ $summary = '{0} target(s): {1} PASS, {2} FAIL' -f $results.Count, ($results.Coun
 Write-Host $summary
 Write-Host "Per-target stdout/stderr: $logDir"
 
+$pixelFailed = @()
 if (-not $SkipPixel) {
     Write-Header 'Cross-backend pixel table'
     if ($pixelRows.Count -gt 0) {
@@ -459,12 +557,32 @@ if (-not $SkipPixel) {
     Write-Host "Screenshots: $(Join-Path $buildDir 'verify-pixels')"
 }
 
-if ($failed.Count -eq 0 -and $pixelFailed.Count -eq 0) {
-    Write-Host 'VERIFY OK' -ForegroundColor Green
+# Functional checks are counted per demo (one row per backend), because "resize works"
+# is a property of the demo pair, not of a single executable.
+$functionalFailed = @($functionalRows | Where-Object { $_.Result -ne 'PASS' })
+$functionalDemosChecked = @($functionalRows | ForEach-Object { $_.Demo } | Select-Object -Unique)
+$functionalDemosPassed = @($functionalDemosChecked | Where-Object {
+    $demo = $_
+    @($functionalRows | Where-Object { $_.Demo -eq $demo -and $_.Result -ne 'PASS' }).Count -eq 0
+})
+if ($functionalDemosChecked.Count -gt 0) {
+    Write-Header 'Functional check summary'
+    Write-Host ('{0} functional check(s): {1} PASS, {2} FAIL' -f $functionalDemosChecked.Count,
+        $functionalDemosPassed.Count, ($functionalDemosChecked.Count - $functionalDemosPassed.Count))
+    Write-Host "Per-check logs: $logDir (*.resize-test.log)"
+}
+
+$verdict = 'VERIFY OK, {0} target(s) {1} PASS, {2} pair(s) {3} PASS, {4} functional check(s) {5} PASS' -f `
+    $results.Count, ($results.Count - $failed.Count), $pixelRows.Count,
+    ($pixelRows.Count - $pixelFailed.Count), $functionalDemosChecked.Count, $functionalDemosPassed.Count
+
+if ($failed.Count -eq 0 -and $pixelFailed.Count -eq 0 -and $functionalFailed.Count -eq 0) {
+    Write-Host $verdict -ForegroundColor Green
     exit 0
 }
 $reasons = @()
 if ($failed.Count -gt 0) { $reasons += (($failed | ForEach-Object { $_.Target }) -join ', ') }
 if ($pixelFailed.Count -gt 0) { $reasons += (($pixelFailed | ForEach-Object { $_.Pair + ' (pixels)' }) -join ', ') }
+if ($functionalFailed.Count -gt 0) { $reasons += (($functionalFailed | ForEach-Object { $_.Demo + ' ' + $_.Backend + ' (functional)' }) -join ', ') }
 Write-Host ('VERIFY FAILED: ' + ($reasons -join ' | ')) -ForegroundColor Red
 exit 1
