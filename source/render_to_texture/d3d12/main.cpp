@@ -1,8 +1,8 @@
-// D3D12 render_to_texture entry point.
-// Shared scaffolding (command line, window, context, frame loop, timing, --screenshot/--self-test)
-// lives in common/DemoRunner.h; this example's code is next to this file:
-//   RenderToTextureResources.h — one-time setup (two root signatures/PSOs, offscreen RGBA8 target + D32 depth, RTV/DSV/SRV, cube buffers)
-//   RenderToTextureDemo.h      — per-frame recording: pass 1 cube -> offscreen, pass 2 fullscreen triangle sampling it -> back buffer
+// D3D12 render_to_texture 入口。
+// 共享脚手架（命令行、窗口、context、帧循环、计时、--screenshot/--self-test）
+// 位于 common/DemoRunner.h；本示例代码与本文件同级：
+//   RenderToTextureResources.h — 一次性设置（两个根签名/PSO、离屏 RGBA8 目标 + D32 深度、RTV/DSV/SRV、立方体缓冲）
+//   RenderToTextureDemo.h      — 逐帧录制：pass 1 立方体 -> 离屏，pass 2 全屏三角形采样 -> 后台缓冲
 #include "RenderToTextureDemo.h"
 
 #include "DemoRunner.h"

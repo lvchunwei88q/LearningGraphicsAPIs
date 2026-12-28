@@ -1,8 +1,8 @@
-// Vulkan render_to_texture entry point.
-// Shared scaffolding (command line, window, context, frame loop, timing, --screenshot/--self-test)
-// lives in common/DemoRunner.h; the example code is next to this file:
-//   RenderToTextureResources.h — one-time creation (offscreen pass/targets, cube buffers, sampler, descriptors, pipelines)
-//   RenderToTextureDemo.h      — per-frame two-pass recording (cube -> offscreen, barrier, fullscreen present, barrier)
+// Vulkan render_to_texture 入口。
+// 共享脚手架（命令行、窗口、context、帧循环、计时、--screenshot/--self-test）
+// 位于 common/DemoRunner.h；示例代码与本文件同级：
+//   RenderToTextureResources.h — 一次性创建（离屏 pass/目标、立方体缓冲、采样器、描述符、管线）
+//   RenderToTextureDemo.h      — 逐帧两 pass 录制（立方体 -> 离屏、屏障、全屏 present、屏障）
 #include <volk.h>
 
 #include "VkContext.h"

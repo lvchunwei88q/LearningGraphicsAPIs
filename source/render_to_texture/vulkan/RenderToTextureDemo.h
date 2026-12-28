@@ -1,47 +1,47 @@
 // ---------------------------------------------------------------------------
-// [Render To Texture] Vulkan example — per-frame recording (two passes)
+// [Render To Texture] Vulkan 示例 —— 逐帧录制（两个 pass）
 //
-// RenderToTextureResources.h creates everything once (offscreen render pass + color/depth images,
-// attachment/sampled views, framebuffer, cube buffers, POINT+CLAMP sampler, descriptor set 0 and
-// the two pipelines); this file records the two passes of every frame:
+// RenderToTextureResources.h 一次性创建所有内容（离屏 render pass + 颜色/深度图像、
+// 附件/采样视图、framebuffer、立方体缓冲、POINT+CLAMP 采样器、描述符 set 0 以及
+// 两个管线）；本文件录制每一帧的两个 pass：
 //
-//   PASS 1 — scene -> offscreen texture
-//     vkCmdBeginRenderPass(m_offscreenRenderPass, {attachment view, depth view}), CLEAR color to
-//     kClearColor + depth to 1.0, bind the scene pipeline, push the same 64-byte mvp as depth_test
-//     (Transform.mvp, VERTEX, offset 0), bind vertex buffer 0 + uint16 index buffer, then
-//     vkCmdDrawIndexed(cmd, 36, 1, 0, 0, 0).
-//     Barrier: offscreen color COLOR_ATTACHMENT_OPTIMAL -> SHADER_READ_ONLY_OPTIMAL.
+//   PASS 1 —— 场景 -> 离屏纹理
+//     vkCmdBeginRenderPass(m_offscreenRenderPass, {附件视图, 深度视图})，颜色清为
+//     kClearColor、深度清为 1.0，绑定场景管线，推送与 depth_test 相同的 64 字节 mvp
+//     （Transform.mvp，VERTEX，偏移 0），绑定顶点缓冲 0 + uint16 索引缓冲，然后
+//     vkCmdDrawIndexed(cmd, 36, 1, 0, 0, 0)。
+//     屏障：离屏颜色 COLOR_ATTACHMENT_OPTIMAL -> SHADER_READ_ONLY_OPTIMAL。
 //
-//   PASS 2 — offscreen texture -> back buffer
-//     vkCmdBeginRenderPass(VkContext's render pass, VkContext's framebuffer(imageIndex)):
-//     color format = swap chain format, loadOp CLEAR with kClearColor (the same clear D3D12 does
-//     on the back buffer; the fullscreen triangle overwrites every pixel anyway), finalLayout
-//     PRESENT_SRC_KHR. Bind the present pipeline, bind descriptor set 0 (sampled image + sampler),
-//     then vkCmdDraw(cmd, 3, 1, 0, 0) — no vertex buffer, VSMain builds the triangle from
-//     gl_VertexIndex (SV_VertexID).
-//     Barrier: offscreen color SHADER_READ_ONLY_OPTIMAL -> COLOR_ATTACHMENT_OPTIMAL (ready for
-//     next frame's pass 1).
+//   PASS 2 —— 离屏纹理 -> 后台缓冲
+//     vkCmdBeginRenderPass(VkContext 的 render pass, VkContext 的 framebuffer(imageIndex))：
+//     颜色格式 = swap chain 格式，loadOp CLEAR 且清屏值 kClearColor（与 D3D12 在后台缓冲上
+//     的清屏相同；全屏三角形反正会覆盖每个像素），finalLayout PRESENT_SRC_KHR。绑定
+//     present 管线，绑定描述符 set 0（采样图像 + 采样器），然后 vkCmdDraw(cmd, 3, 1, 0, 0)
+//     ——没有顶点缓冲，VSMain 用 gl_VertexIndex（SV_VertexID）构建三角形。
+//     屏障：离屏颜色 SHADER_READ_ONLY_OPTIMAL -> COLOR_ATTACHMENT_OPTIMAL（为下一帧
+//     pass 1 做准备）。
 //
-// Why each barrier exists:
-//   The offscreen color image is used as a render target attachment in pass 1 and as a sampled
-//   image in pass 2 of the SAME frame. Unlike D3D12, Vulkan's render pass only performs layout
-//   transitions for its own attachments (initialLayout -> subpass layout -> finalLayout), and the
-//   sampled image is NOT an attachment of the present pass, so the two transitions between
-//   "written as attachment" and "read by the sampler" must be explicit VkImageMemoryBarriers:
-//     * after pass 1: oldLayout COLOR_ATTACHMENT_OPTIMAL -> newLayout SHADER_READ_ONLY_OPTIMAL,
+// 每个屏障存在的原因：
+//   离屏颜色图像在同一帧的 pass 1 中作为渲染目标附件，在 pass 2 中作为采样图像使用。
+//   与 D3D12 不同，Vulkan 的 render pass 只为自己的附件执行布局转换（initialLayout ->
+//   subpass 布局 -> finalLayout），而采样图像不是 present pass 的附件，因此
+//   「作为附件写入」与「被采样器读取」之间的两次转换必须使用显式 VkImageMemoryBarrier：
+//     * pass 1 之后：oldLayout COLOR_ATTACHMENT_OPTIMAL -> newLayout SHADER_READ_ONLY_OPTIMAL，
 //       srcStage COLOR_ATTACHMENT_OUTPUT / srcAccess COLOR_ATTACHMENT_WRITE ->
-//       dstStage FRAGMENT_SHADER / dstAccess SHADER_READ. The layout matches the descriptor's
-//       imageLayout field, and the access mask makes the attachment writes visible to sampling.
-//     * after pass 2: oldLayout SHADER_READ_ONLY_OPTIMAL -> newLayout COLOR_ATTACHMENT_OPTIMAL,
+//       dstStage FRAGMENT_SHADER / dstAccess SHADER_READ。布局匹配描述符的
+//       imageLayout 字段，访问掩码让附件写入对采样可见。
+//     * pass 2 之后：oldLayout SHADER_READ_ONLY_OPTIMAL -> newLayout COLOR_ATTACHMENT_OPTIMAL，
 //       srcStage FRAGMENT_SHADER / srcAccess SHADER_READ ->
-//       dstStage COLOR_ATTACHMENT_OUTPUT / dstAccess COLOR_ATTACHMENT_WRITE. This is the
-//       write-after-read ordering: next frame's scene pass may only overwrite the image after this
-//       frame's sampling finished. It also restores the layout the offscreen render pass's
-//       initialLayout (COLOR_ATTACHMENT_OPTIMAL) expects.
-//   The back buffer needs no manual barrier: VkContext's render pass handles PRESENT_SRC_KHR <->
-//   color attachment layout itself (D3D12 transitions PRESENT <-> RENDER_TARGET by hand).
-//   The offscreen depth image is only ever a depth attachment inside pass 1 (initialLayout
-//   UNDEFINED, loadOp CLEAR, storeOp DONT_CARE), so it needs no per-frame barrier — exactly like
+//       dstStage COLOR_ATTACHMENT_OUTPUT / dstAccess COLOR_ATTACHMENT_WRITE。这是写后读
+//       顺序：下一帧场景 pass 只能在本帧采样完成后覆盖该图像。它也恢复离屏 render pass
+//       的 initialLayout（COLOR_ATTACHMENT_OPTIMAL）所期望的布局。
+//   后台缓冲无需手动屏障：VkContext 的 render pass 自行处理 PRESENT_SRC_KHR <->
+//   颜色附件布局（D3D12 则手动转换 PRESENT <-> RENDER_TARGET）。
+//   离屏深度图像只在 pass 1 内作为深度附件（initialLayout UNDEFINED，loadOp CLEAR，
+//   storeOp DONT_CARE），因此不需要逐帧屏障——与 depth_test 的深度缓冲完全相同。
+//
+// 每帧绘制调用：2 次（立方体一次 vkCmdDrawIndexed，全屏 present 三角形一次 vkCmdDraw）。
+// ---------------------------------------------------------------------------
 //   depth_test's depth buffer.
 //
 // Draw calls per frame: 2 (one vkCmdDrawIndexed for the cube, one vkCmdDraw for the fullscreen
@@ -73,12 +73,12 @@ public:
         m_resources.Init(context);
     }
 
-    // info.time drives the cube rotation exactly like depth_test (--freeze-time pins it).
+    // info.time 像 depth_test 一样驱动立方体旋转（--freeze-time 可固定它）。
     void DrawFrame(vk::Context&, const common::FrameInfo& info) {
         RenderFrame(info.time);
     }
 
-    // Called by DemoRunner after WaitIdle(); the context itself is shut down afterwards by the runner.
+    // 由 DemoRunner 在 WaitIdle() 之后调用；随后 runner 会关闭 context 本身。
     void Shutdown(vk::Context&) {
         m_resources.Shutdown();
         m_context = nullptr;
@@ -91,9 +91,9 @@ private:
             return; // swap chain invalid, skip this frame (does not happen with a fixed-size window)
         }
 
-        // Same camera / animation / MVP assembly as the D3D12 twin (and depth_test), in the same
-        // association order, so the frozen screenshot shows the same cube pose down to the bits
-        // of the uploaded matrix:
+        // 与 D3D12 孪生实现（及 depth_test）相同的相机 / 动画 / MVP 组装，结合顺序也相同，
+        // 因此冻结截图显示相同的立方体姿态，连上传矩阵的位级都一致：
+        //   world = RotateY(time * 0.8) * RotateX(time * 0.48),  view = LookAt(...),  mvp = P * (V * W)
         //   world = RotateY(time * 0.8) * RotateX(time * 0.48),  view = LookAt(...),  mvp = P * (V * W)
         const float angle = time * 0.8f;
         const common::float4x4 world = common::Multiply(common::RotateY(angle),
@@ -112,9 +112,9 @@ private:
         VK_CHECK(vkBeginCommandBuffer(cmd, &begin));
 
         // ===================================================================
-        // PASS 1: draw the cube into the offscreen RGBA8 image (+ offscreen D32 depth)
+        // PASS 1：把立方体画进离屏 RGBA8 图像（+ 离屏 D32 深度）
         // ===================================================================
-        // Two clear values in the offscreen render pass's attachment order: [0] color, [1] depth.
+        // 两个清屏值按离屏 render pass 的附件顺序排列：[0] 颜色，[1] 深度。
         VkClearValue offscreenClears[2]{};
         offscreenClears[0].color.float32[0] = common::kClearColor[0];
         offscreenClears[0].color.float32[1] = common::kClearColor[1];
@@ -135,34 +135,34 @@ private:
         vkCmdBeginRenderPass(cmd, &scenePass, VK_SUBPASS_CONTENTS_INLINE);
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_resources.ScenePipeline());
 
-        // Push this frame's mvp (D3D12: SetGraphicsRoot32BitConstants(0, 16, &mvp, 0)).
+        // 推送本帧的 mvp（D3D12：SetGraphicsRoot32BitConstants(0, 16, &mvp, 0)）。
         vkCmdPushConstants(cmd, m_resources.ScenePipelineLayout(), VK_SHADER_STAGE_VERTEX_BIT, 0,
                            sizeof(transform), &transform);
 
-        // Binding 0 = the 8-vertex cube (VertexPC, stride 24 in the pipeline's vertex input).
+        // Binding 0 = 8 顶点立方体（VertexPC，管线顶点输入中步长 24）。
         const VkBuffer vertexBuffer = m_resources.VertexBuffer();
         const VkDeviceSize vertexOffset = 0;
         vkCmdBindVertexBuffers(cmd, 0, 1, &vertexBuffer, &vertexOffset);
         vkCmdBindIndexBuffer(cmd, m_resources.IndexBuffer(), 0, VK_INDEX_TYPE_UINT16);
 
-        // 36 indices -> 12 triangles of one cube (D3D12: DrawIndexedInstanced(36, 1, 0, 0, 0)).
+        // 36 个索引 -> 一个立方体的 12 个三角形（D3D12：DrawIndexedInstanced(36, 1, 0, 0, 0)）。
         vkCmdDrawIndexed(cmd, RenderToTextureResources::kCubeIndexCount, 1, 0, 0, 0);
         vkCmdEndRenderPass(cmd);
 
-        // The offscreen image was just written as a color attachment; pass 2 samples it, so
-        // transition COLOR_ATTACHMENT_OPTIMAL -> SHADER_READ_ONLY_OPTIMAL (D3D12:
-        // RENDER_TARGET -> PIXEL_SHADER_RESOURCE).
+        // 离屏图像刚作为颜色附件写入；pass 2 会采样它，因此
+        // 转换 COLOR_ATTACHMENT_OPTIMAL -> SHADER_READ_ONLY_OPTIMAL（D3D12：
+        // RENDER_TARGET -> PIXEL_SHADER_RESOURCE）。
         m_resources.RecordOffscreenBarrier(cmd,
             VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
             VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
             VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
 
         // ===================================================================
-        // PASS 2: present the offscreen texture to the back buffer
+        // PASS 2：把离屏纹理呈现到后台缓冲
         // ===================================================================
-        // VkContext's own render pass + framebuffer for the acquired swap chain image: color-only,
-        // loadOp CLEAR (clear value kClearColor, same as D3D12's ClearRenderTargetView), finalLayout
-        // PRESENT_SRC_KHR. The back buffer's layout transition is part of this render pass.
+        // VkContext 自带的 render pass + 针对已获取 swap chain 图像的 framebuffer：纯颜色，
+        // loadOp CLEAR（清屏值 kClearColor，与 D3D12 的 ClearRenderTargetView 相同），finalLayout
+        // PRESENT_SRC_KHR。后台缓冲的布局转换属于该 render pass 的一部分。
         VkClearValue backBufferClear{};
         backBufferClear.color.float32[0] = common::kClearColor[0];
         backBufferClear.color.float32[1] = common::kClearColor[1];
@@ -181,22 +181,22 @@ private:
         vkCmdBeginRenderPass(cmd, &presentPass, VK_SUBPASS_CONTENTS_INLINE);
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_resources.PresentPipeline());
 
-        // Descriptor set 0 = { binding 0: offscreen sampled image, binding 1: sampler }.
-        // The set was written once in Init; binding state is per command buffer, so it is re-bound
-        // every frame (D3D12 binds its SRV descriptor table per frame for the same reason).
+        // 描述符 set 0 = { binding 0：离屏采样图像，binding 1：采样器 }。
+        // 该 set 只在 Init 中写入一次；绑定状态属于命令缓冲，因此每帧都要重新绑定
+        // （D3D12 出于同样原因每帧绑定其 SRV 描述符表）。
         const VkDescriptorSet presentSet = m_resources.PresentDescriptorSet();
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
                                 m_resources.PresentPipelineLayout(), 0, 1, &presentSet, 0, nullptr);
 
-        // No vertex or index buffer bound: VSMain turns gl_VertexIndex 0..2 into a fullscreen
-        // triangle (D3D12: DrawInstanced(3, 1, 0, 0) with an empty input layout).
+        // 不绑定顶点或索引缓冲：VSMain 把 gl_VertexIndex 0..2 变成全屏三角形
+        // （D3D12：空输入布局下的 DrawInstanced(3, 1, 0, 0)）。
         vkCmdDraw(cmd, 3, 1, 0, 0);
         vkCmdEndRenderPass(cmd);
 
-        // Offscreen image goes back to COLOR_ATTACHMENT_OPTIMAL so the next frame's pass 1 can draw
-        // into it again. Issued after the present draw that sampled it, the order is:
-        // write (pass 1) -> read (pass 2) -> write (next frame). D3D12:
-        // PIXEL_SHADER_RESOURCE -> RENDER_TARGET.
+        // 离屏图像回到 COLOR_ATTACHMENT_OPTIMAL，使下一帧 pass 1 可以再次写入。
+        // 该操作在采样它的 present 绘制之后发出，顺序为：
+        // 写（pass 1）-> 读（pass 2）-> 写（下一帧）。D3D12：
+        // PIXEL_SHADER_RESOURCE -> RENDER_TARGET。
         m_resources.RecordOffscreenBarrier(cmd,
             VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
             VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT,

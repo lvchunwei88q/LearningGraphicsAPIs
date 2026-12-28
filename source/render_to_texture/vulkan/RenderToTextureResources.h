@@ -1,51 +1,51 @@
 // ---------------------------------------------------------------------------
-// [Render To Texture] Vulkan resources — creation and one-time setup
+// [Render To Texture] Vulkan 资源 —— 创建与一次性设置
 //
-// Split from RenderToTextureDemo.h (same pattern as InstancingResources.h and with the D3D12
-// twin's RenderToTextureResources.h): this file owns everything created once in Init():
-//   1. Offscreen render pass: TWO attachments, color (R8G8B8A8_UNORM, CLEAR + STORE) and depth
-//      (D32_SFLOAT, CLEAR, storeOp DONT_CARE). Color starts and ends in COLOR_ATTACHMENT_OPTIMAL:
-//      the explicit pipeline barriers in RenderToTextureDemo.h do the layout transitions to/from
-//      SHADER_READ_ONLY_OPTIMAL, mirroring D3D12's RENDER_TARGET <-> PIXEL_SHADER_RESOURCE.
-//   2. Offscreen color image (VkImage, R8G8B8A8_UNORM, extent = swap chain extent) with usage
-//      COLOR_ATTACHMENT_BIT | SAMPLED_BIT, plus TWO VkImageViews over that single image:
-//        * m_offscreenAttachmentView — bound in the scene framebuffer (the "RTV")
-//        * m_offscreenSampledView    — written into the present descriptor set binding 0 (the "SRV")
-//      One image, two views exactly like the D3D12 side. The image is moved once in Init from
-//      UNDEFINED to COLOR_ATTACHMENT_OPTIMAL (one-shot command buffer), because the offscreen
-//      render pass declares initialLayout = COLOR_ATTACHMENT_OPTIMAL (D3D12: created in
-//      RENDER_TARGET state).
-//      Depth: VkImage D32_SFLOAT + VkImageView (aspect = DEPTH), used only by the scene pass.
-//      Framebuffer: {color attachment view, depth view}, attachment order = render pass indices.
-//   3. Cube geometry: 8 x common::VertexPC (192 bytes) + 36 uint16 indices (72 bytes) in
-//      host-visible coherent buffers, verbatim copy of the D3D12 side (depth_test's cube).
-//   4. Present sampler: POINT + CLAMP (VK_FILTER_NEAREST min/mag, NEAREST mipmap, CLAMP_TO_EDGE on
-//      U/V/W, no anisotropy, no comparison, minLod 0, maxLod FLT_MAX).
-//      D3D12 counterpart: static sampler s0 in the present root signature (no sampler heap).
-//   5. Present descriptor set (set 0):
-//        binding 0: VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE (gOffscreen, t0)  stage FRAGMENT
-//        binding 1: VK_DESCRIPTOR_TYPE_SAMPLER       (gSampler, s0)    stage FRAGMENT
-//      D3D12 counterpart: t0 = SRV descriptor table in a shader-visible heap.
-//   6. TWO pipelines, one per pass:
-//        scene   -> offscreen render pass (R8G8B8A8_UNORM + D32_SFLOAT depth), VertexPC input
-//                   (binding 0, stride 24, locations 0/1), push constants 64 B VERTEX (b0 mvp),
-//                   BACK culling + VK_FRONT_FACE_COUNTER_CLOCKWISE + LESS depth test/write,
-//                   pipeline layout has ZERO descriptor sets (same as depth_test).
-//        present -> VkContext's own color-only render pass (swap chain format, CLEAR, final
-//                   PRESENT_SRC_KHR); EMPTY vertex input (SV_VertexID only), cull NONE, depth test
-//                   OFF, descriptor set 0 bound, no push constants.
+// 从 RenderToTextureDemo.h 拆出（与 InstancingResources.h 以及 D3D12 孪生实现的
+// RenderToTextureResources.h 相同模式）：本文件负责 Init() 中只创建一次的内容：
+//   1. 离屏 render pass：两个附件，颜色（R8G8B8A8_UNORM，CLEAR + STORE）和深度
+//      （D32_SFLOAT，CLEAR，storeOp DONT_CARE）。颜色附件开始和结束都处于 COLOR_ATTACHMENT_OPTIMAL：
+//      RenderToTextureDemo.h 中的显式 pipeline barrier 负责与 SHADER_READ_ONLY_OPTIMAL 之间的
+//      布局转换，对应 D3D12 的 RENDER_TARGET <-> PIXEL_SHADER_RESOURCE。
+//   2. 离屏颜色图像（VkImage，R8G8B8A8_UNORM，extent = swap chain 尺寸），usage 为
+//      COLOR_ATTACHMENT_BIT | SAMPLED_BIT，并在同一张图像上创建两个 VkImageView：
+//        * m_offscreenAttachmentView —— 绑定在场景 framebuffer 中（相当于 RTV）
+//        * m_offscreenSampledView    —— 写入 present 描述符 set 的 binding 0（相当于 SRV）
+//      一张图像，两个视图，与 D3D12 侧完全对应。图像在 Init 中从 UNDEFINED 一次性转到
+//      COLOR_ATTACHMENT_OPTIMAL（一次性命令缓冲），因为离屏 render pass 声明
+//      initialLayout = COLOR_ATTACHMENT_OPTIMAL（D3D12：创建时即为 RENDER_TARGET）。
+//      深度：VkImage D32_SFLOAT + VkImageView（aspect = DEPTH），仅场景 pass 使用。
+//      Framebuffer：{颜色附件视图, 深度视图}，附件顺序 = render pass 索引。
+//   3. 立方体几何：8 x common::VertexPC（192 字节）+ 36 个 uint16 索引（72 字节），放在
+//      host-visible coherent 缓冲中，逐字复制 D3D12 侧（depth_test 的立方体）。
+//   4. Present 采样器：POINT + CLAMP（VK_FILTER_NEAREST min/mag、NEAREST mipmap、U/V/W 上
+//      CLAMP_TO_EDGE、无各向异性、无比较、minLod 0、maxLod FLT_MAX）。
+//      D3D12 对应：present 根签名中的静态采样器 s0（没有采样器堆）。
+//   5. Present 描述符集（set 0）：
+//        binding 0：VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE（gOffscreen，t0）  FRAGMENT 阶段
+//        binding 1：VK_DESCRIPTOR_TYPE_SAMPLER       （gSampler，s0）    FRAGMENT 阶段
+//      D3D12 对应：t0 = shader-visible 堆中的 SRV 描述符表。
+//   6. 两个管线，每个 pass 一个：
+//        scene   -> 离屏 render pass（R8G8B8A8_UNORM + D32_SFLOAT 深度），VertexPC 输入
+//                   （binding 0，步长 24，location 0/1），push constants 64 B VERTEX（b0 mvp），
+//                   BACK 剔除 + VK_FRONT_FACE_COUNTER_CLOCKWISE + LESS 深度测试/写入，
+//                   管线布局不含任何描述符集（同 depth_test）。
+//        present -> VkContext 自带的纯颜色 render pass（swap chain 格式，CLEAR，final
+//                   PRESENT_SRC_KHR）；空顶点输入（只用 SV_VertexID），CULL NONE，关闭深度测试，
+//                   绑定描述符 set 0，没有 push constants。
 //
-// Lifetime: created once in Init() for the fixed 1280x720 window and released in Shutdown()
-// after WaitIdle(). A resize would recreate the offscreen color, depth, views, framebuffer and
-// the present descriptor's image view (all in CreateOffscreenTargets).
+// 生命周期：在 Init() 中为固定 1280x720 窗口创建一次，在 WaitIdle() 后的 Shutdown() 中释放。
+// resize 时需要重建离屏颜色、深度、视图、framebuffer 以及 present 描述符中的图像视图
+// （全部在 CreateOffscreenTargets 中）。
 //
-// Mapping table (D3D12 <-> Vulkan):
-//   RTV + DSV + SRV (one texture, two views)     <-> VkImage + two VkImageViews + attachment/depth framebuffer
-//   RENDER_TARGET <-> COLOR_ATTACHMENT_OPTIMAL   <-> VkImageMemoryBarrier (oldLayout/newLayout)
+// 对照表（D3D12 <-> Vulkan）：
+//   RTV + DSV + SRV（一张纹理，两个视图）     <-> VkImage + 两个 VkImageView + 附件/深度 framebuffer
+//   RENDER_TARGET <-> COLOR_ATTACHMENT_OPTIMAL <-> VkImageMemoryBarrier（oldLayout/newLayout）
 //   PIXEL_SHADER_RESOURCE <-> SHADER_READ_ONLY_OPTIMAL <-> VkImageMemoryBarrier
-//   t0 SRV table + static sampler s0 POINT/CLAMP <-> descriptor set 0: binding 0 SAMPLED_IMAGE, binding 1 SAMPLER
-//   DrawInstanced(3, 1, 0, 0), empty input layout <-> vkCmdDraw(3, 1, 0, 0), zero vertex bindings/attributes
-//   b0 root constants 64 B (scene pass only)     <-> push constants 64 B, VERTEX stage
+//   t0 SRV 表 + 静态采样器 s0 POINT/CLAMP <-> 描述符 set 0：binding 0 SAMPLED_IMAGE，binding 1 SAMPLER
+//   DrawInstanced(3, 1, 0, 0)，空输入布局 <-> vkCmdDraw(3, 1, 0, 0)，零顶点绑定/属性
+//   b0 根常量 64 B（仅场景 pass）           <-> push constants 64 B，VERTEX 阶段
+// ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 #pragma once
 
@@ -71,8 +71,8 @@
 
 namespace demo {
 
-// Push constant block: must match `ConstantBuffer<TransformData> Transform : register(b0)` in
-// shaders/render_to_texture_scene.hlsl (64 bytes). D3D12 passes the same 64 bytes as root constants.
+// Push constant 块：必须匹配 shaders/render_to_texture_scene.hlsl 中的
+// `ConstantBuffer<TransformData> Transform : register(b0)`（64 字节）。D3D12 以根常量传入同样 64 字节。
 struct TransformData {
     common::float4x4 mvp;
 };
@@ -84,7 +84,7 @@ public:
     static constexpr VkFormat kDepthFormat = VK_FORMAT_D32_SFLOAT;         // offscreen depth (same as depth_test)
     static constexpr uint32_t kCubeIndexCount = 36; // 6 faces * 2 triangles * 3 indices
 
-    // 8 cube corners + per-vertex colors identical to depth_test / the D3D12 twin (frozen contract).
+    // 8 个立方体角点 + 逐顶点颜色，同 depth_test / D3D12 孪生实现（冻结契约）。
     static constexpr common::VertexPC kCubeVertices[8] = {
         {{-1.0f, -1.0f, -1.0f}, {0.25f, 0.25f, 0.25f}}, // 0: back-bottom-left
         {{ 1.0f, -1.0f, -1.0f}, {1.00f, 0.25f, 0.25f}}, // 1: back-bottom-right
@@ -96,7 +96,7 @@ public:
         {{-1.0f,  1.0f,  1.0f}, {0.25f, 1.00f, 1.00f}}, // 7: front-top-left
     };
 
-    // 36 uint16 indices, every face CCW from outside (same as depth_test; frontFace = COUNTER_CLOCKWISE).
+    // 36 个 uint16 索引，从外侧看每个面 CCW（同 depth_test；frontFace = COUNTER_CLOCKWISE）。
     static constexpr std::uint16_t kCubeIndices[36] = {
         4, 5, 6, 4, 6, 7, // +Z face
         1, 0, 3, 1, 3, 2, // -Z face
@@ -109,8 +109,8 @@ public:
     void Init(vk::Context& context) {
         m_context = &context;
 
-        // Same dependency order as the other Vulkan demos: render pass -> offscreen targets /
-        // framebuffer (+ one-time layout transition) -> geometry -> sampler -> descriptors -> pipelines.
+        // 与其他 Vulkan demo 相同的依赖顺序：render pass -> 离屏目标 /
+        // framebuffer（+ 一次性布局转换）-> 几何 -> 采样器 -> 描述符 -> 管线。
         CreateOffscreenRenderPass();
         CreateOffscreenTargets();
         CreateGeometryBuffers();
@@ -119,7 +119,7 @@ public:
         CreatePipelines();
     }
 
-    // --- scene pass (pass 1: cube -> offscreen) ---
+    // --- 场景 pass（pass 1：立方体 -> 离屏）---
     VkRenderPass OffscreenRenderPass() const { return m_offscreenRenderPass; }
     VkFramebuffer OffscreenFramebuffer() const { return m_offscreenFramebuffer; }
     VkPipelineLayout ScenePipelineLayout() const { return m_scenePipelineLayout; }
@@ -128,30 +128,30 @@ public:
     VkBuffer VertexBuffer() const { return m_vertexBuffer; }
     VkBuffer IndexBuffer() const { return m_indexBuffer; }
 
-    // --- present pass (pass 2: offscreen sampled image -> back buffer) ---
+    // --- Present pass（pass 2：离屏采样图像 -> 后台缓冲）---
     VkPipelineLayout PresentPipelineLayout() const { return m_presentPipelineLayout; }
     VkPipeline PresentPipeline() const { return m_presentPipeline; }
     VkDescriptorSet PresentDescriptorSet() const { return m_descriptorSet; }
 
-    // Records a layout transition on the offscreen color image (COLOR_ATTACHMENT_OPTIMAL <->
-    // SHADER_READ_ONLY_OPTIMAL). RenderToTextureDemo.h calls this once after the scene pass and
-    // once after the present pass — the Vulkan twin of D3D12's two offscreen ResourceBarriers.
+    // 在离屏颜色图像上录制布局转换（COLOR_ATTACHMENT_OPTIMAL <->
+    // SHADER_READ_ONLY_OPTIMAL）。RenderToTextureDemo.h 在场景 pass 后调用一次，
+    // 在 present pass 后调用一次——对应 D3D12 的两个离屏 ResourceBarrier。
     void RecordOffscreenBarrier(VkCommandBuffer cmd, VkImageLayout oldLayout, VkImageLayout newLayout,
                                 VkPipelineStageFlags srcStage, VkAccessFlags srcAccess,
                                 VkPipelineStageFlags dstStage, VkAccessFlags dstAccess) const {
         RecordImageBarrier(cmd, m_offscreenImage, oldLayout, newLayout, srcStage, srcAccess, dstStage, dstAccess);
     }
 
-    // Called by DemoRunner after WaitIdle(); the context itself is shut down afterwards by the runner.
+    // 由 DemoRunner 在 WaitIdle() 之后调用；随后 runner 会关闭 context 本身。
     void Shutdown() {
         VkDevice device = m_context->Device();
         if (device == VK_NULL_HANDLE) {
             return;
         }
 
-        // Destruction is the exact reverse of creation: pipelines reference their layouts (and the
-        // render passes); the present layout references the descriptor set layout; the pool owns
-        // the descriptor set; the sampler and the sampled view were written into the descriptor;
+        // 销毁顺序与创建严格相反：管线引用其布局（以及 render pass）；present 布局引用
+        // 描述符集布局；池拥有描述符集；采样器和采样视图已写入描述符；framebuffer 引用
+        // 附件 + 深度视图；图像释放各自内存。
         // the framebuffer references the attachment + depth views; images free their memory.
         if (m_presentPipeline) vkDestroyPipeline(device, m_presentPipeline, nullptr);
         if (m_scenePipeline) vkDestroyPipeline(device, m_scenePipeline, nullptr);
@@ -201,18 +201,18 @@ public:
 
 private:
     // =======================================================================
-    // 1. Offscreen render pass: TWO attachments — color (RGBA8, CLEAR + STORE) and depth
-    //    (D32_SFLOAT, CLEAR, storeOp DONT_CARE).
-    //    The color attachment's initialLayout and finalLayout are BOTH COLOR_ATTACHMENT_OPTIMAL:
-    //    the explicit vkCmdPipelineBarrier calls in RenderToTextureDemo.h move the image to
-    //    SHADER_READ_ONLY_OPTIMAL after the scene pass and back to COLOR_ATTACHMENT_OPTIMAL after
-    //    the present pass (D3D12 spells the same two transitions RENDER_TARGET ->
-    //    PIXEL_SHADER_RESOURCE -> RENDER_TARGET). It is NOT finalLayout = SHADER_READ_ONLY_OPTIMAL,
-    //    so the layout the image actually has after the pass is exactly the oldLayout the barrier
-    //    names and the barrier's srcAccessMask (COLOR_ATTACHMENT_WRITE) matches the writes.
-    //    The image is moved once UNDEFINED -> COLOR_ATTACHMENT_OPTIMAL in CreateOffscreenTargets()
-    //    so the first pass begins in the layout its initialLayout promises (D3D12: created in
-    //    RENDER_TARGET state).
+    // 1. 离屏 render pass：两个附件——颜色（RGBA8，CLEAR + STORE）和深度
+    //    （D32_SFLOAT，CLEAR，storeOp DONT_CARE）。
+    //    颜色附件的 initialLayout 和 finalLayout 都是 COLOR_ATTACHMENT_OPTIMAL：
+    //    RenderToTextureDemo.h 中的显式 vkCmdPipelineBarrier 在场景 pass 后把图像移到
+    //    SHADER_READ_ONLY_OPTIMAL，在 present pass 后移回 COLOR_ATTACHMENT_OPTIMAL
+    //    （D3D12 把同样两个转换写作 RENDER_TARGET -> PIXEL_SHADER_RESOURCE ->
+    //    RENDER_TARGET）。它不是 finalLayout = SHADER_READ_ONLY_OPTIMAL，因此 pass 结束后
+    //    图像实际布局正好是屏障命名的 oldLayout，屏障的 srcAccessMask（COLOR_ATTACHMENT_WRITE）
+    //    也与写入匹配。图像在 CreateOffscreenTargets() 中一次性从 UNDEFINED 转到
+    //    COLOR_ATTACHMENT_OPTIMAL，使第一个 pass 开始时处于其 initialLayout 承诺的布局
+    //    （D3D12：创建时即为 RENDER_TARGET 状态）。
+    // =======================================================================
     // =======================================================================
     void CreateOffscreenRenderPass() {
         VkDevice device = m_context->Device();
@@ -251,14 +251,14 @@ private:
         subpass.pColorAttachments = &colorRef;
         subpass.pDepthStencilAttachment = &depthRef;
 
-        // Two dependencies (same pair depth_test uses for its color+depth pass):
-        //   external -> subpass 0 : nothing before the pass is sampled here, but the pass's color and
-        //                           depth writes wait for COLOR_ATTACHMENT_OUTPUT / fragment tests and
-        //                           for the layout transition of the color attachment into
-        //                           COLOR_ATTACHMENT_OPTIMAL.
-        //   subpass 0 -> external : every color/depth write of the pass is made visible to the
-        //                           FRAGMENT_SHADER read (the present pass sampling the color image)
-        //                           and to the next frame's COLOR_ATTACHMENT_OUTPUT writes, which is
+        // 两个依赖（与 depth_test 的颜色+深度 pass 使用同一对）：
+        //   external -> subpass 0：pass 之前这里不采样任何内容，但 pass 的颜色和深度写入
+        //                           需等待 COLOR_ATTACHMENT_OUTPUT / fragment tests，并等待
+        //                           颜色附件的布局转换进入 COLOR_ATTACHMENT_OPTIMAL。
+        //   subpass 0 -> external：pass 的所有颜色/深度写入对 FRAGMENT_SHADER 读取可见
+        //                           （present pass 采样颜色图像），也对下一帧的
+        //                           COLOR_ATTACHMENT_OUTPUT 写入可见——这正是
+        //                           vkCmdEndRenderPass 之后手动屏障所转换的内容。
         //                           what the manual barriers after vkCmdEndRenderPass then transition.
         VkSubpassDependency dependencies[2]{};
         dependencies[0].srcSubpass = VK_SUBPASS_EXTERNAL;
@@ -296,21 +296,21 @@ private:
     }
 
     // =======================================================================
-    // 2. Offscreen color + depth targets, their views and the single framebuffer.
-    //    The color image is NOT a swap chain image: it is a plain device-local VkImage created in
-    //    UNDEFINED and moved once to COLOR_ATTACHMENT_OPTIMAL, and it gets TWO views over the same
-    //    GPU image:
-    //      * m_offscreenAttachmentView — the scene framebuffer's color attachment (pass 1 writes it)
-    //      * m_offscreenSampledView    — the descriptor's SAMPLED_IMAGE (pass 2 samples it)
-    //    The depth image gives the cube its own depth test inside pass 1 only; the present pass
-    //    runs in VkContext's color-only render pass and never touches it.
+    // 2. 离屏颜色 + 深度目标、它们的视图以及唯一的 framebuffer。
+    //    颜色图像不是 swap chain 图像：它是一张普通 device-local VkImage，创建时为
+    //    UNDEFINED 并一次性转到 COLOR_ATTACHMENT_OPTIMAL，并在同一块 GPU 图像上
+    //    获得两个视图：
+    //      * m_offscreenAttachmentView —— 场景 framebuffer 的颜色附件（pass 1 写入）
+    //      * m_offscreenSampledView    —— 描述符的 SAMPLED_IMAGE（pass 2 采样）
+    //    深度图像只在 pass 1 内为立方体提供深度测试；present pass 在 VkContext 的纯颜色
+    //    render pass 中运行，从不接触它。
     // =======================================================================
     void CreateOffscreenTargets() {
         VkDevice device = m_context->Device();
         VkPhysicalDevice physical = m_context->PhysicalDevice();
         const VkExtent2D extent = m_context->Extent();
 
-        // --- offscreen color image: R8G8B8A8_UNORM, COLOR_ATTACHMENT_BIT | SAMPLED_BIT ---
+        // --- 离屏颜色图像：R8G8B8A8_UNORM，COLOR_ATTACHMENT_BIT | SAMPLED_BIT ---
         VkImageCreateInfo colorInfo{};
         colorInfo.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
         colorInfo.imageType = VK_IMAGE_TYPE_2D;
@@ -335,9 +335,9 @@ private:
         VK_CHECK(vkAllocateMemory(device, &colorAlloc, nullptr, &m_offscreenMemory));
         VK_CHECK(vkBindImageMemory(device, m_offscreenImage, m_offscreenMemory, 0));
 
-        // Two views over the one image (D3D12: RTV + SRV). Same format/aspect/level; kept as two
-        // separate objects so the code reads like the D3D12 twin (view for the attachment, view for
-        // the descriptor) and so either can later change independently (e.g. a swizzle on the SRV).
+        // 同一张图像的两个视图（D3D12：RTV + SRV）。相同格式/aspect/level；保留为两个
+        // 独立对象，使代码读起来与 D3D12 孪生实现一致（附件视图、描述符视图），
+        // 也便于之后独立修改（例如给 SRV 加 swizzle）。
         auto makeColorView = [device](VkImage image, VkImageView& outView) {
             VkImageViewCreateInfo viewInfo{};
             viewInfo.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
@@ -354,7 +354,7 @@ private:
         makeColorView(m_offscreenImage, m_offscreenAttachmentView);
         makeColorView(m_offscreenImage, m_offscreenSampledView);
 
-        // --- offscreen depth image: D32_SFLOAT, depth attachment only ---
+        // --- 离屏深度图像：D32_SFLOAT，仅作为深度附件 ---
         VkImageCreateInfo depthInfo{};
         depthInfo.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
         depthInfo.imageType = VK_IMAGE_TYPE_2D;
@@ -391,7 +391,7 @@ private:
         depthViewInfo.subresourceRange.layerCount = 1;
         VK_CHECK(vkCreateImageView(device, &depthViewInfo, nullptr, &m_depthView));
 
-        // --- the single offscreen framebuffer: attachment order = render pass indices {color, depth} ---
+        // --- 唯一的离屏 framebuffer：附件顺序 = render pass 索引 {color, depth} ---
         const VkImageView attachments[2] = {m_offscreenAttachmentView, m_depthView};
         VkFramebufferCreateInfo fbInfo{};
         fbInfo.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
@@ -403,12 +403,12 @@ private:
         fbInfo.layers = 1;
         VK_CHECK(vkCreateFramebuffer(device, &fbInfo, nullptr, &m_offscreenFramebuffer));
 
-        // --- one-time layout transition: UNDEFINED -> COLOR_ATTACHMENT_OPTIMAL ---
-        // The offscreen render pass declares initialLayout = COLOR_ATTACHMENT_OPTIMAL, so before
-        // the first pass begins the image must actually be in that layout. D3D12 gets this for free
-        // by creating the resource in D3D12_RESOURCE_STATE_RENDER_TARGET; Vulkan images always
-        // start in UNDEFINED and need an explicit barrier. One-shot command buffer + queue wait,
-        // same helper pattern as the texture upload in texture_sampling.
+        // --- 一次性布局转换：UNDEFINED -> COLOR_ATTACHMENT_OPTIMAL ---
+        // 离屏 render pass 声明 initialLayout = COLOR_ATTACHMENT_OPTIMAL，因此第一个 pass
+        // 开始前图像必须实际处于该布局。D3D12 通过在创建资源时指定
+        // D3D12_RESOURCE_STATE_RENDER_TARGET 免费得到这一点；Vulkan 图像总是从 UNDEFINED
+        // 开始，需要显式屏障。一次性命令缓冲 + 队列等待，与 texture_sampling 中
+        // 纹理上传相同的辅助模式。
         VkCommandPoolCreateInfo poolInfo{};
         poolInfo.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
         poolInfo.flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT;
@@ -429,8 +429,8 @@ private:
         begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
         VK_CHECK(vkBeginCommandBuffer(initCmd, &begin));
 
-        // Layout only (no data is written or read yet): srcStage TOP_OF_PIPE / access 0,
-        // dstStage COLOR_ATTACHMENT_OUTPUT / COLOR_ATTACHMENT_WRITE for the first scene pass.
+        // 仅布局转换（尚未写入或读取数据）：srcStage TOP_OF_PIPE / access 0，
+        // dstStage COLOR_ATTACHMENT_OUTPUT / COLOR_ATTACHMENT_WRITE，面向第一个场景 pass。
         RecordImageBarrier(initCmd, m_offscreenImage,
                            VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
                            VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, 0,
@@ -455,8 +455,8 @@ private:
     }
 
     // =======================================================================
-    // 3. Cube geometry: 8 x VertexPC (192 bytes) + 36 uint16 indices (72 bytes), same as depth_test.
-    //    Host-visible + coherent: the CPU writes once and the GPU reads them directly (D3D12: upload heap).
+    // 3. 立方体几何：8 x VertexPC（192 字节）+ 36 个 uint16 索引（72 字节），同 depth_test。
+    //    Host-visible + coherent：CPU 写一次，GPU 直接读取（D3D12：upload 堆）。
     // =======================================================================
     void CreateGeometryBuffers() {
         VkDevice device = m_context->Device();
@@ -476,13 +476,13 @@ private:
     }
 
     // =======================================================================
-    // 4. Present sampler: POINT min/mag, POINT mipmap, CLAMP_TO_EDGE on U/V/W.
-    //    D3D12 bakes the same thing into its present root signature as a static sampler
-    //    (D3D12_FILTER_MIN_MAG_MIP_POINT, CLAMP on U/V/W, MaxAnisotropy 1, COMPARISON_FUNC_NEVER,
-    //    LOD bias 0, MinLOD 0, MaxLOD = D3D12_FLOAT32_MAX, BORDER_COLOR_OPAQUE_BLACK).
-    //    Why POINT + CLAMP: pass 2 is a 1:1 1280x720 copy of a 1280x720 offscreen texture (one
-    //    screen pixel = one texel center), nearest filtering reproduces the rendered texel exactly,
-    //    and CLAMP keeps the fullscreen triangle's uv outside [0, 1] on the border.
+    // 4. Present 采样器：POINT min/mag，POINT mipmap，U/V/W 上 CLAMP_TO_EDGE。
+    //    D3D12 把同样配置烘焙成 present 根签名中的静态采样器
+    //    （D3D12_FILTER_MIN_MAG_MIP_POINT，U/V/W 上 CLAMP，MaxAnisotropy 1，COMPARISON_FUNC_NEVER，
+    //    LOD bias 0，MinLOD 0，MaxLOD = D3D12_FLOAT32_MAX，BORDER_COLOR_OPAQUE_BLACK）。
+    //    为什么用 POINT + CLAMP：pass 2 是 1280x720 离屏纹理的 1:1 1280x720 拷贝（一个屏幕
+    //    像素 = 一个纹素中心），最近邻过滤逐字复现渲染出的纹素，CLAMP 则把全屏三角形
+    //    超出 [0, 1] 的 uv 保持在边界。
     // =======================================================================
     void CreateSampler() {
         VkDevice device = m_context->Device();
@@ -507,15 +507,15 @@ private:
     }
 
     // =======================================================================
-    // 5. Descriptor set layout + pool + set for the present pass:
-    //      binding 0: SAMPLED_IMAGE (gOffscreen, t0)  FRAGMENT
-    //      binding 1: SAMPLER       (gSampler, s0)    FRAGMENT
-    //    Same two separate bindings as texture_sampling (render_to_texture_present.hlsl declares
-    //    Texture2D + SamplerState as two objects, and dxc emits an OpTypeImage and an OpTypeSampler
-    //    variable at [[vk::binding(0, 0)]] / [[vk::binding(1, 0)]]).
-    //    D3D12 counterpart: t0 SRV in a shader-visible descriptor table + static sampler s0.
-    //    Written ONCE in Init (the offscreen image view and the sampler never change) and bound
-    //    per frame with vkCmdBindDescriptorSets; D3D12 also creates SRV + sampler once.
+    // 5. Present pass 的描述符集布局 + 池 + 集：
+    //      binding 0：SAMPLED_IMAGE（gOffscreen，t0）  FRAGMENT
+    //      binding 1：SAMPLER       （gSampler，s0）    FRAGMENT
+    //    与 texture_sampling 相同的两个独立 binding（render_to_texture_present.hlsl 分别声明
+    //    Texture2D + SamplerState 两个对象，dxc 在 [[vk::binding(0, 0)]] / [[vk::binding(1, 0)]]
+    //    发出 OpTypeImage 和 OpTypeSampler 变量）。
+    //    D3D12 对应：shader-visible 描述符表中的 t0 SRV + 静态采样器 s0。
+    //    只在 Init 中写入一次（离屏图像视图和采样器从不改变），每帧用
+    //    vkCmdBindDescriptorSets 绑定；D3D12 同样只创建一次 SRV + 采样器。
     // =======================================================================
     void CreateDescriptorResources() {
         VkDevice device = m_context->Device();
@@ -581,14 +581,14 @@ private:
     }
 
     // =======================================================================
-    // 6. Two pipelines, one per pass.
-    //    Scene pipeline  : against m_offscreenRenderPass; VertexPC input (binding 0, stride 24,
-    //                      locations 0 = POSITION, 1 = COLOR); layout = push constants only
-    //                      (64 bytes, VERTEX, b0 mvp); BACK culling + CCW front + LESS depth
-    //                      test/write; no blending — same state as depth_test.
-    //    Present pipeline: against VkContext's own RenderPass() (swap chain format, CLEAR, final
-    //                      PRESENT_SRC_KHR); EMPTY vertex input (SV_VertexID only); cull NONE;
-    //                      depth test/write OFF; layout = descriptor set 0, NO push constants.
+    // 6. 两个管线，每个 pass 一个。
+    //    场景管线  ：针对 m_offscreenRenderPass；VertexPC 输入（binding 0，步长 24，
+    //                 location 0 = POSITION，1 = COLOR）；布局只含 push constants
+    //                 （64 字节，VERTEX，b0 mvp）；BACK 剔除 + CCW 正面 + LESS 深度
+    //                 测试/写入；无混合——状态同 depth_test。
+    //    Present 管线：针对 VkContext 自带的 RenderPass()（swap chain 格式，CLEAR，final
+    //                  PRESENT_SRC_KHR）；空顶点输入（只用 SV_VertexID）；CULL NONE；
+    //                  关闭深度测试/写入；布局 = 描述符 set 0，无 push constants。
     // =======================================================================
     void CreatePipelines() {
         VkDevice device = m_context->Device();
@@ -604,15 +604,15 @@ private:
             return module;
         };
 
-        // Shared state used by both pipelines --------------------------------
+        // 两条管线共享的状态 --------------------------------
         VkPipelineInputAssemblyStateCreateInfo inputAssembly{};
         inputAssembly.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
         inputAssembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
         inputAssembly.primitiveRestartEnable = VK_FALSE;
 
-        // Viewport with NEGATIVE height: the same Y flip as depth_test / texture_sampling /
-        // instancing. It makes the offscreen image match D3D12 top-left-origin orientation, and
-        // the present pass (same negative-height viewport) therefore displays it upright without
+        // 负高度视口：与 depth_test / texture_sampling / instancing 相同的 Y 翻转。
+        // 它让离屏图像匹配 D3D12 的左上角原点朝向，因此 present pass（同样的负高度
+        // 视口）无需翻转任何 UV 就能正立显示。
         // flipping any UV.
         VkViewport viewport{};
         viewport.x = 0.0f;
@@ -652,7 +652,7 @@ private:
         blend.attachmentCount = 1;
         blend.pAttachments = &blendAttachment;
 
-        // -------- scene pipeline (cube -> offscreen RGBA8 + D32 depth) --------
+        // -------- 场景管线（立方体 -> 离屏 RGBA8 + D32 深度）--------
         {
             const auto vsCode = common::LoadBinaryFile(SHADER_DIR "/render_to_texture_scene.vs.spv");
             const auto psCode = common::LoadBinaryFile(SHADER_DIR "/render_to_texture_scene.ps.spv");
@@ -669,10 +669,10 @@ private:
             stages[1].module = ps;
             stages[1].pName = "main";
 
-            // Vertex input: binding 0, stride 24 (common::VertexPC), locations 0 = POSITION
-            // (R32G32B32_SFLOAT @ 0), 1 = COLOR (R32G32B32_SFLOAT @ 12) — the locations dxc
-            // assigns in render_to_texture_scene.hlsl's VSInput declaration order.
-            // D3D12 counterpart: common::VertexPCInputLayout().
+            // 顶点输入：binding 0，步长 24（common::VertexPC），location 0 = POSITION
+            // （R32G32B32_SFLOAT @ 0），1 = COLOR（R32G32B32_SFLOAT @ 12）——正是 dxc
+            // 按 render_to_texture_scene.hlsl 的 VSInput 声明顺序分配的 location。
+            // D3D12 对应：common::VertexPCInputLayout()。
             const VkVertexInputBindingDescription binding =
                 common::VertexBindingDescription(sizeof(common::VertexPC));
             const auto attributes = common::VertexPCAttributes();
@@ -683,10 +683,10 @@ private:
             vertexInput.vertexAttributeDescriptionCount = static_cast<uint32_t>(attributes.size());
             vertexInput.pVertexAttributeDescriptions = attributes.data();
 
-            // Rasterization: same measured winding rule as depth_test: faces are CCW from outside,
-            // the negative-height viewport cancels Vulkan's Y-down NDC, so
-            // frontFace = COUNTER_CLOCKWISE + cullMode = BACK culls the right faces
-            // (D3D12: CullMode = BACK, FrontCounterClockwise = TRUE).
+            // 光栅化：与 depth_test 相同的实测绕序规则：从外侧看各面 CCW，
+            // 负高度视口抵消 Vulkan 的 Y 向下 NDC，因此
+            // frontFace = COUNTER_CLOCKWISE + cullMode = BACK 剔除正确的面
+            // （D3D12：CullMode = BACK，FrontCounterClockwise = TRUE）。
             VkPipelineRasterizationStateCreateInfo raster{};
             raster.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
             raster.depthClampEnable = VK_FALSE;
@@ -705,8 +705,8 @@ private:
             depthStencil.depthBoundsTestEnable = VK_FALSE;
             depthStencil.stencilTestEnable = VK_FALSE;
 
-            // Scene pipeline layout = D3D12 scene root signature: push constants only, NO descriptor
-            // sets (the mvp arrives through push constants), 64 bytes read by the vertex shader.
+            // 场景管线布局 = D3D12 场景根签名：只含 push constants，没有描述符集
+            // （mvp 通过 push constants 传入），64 字节，由顶点着色器读取。
             VkPushConstantRange pushRange{};
             pushRange.stageFlags = VK_SHADER_STAGE_VERTEX_BIT;
             pushRange.offset = 0;
@@ -741,7 +741,7 @@ private:
             vkDestroyShaderModule(device, ps, nullptr);
         }
 
-        // -------- present pipeline (fullscreen triangle: offscreen sampled image -> back buffer) --------
+        // -------- Present 管线（全屏三角形：离屏采样图像 -> 后台缓冲）--------
         {
             const auto vsCode = common::LoadBinaryFile(SHADER_DIR "/render_to_texture_present.vs.spv");
             const auto psCode = common::LoadBinaryFile(SHADER_DIR "/render_to_texture_present.ps.spv");
@@ -758,9 +758,9 @@ private:
             stages[1].module = ps;
             stages[1].pName = "main";
 
-            // EMPTY vertex input: VSMain turns SV_VertexID (gl_VertexIndex) 0..2 into a fullscreen
-            // triangle, so no vertex buffer is bound and zero bindings/attributes are declared
-            // (D3D12: InputLayout = {nullptr, 0}).
+            // 空顶点输入：VSMain 把 SV_VertexID（gl_VertexIndex）0..2 变成全屏三角形，
+            // 因此不绑定顶点缓冲，声明的 binding/attribute 数量均为 0
+            // （D3D12：InputLayout = {nullptr, 0}）。
             VkPipelineVertexInputStateCreateInfo vertexInput{};
             vertexInput.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
             vertexInput.vertexBindingDescriptionCount = 0;
@@ -768,8 +768,8 @@ private:
             vertexInput.vertexAttributeDescriptionCount = 0;
             vertexInput.pVertexAttributeDescriptions = nullptr;
 
-            // Culling NONE: the fullscreen triangle's winding depends on the Y flip and is irrelevant
-            // because it must always cover the viewport (D3D12: D3D12_CULL_MODE_NONE).
+            // CULL NONE：全屏三角形的绕序取决于 Y 翻转，但无关紧要，
+            // 因为它必须始终覆盖整个视口（D3D12：D3D12_CULL_MODE_NONE）。
             VkPipelineRasterizationStateCreateInfo raster{};
             raster.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
             raster.depthClampEnable = VK_FALSE;
@@ -780,8 +780,8 @@ private:
             raster.depthBiasEnable = VK_FALSE;
             raster.lineWidth = 1.0f;
 
-            // No depth buffer in the present pass at all (VkContext's render pass has no depth
-            // attachment; D3D12: DSVFormat = UNKNOWN, DepthEnable = FALSE).
+            // Present pass 完全没有深度缓冲（VkContext 的 render pass 没有深度附件；
+            // D3D12：DSVFormat = UNKNOWN，DepthEnable = FALSE）。
             VkPipelineDepthStencilStateCreateInfo depthStencil{};
             depthStencil.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
             depthStencil.depthTestEnable = VK_FALSE;
@@ -790,8 +790,8 @@ private:
             depthStencil.depthBoundsTestEnable = VK_FALSE;
             depthStencil.stencilTestEnable = VK_FALSE;
 
-            // Present pipeline layout = D3D12 present root signature: descriptor set 0 (sampled
-            // image + sampler), NO push constants.
+            // Present 管线布局 = D3D12 present 根签名：描述符 set 0（采样图像 + 采样器），
+            // 没有 push constants。
             VkPipelineLayoutCreateInfo layoutInfo{};
             layoutInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
             layoutInfo.setLayoutCount = 1;
@@ -812,9 +812,9 @@ private:
             info.pDepthStencilState = &depthStencil;
             info.pColorBlendState = &blend;
             info.layout = m_presentPipelineLayout;
-            // VkContext's own render pass: color attachment = swap chain format, loadOp CLEAR,
-            // initialLayout UNDEFINED, finalLayout PRESENT_SRC_KHR — the same pass every simple demo
-            // draws into, reused here for the present pass (D3D12 uses the back-buffer RTV).
+            // VkContext 自带的 render pass：颜色附件 = swap chain 格式，loadOp CLEAR，
+            // initialLayout UNDEFINED，finalLayout PRESENT_SRC_KHR——每个简单 demo 绘制
+            // 的目标 pass，这里复用于 present pass（D3D12 使用后台缓冲 RTV）。
             info.renderPass = m_context->RenderPass();
             info.subpass = 0;
             info.basePipelineHandle = VK_NULL_HANDLE;
@@ -830,7 +830,7 @@ private:
     }
 
     // -----------------------------------------------------------------------
-    // Small helpers
+    // 小工具函数
     // -----------------------------------------------------------------------
     static uint32_t FindMemoryType(VkPhysicalDevice physical, uint32_t typeBits, VkMemoryPropertyFlags want) {
         VkPhysicalDeviceMemoryProperties props{};
@@ -843,7 +843,7 @@ private:
         throw std::runtime_error("Vulkan: no memory type satisfies the requested resource properties");
     }
 
-    // Host-visible + coherent buffer: CPU writes through the mapped pointer, GPU reads directly.
+    // Host-visible + coherent 缓冲：CPU 通过映射指针写入，GPU 直接读取。
     static void CreateHostBuffer(VkDevice device, VkPhysicalDevice physical, VkDeviceSize size,
                                  VkBufferUsageFlags usage, VkBuffer& outBuffer, VkDeviceMemory& outMemory,
                                  void** outMapped) {
@@ -869,8 +869,8 @@ private:
         }
     }
 
-    // One-image transition: records a VkImageMemoryBarrier (layout + stage/access masks) covering
-    // the full color subresource. Same helper as texture_sampling.
+    // 单图像转换：录制覆盖完整颜色子资源的 VkImageMemoryBarrier（布局 + 阶段/访问掩码）。
+    // 与 texture_sampling 相同的辅助函数。
     static void RecordImageBarrier(VkCommandBuffer cmd, VkImage image, VkImageLayout oldLayout,
                                    VkImageLayout newLayout, VkPipelineStageFlags srcStage,
                                    VkAccessFlags srcAccess, VkPipelineStageFlags dstStage,
@@ -894,7 +894,7 @@ private:
 
     vk::Context* m_context = nullptr; // owned by DemoRunner (lives longer than the demo)
 
-    // Offscreen target: one color image + two views (attachment / sampled), one depth image + view.
+    // 离屏目标：一张颜色图像 + 两个视图（附件 / 采样），一张深度图像 + 视图。
     VkRenderPass m_offscreenRenderPass = VK_NULL_HANDLE;
     VkImage m_offscreenImage = VK_NULL_HANDLE;
     VkDeviceMemory m_offscreenMemory = VK_NULL_HANDLE;
@@ -905,19 +905,19 @@ private:
     VkImageView m_depthView = VK_NULL_HANDLE;
     VkFramebuffer m_offscreenFramebuffer = VK_NULL_HANDLE;
 
-    // Scene cube geometry.
+    // 场景立方体几何。
     VkBuffer m_vertexBuffer = VK_NULL_HANDLE;
     VkDeviceMemory m_vertexMemory = VK_NULL_HANDLE;
     VkBuffer m_indexBuffer = VK_NULL_HANDLE;
     VkDeviceMemory m_indexMemory = VK_NULL_HANDLE;
 
-    // Present pass: sampler + descriptor set 0 (sampled image + sampler).
+    // Present pass：采样器 + 描述符 set 0（采样图像 + 采样器）。
     VkSampler m_sampler = VK_NULL_HANDLE;
     VkDescriptorSetLayout m_descriptorSetLayout = VK_NULL_HANDLE;
     VkDescriptorPool m_descriptorPool = VK_NULL_HANDLE;
     VkDescriptorSet m_descriptorSet = VK_NULL_HANDLE;
 
-    // Two pipelines, one per pass.
+    // 两个管线，每个 pass 一个。
     VkPipelineLayout m_scenePipelineLayout = VK_NULL_HANDLE;
     VkPipeline m_scenePipeline = VK_NULL_HANDLE;
     VkPipelineLayout m_presentPipelineLayout = VK_NULL_HANDLE;

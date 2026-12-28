@@ -1,47 +1,47 @@
 // ---------------------------------------------------------------------------
-// [Render To Texture] D3D12 resources — creation and one-time setup
+// [Render To Texture] D3D12 资源 —— 创建与一次性设置
 //
-// Split from RenderToTextureDemo.h (same pattern as TextureSamplingResources.h /
-// InstancingResources.h): this file owns everything created once in Init():
-//   1. Scene root signature: b0 root constants = 64-byte mvp (same as depth_test)
-//      + ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT.
-//   2. Present root signature: t0 SRV descriptor table + static sampler s0 (POINT + CLAMP);
-//      no constants at all.
-//   3. Offscreen color target + depth target + their descriptor heaps:
-//        color: R8G8B8A8_UNORM, context.Width() x context.Height(), DEFAULT heap,
-//               initial state RENDER_TARGET, ALLOW_RENDER_TARGET, clear value = kClearColor
-//        depth: D32_FLOAT, same size, DEFAULT heap, initial state DEPTH_WRITE, ALLOW_DEPTH_STENCIL
-//        RTV  : 1 non-shader-visible descriptor pointing at the offscreen color texture
-//        DSV  : 1 non-shader-visible descriptor pointing at the offscreen depth texture
-//        SRV  : 1 SHADER_VISIBLE descriptor for the SAME offscreen color texture (the present pass
-//               reads it as t0). One texture, two views (RTV for pass 1, SRV for pass 2).
-//   4. Cube vertex/index buffers (8 x VertexPC + 36 uint16 indices, identical to depth_test).
-//   5. Two PSOs:
-//        scene   -> RTVFormats[0] = R8G8B8A8_UNORM, DSVFormat = D32_FLOAT,
-//                   BACK culling + FrontCounterClockwise TRUE + LESS depth test/write
-//        present -> RTVFormats[0] = kBackBufferFormat, DSVFormat = UNKNOWN, depth test OFF,
-//                   CULL NONE (fullscreen triangle), InputLayout empty (SV_VertexID only)
+// 从 RenderToTextureDemo.h 拆出（与 TextureSamplingResources.h /
+// InstancingResources.h 相同模式）：本文件负责 Init() 中只创建一次的内容：
+//   1. 场景根签名：b0 根常量 = 64 字节 mvp（同 depth_test）
+//      + ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT。
+//   2. Present 根签名：t0 SRV 描述符表 + 静态采样器 s0（POINT + CLAMP）；
+//      完全没有常量。
+//   3. 离屏颜色目标 + 深度目标及其描述符堆：
+//        颜色：R8G8B8A8_UNORM，context.Width() x context.Height()，DEFAULT 堆，
+//              初始状态 RENDER_TARGET，ALLOW_RENDER_TARGET，清屏值 = kClearColor
+//        深度：D32_FLOAT，同尺寸，DEFAULT 堆，初始状态 DEPTH_WRITE，ALLOW_DEPTH_STENCIL
+//        RTV ：1 个非 shader-visible 描述符，指向离屏颜色纹理
+//        DSV ：1 个非 shader-visible 描述符，指向离屏深度纹理
+//        SRV ：1 个 SHADER_VISIBLE 描述符，指向同一张离屏颜色纹理（present pass
+//              把它作为 t0 读取）。一张纹理，两个视图（pass 1 用 RTV，pass 2 用 SRV）。
+//   4. 立方体顶点/索引缓冲（8 x VertexPC + 36 个 uint16 索引，同 depth_test）。
+//   5. 两个 PSO：
+//        scene   -> RTVFormats[0] = R8G8B8A8_UNORM，DSVFormat = D32_FLOAT，
+//                   BACK 剔除 + FrontCounterClockwise TRUE + LESS 深度测试/写入
+//        present -> RTVFormats[0] = kBackBufferFormat，DSVFormat = UNKNOWN，关闭深度测试，
+//                   CULL NONE（全屏三角形），InputLayout 为空（只用 SV_VertexID）
 //
-// Lifetime of the offscreen target:
-//   Created once in Init() and kept for the whole run, because the window is fixed at 1280x720
-//   and this project does not implement swap-chain / resize recreation yet. A window resize
-//   would require releasing and recreating the color texture, depth texture, RTV, DSV and SRV
-//   (all grouped in CreateOffscreenTargets so that work stays in one place). Shutdown() is
-//   called after WaitForGpu(), so the GPU is idle and every resource is safe to release.
+// 离屏目标的生命周期：
+//   在 Init() 中创建一次并保持整个运行期，因为窗口固定为 1280x720，本项目尚未实现
+//   swap chain / resize 重建。窗口 resize 需要释放并重建颜色纹理、深度纹理、RTV、DSV、SRV
+//   （这些都在 CreateOffscreenTargets 中，便于集中处理）。Shutdown() 在 WaitForGpu() 之后
+//   调用，因此 GPU 空闲，所有资源都可以安全释放。
 //
-// Resource states across one frame (pass 1 -> pass 2 -> next frame):
-//   offscreen color : RENDER_TARGET -(barrier)-> PIXEL_SHADER_RESOURCE -(barrier)-> RENDER_TARGET
-//   back buffer     : PRESENT -(barrier)-> RENDER_TARGET -(barrier)-> PRESENT
-//   offscreen depth : stays DEPTH_WRITE the whole time (only ever used as a DSV; same as
-//                     depth_test's reasoning — no transition is needed until its usage changes)
+// 一帧中的资源状态（pass 1 -> pass 2 -> 下一帧）：
+//   离屏颜色：RENDER_TARGET -(barrier)-> PIXEL_SHADER_RESOURCE -(barrier)-> RENDER_TARGET
+//   后台缓冲：PRESENT -(barrier)-> RENDER_TARGET -(barrier)-> PRESENT
+//   离屏深度：始终留在 DEPTH_WRITE（只作为 DSV 使用；同 depth_test 的推理——
+//             在用途改变前无需状态转换）
 //
-// D3D12 <-> Vulkan mapping for the new concepts:
-//   offscreen RGBA8 texture + RTV + separate D32 depth/DSV  <-> VkImage color + VkImageView + VkImage depth + VkImageView
-//   RENDER_TARGET <-> COLOR_ATTACHMENT_OPTIMAL              <-> VkImageMemoryBarrier (render pass / pipeline barrier)
-//   PIXEL_SHADER_RESOURCE <-> SHADER_READ_ONLY_OPTIMAL      <-> VkImageMemoryBarrier (render pass / pipeline barrier)
-//   SRV descriptor (t0) + static sampler (s0 POINT/CLAMP)  <-> VkDescriptorSet set 0: binding 0 SAMPLED_IMAGE, binding 1 SAMPLER
-//   present DrawInstanced(3, 1, 0, 0) without vertex input <-> vkCmdDraw(3, 1, 0, 0), empty vertex input state
-//   b0 root constants 64B (scene pass only)                 <-> push constants 64B, VERTEX stage
+// 新概念的 D3D12 <-> Vulkan 对应：
+//   离屏 RGBA8 纹理 + RTV + 独立 D32 深度/DSV <-> VkImage 颜色 + VkImageView + VkImage 深度 + VkImageView
+//   RENDER_TARGET <-> COLOR_ATTACHMENT_OPTIMAL   <-> VkImageMemoryBarrier（render pass / pipeline barrier）
+//   PIXEL_SHADER_RESOURCE <-> SHADER_READ_ONLY_OPTIMAL <-> VkImageMemoryBarrier（render pass / pipeline barrier）
+//   SRV 描述符（t0）+ 静态采样器（s0 POINT/CLAMP） <-> VkDescriptorSet set 0：binding 0 SAMPLED_IMAGE，binding 1 SAMPLER
+//   present DrawInstanced(3, 1, 0, 0) 无顶点输入 <-> vkCmdDraw(3, 1, 0, 0)，空顶点输入状态
+//   b0 根常量 64B（仅场景 pass）                <-> push constants 64B，VERTEX 阶段
+// ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 #pragma once
 
@@ -72,8 +72,8 @@ public:
     static constexpr DXGI_FORMAT kDepthFormat = DXGI_FORMAT_D32_FLOAT;          // offscreen depth (same as depth_test)
     static constexpr UINT kCubeIndexCount = 36; // 6 faces * 2 triangles * 3 indices
 
-    // 8 cube corners + per-vertex colors identical to depth_test: the scene pass is the same
-    // rotating cube, only the render target differs (offscreen RGBA8 instead of the back buffer).
+    // 8 个立方体角点 + 逐顶点颜色，同 depth_test：场景 pass 就是同一个旋转立方体，
+    // 只是渲染目标不同（离屏 RGBA8 而不是后台缓冲）。
     static constexpr common::VertexPC kCubeVertices[8] = {
         {{-1.0f, -1.0f, -1.0f}, {0.25f, 0.25f, 0.25f}}, // 0: back-bottom-left
         {{ 1.0f, -1.0f, -1.0f}, {1.00f, 0.25f, 0.25f}}, // 1: back-bottom-right
@@ -85,7 +85,7 @@ public:
         {{-1.0f,  1.0f,  1.0f}, {0.25f, 1.00f, 1.00f}}, // 7: front-top-left
     };
 
-    // 36 uint16 indices, every face CCW from outside (same as depth_test; FrontCounterClockwise = TRUE).
+    // 36 个 uint16 索引，从外侧看每个面 CCW（同 depth_test；FrontCounterClockwise = TRUE）。
     static constexpr std::uint16_t kCubeIndices[36] = {
         4, 5, 6, 4, 6, 7, // +Z face
         1, 0, 3, 1, 3, 2, // -Z face
@@ -105,8 +105,8 @@ public:
         CreateCommandList();
     }
 
-    // Resets the demo command list for this frame slot. A reset command list forgets its root
-    // signatures, PSOs and descriptor heaps, so RenderToTextureDemo.h binds them per pass.
+    // 为当前帧槽重置 demo 命令列表。重置后的命令列表会忘记根签名、PSO 和描述符堆，
+    // 因此 RenderToTextureDemo.h 在每个 pass 中都会重新绑定。
     ID3D12GraphicsCommandList* BeginRecording(UINT slot) {
         HR(m_cmdList->Reset(m_context->AllocatorOf(slot), nullptr));
         return m_cmdList.Get();
@@ -132,7 +132,7 @@ public:
         m_context = nullptr;
     }
 
-    // --- scene pass (pass 1: cube -> offscreen) ---
+    // --- 场景 pass（pass 1：立方体 -> 离屏）---
     ID3D12RootSignature* SceneRootSignature() const { return m_sceneRootSignature.Get(); }
     ID3D12PipelineState* ScenePipelineState() const { return m_scenePipelineState.Get(); }
     D3D12_CPU_DESCRIPTOR_HANDLE OffscreenRtvHandle() const { return m_rtvHeap->GetCPUDescriptorHandleForHeapStart(); }
@@ -141,14 +141,14 @@ public:
     const D3D12_VERTEX_BUFFER_VIEW& VertexBufferView() const { return m_vertexBufferView; }
     const D3D12_INDEX_BUFFER_VIEW& IndexBufferView() const { return m_indexBufferView; }
 
-    // --- present pass (pass 2: offscreen SRV -> back buffer) ---
+    // --- Present pass（pass 2：离屏 SRV -> 后台缓冲）---
     ID3D12RootSignature* PresentRootSignature() const { return m_presentRootSignature.Get(); }
     ID3D12PipelineState* PresentPipelineState() const { return m_presentPipelineState.Get(); }
     ID3D12DescriptorHeap* SrvHeap() const { return m_srvHeap.Get(); }
     D3D12_GPU_DESCRIPTOR_HANDLE OffscreenSrvTableHandle() const { return m_srvHeap->GetGPUDescriptorHandleForHeapStart(); }
 
 private:
-    // UPLOAD heap for the tiny static cube buffers (96 B vertices + 72 B indices); written once.
+    // 用于极小静态立方体缓冲的 UPLOAD 堆（96 B 顶点 + 72 B 索引）；只写一次。
     void CreateUploadBuffer(std::uint64_t size, ID3D12Resource** outResource) {
         D3D12_HEAP_PROPERTIES heapProps{};
         heapProps.Type = D3D12_HEAP_TYPE_UPLOAD;
@@ -169,8 +169,8 @@ private:
     }
 
     // =======================================================================
-    // 1a. Scene root signature: exactly depth_test's — one b0 root constant block of 16 DWORDs
-    //     (64 bytes = float4x4 mvp), visible to the vertex shader only.
+    // 1a. 场景根签名：与 depth_test 完全相同——一个 b0 根常量块 16 个 DWORD
+    //     （64 字节 = float4x4 mvp），仅顶点着色器可见。
     // =======================================================================
     void CreateSceneRootSignature() {
         D3D12_ROOT_PARAMETER param{};
@@ -196,13 +196,13 @@ private:
     }
 
     // =======================================================================
-    // 1b. Present root signature: NO constants, just the offscreen texture and its sampler:
-    //     - root parameter 0: descriptor table with one SRV (t0) in the PIXEL stage
-    //                         <-> Vulkan descriptor set 0, binding 0 (SAMPLED_IMAGE)
-    //     - static sampler s0: POINT filtering + CLAMP addressing, PIXEL stage
-    //                         <-> Vulkan VkSampler at descriptor set 0, binding 1 (SAMPLER)
-    //     D3D12 bakes static samplers into the root signature (no sampler heap, no bind call);
-    //     Vulkan writes a VkSampler object into its descriptor set.
+    // 1b. Present 根签名：没有常量，只有离屏纹理及其采样器：
+    //     - 根参数 0：描述符表，含一个 PIXEL 阶段的 SRV（t0）
+    //                  <-> Vulkan 描述符 set 0，binding 0（SAMPLED_IMAGE）
+    //     - 静态采样器 s0：POINT 过滤 + CLAMP 寻址，PIXEL 阶段
+    //                  <-> Vulkan 描述符 set 0，binding 1 的 VkSampler（SAMPLER）
+    //     D3D12 把静态采样器烘焙进根签名（没有采样器堆，也没有绑定调用）；
+    //     Vulkan 则把一个 VkSampler 对象写入描述符集。
     // =======================================================================
     void CreatePresentRootSignature() {
         D3D12_DESCRIPTOR_RANGE srvRange{};
@@ -218,7 +218,7 @@ private:
         param.DescriptorTable.pDescriptorRanges = &srvRange;
         param.ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
 
-        // POINT + CLAMP: 1:1 fullscreen copy (see render_to_texture_present.hlsl for the reasoning).
+        // POINT + CLAMP：1:1 全屏拷贝（原因见 render_to_texture_present.hlsl）。
         D3D12_STATIC_SAMPLER_DESC sampler{};
         sampler.Filter = D3D12_FILTER_MIN_MAG_MIP_POINT;
         sampler.AddressU = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
@@ -239,8 +239,8 @@ private:
         desc.pParameters = &param;
         desc.NumStaticSamplers = 1;
         desc.pStaticSamplers = &sampler;
-        // The present PSO's input layout is empty (vertex id only), but keeping the flag makes the
-        // root signature consistent with the scene one and harmless.
+        // present PSO 的输入布局为空（只用 vertex id），但保留该标志使根签名
+        // 与场景根签名一致且无害。
         desc.Flags = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;
 
         ComPtr<ID3DBlob> signature;
@@ -252,13 +252,13 @@ private:
     }
 
     // =======================================================================
-    // 2. Offscreen color + depth targets and their views
-    //    The offscreen color texture is NOT the swap-chain back buffer: it lives in DEFAULT heap,
-    //    is created in RENDER_TARGET state (it is never a copy destination), and gets TWO views
-    //    over the same GPU memory:
-    //      * RTV (pass 1 writes it as the render target)
-    //      * SRV (pass 2 reads it as a sampled texture in the pixel shader)
-    //    The offscreen depth buffer gives the cube its own depth test inside pass 1 only; pass 2
+    // 2. 离屏颜色 + 深度目标及其视图
+    //    离屏颜色纹理不是 swap chain 后台缓冲：它位于 DEFAULT 堆，创建时即为 RENDER_TARGET
+    //    状态（从不作为拷贝目标），并在同一块 GPU 内存上获得两个视图：
+    //      * RTV（pass 1 作为渲染目标写入）
+    //      * SRV（pass 2 在 pixel shader 中作为采样纹理读取）
+    //    离屏深度缓冲只在 pass 1 内为立方体提供深度测试；pass 2 不绑定也不需要任何深度缓冲。
+    // =======================================================================
     //    does not bind or need any depth buffer.
     // =======================================================================
     void CreateOffscreenTargets() {
@@ -269,7 +269,7 @@ private:
         D3D12_HEAP_PROPERTIES defaultHeap{};
         defaultHeap.Type = D3D12_HEAP_TYPE_DEFAULT;
 
-        // --- color target: RGBA8_UNORM, initial state RENDER_TARGET, clear to kClearColor ---
+        // --- 颜色目标：RGBA8_UNORM，初始状态 RENDER_TARGET，清屏为 kClearColor ---
         D3D12_RESOURCE_DESC colorDesc{};
         colorDesc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
         colorDesc.Width = width;
@@ -291,7 +291,7 @@ private:
             &defaultHeap, D3D12_HEAP_FLAG_NONE, &colorDesc,
             D3D12_RESOURCE_STATE_RENDER_TARGET, &colorClear, IID_PPV_ARGS(&m_offscreenColor)));
 
-        // RTV heap (CPU-only, not shader-visible) + RTV over the offscreen color texture.
+        // RTV 堆（仅 CPU，非 shader-visible）+ 指向离屏颜色纹理的 RTV。
         D3D12_DESCRIPTOR_HEAP_DESC rtvHeapDesc{};
         rtvHeapDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
         rtvHeapDesc.NumDescriptors = 1;
@@ -299,7 +299,7 @@ private:
         HR(device->CreateDescriptorHeap(&rtvHeapDesc, IID_PPV_ARGS(&m_rtvHeap)));
         device->CreateRenderTargetView(m_offscreenColor.Get(), nullptr, OffscreenRtvHandle());
 
-        // --- depth target: D32_FLOAT, same size, DEPTH_WRITE-only lifetime ---
+        // --- 深度目标：D32_FLOAT，同尺寸，整个生命周期只用于 DEPTH_WRITE ---
         D3D12_RESOURCE_DESC depthDesc{};
         depthDesc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
         depthDesc.Width = width;
@@ -331,7 +331,7 @@ private:
         dsvDesc.Flags = D3D12_DSV_FLAG_NONE;
         device->CreateDepthStencilView(m_depthBuffer.Get(), &dsvDesc, OffscreenDsvHandle());
 
-        // --- SRV over the SAME offscreen color texture, in a SHADER_VISIBLE CBV/SRV/UAV heap ---
+        // --- 指向同一张离屏颜色纹理的 SRV，放在 SHADER_VISIBLE 的 CBV/SRV/UAV 堆中 ---
         D3D12_DESCRIPTOR_HEAP_DESC srvHeapDesc{};
         srvHeapDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
         srvHeapDesc.NumDescriptors = 1;
@@ -354,7 +354,7 @@ private:
     }
 
     // =======================================================================
-    // 3. Cube geometry: 8 x VertexPC (192 bytes) + 36 uint16 indices (72 bytes), same as depth_test
+    // 3. 立方体几何：8 x VertexPC（192 字节）+ 36 个 uint16 索引（72 字节），同 depth_test
     // =======================================================================
     void CreateGeometry() {
         const UINT vbSize = static_cast<UINT>(sizeof(kCubeVertices));
@@ -380,12 +380,12 @@ private:
     }
 
     // =======================================================================
-    // 4. Two PSOs, one per pass
-    //    Scene PSO  : output format R8G8B8A8_UNORM + D32 depth; same rasterizer/depth state as
-    //                 depth_test (BACK culling, CCW front, LESS depth test + write).
-    //    Present PSO: output format = back-buffer format; depth OFF and DSVFormat UNKNOWN (the
-    //                 fullscreen triangle has no depth test and never reads/writes depth); culling
-    //                 NONE; empty input layout because VSMain only uses SV_VertexID.
+    // 4. 两个 PSO，每个 pass 一个
+    //    场景 PSO  ：输出格式 R8G8B8A8_UNORM + D32 深度；光栅化/深度状态同 depth_test
+    //                 （BACK 剔除，CCW 正面，LESS 深度测试 + 写入）。
+    //    Present PSO：输出格式 = 后台缓冲格式；关闭深度且 DSVFormat = UNKNOWN（全屏三角形
+    //                 不进行深度测试，也从不读写深度）；CULL NONE；输入布局为空，
+    //                 因为 VSMain 只使用 SV_VertexID。
     // =======================================================================
     void CreatePipelineStates() {
         m_vsSceneBytecode = common::LoadBinaryFile(SHADER_DIR "/render_to_texture_scene.vs.cso");
@@ -393,7 +393,7 @@ private:
         m_vsPresentBytecode = common::LoadBinaryFile(SHADER_DIR "/render_to_texture_present.vs.cso");
         m_psPresentBytecode = common::LoadBinaryFile(SHADER_DIR "/render_to_texture_present.ps.cso");
 
-        // -------- scene PSO (cube -> offscreen RGBA8 + D32 depth) --------
+        // -------- 场景 PSO（立方体 -> 离屏 RGBA8 + D32 深度）--------
         {
             D3D12_GRAPHICS_PIPELINE_STATE_DESC desc{};
             desc.VS = {m_vsSceneBytecode.data(), m_vsSceneBytecode.size()};
@@ -453,13 +453,13 @@ private:
             HR(m_context->Device()->CreateGraphicsPipelineState(&desc, IID_PPV_ARGS(&m_scenePipelineState)));
         }
 
-        // -------- present PSO (fullscreen triangle: offscreen SRV -> back buffer) --------
+        // -------- Present PSO（全屏三角形：离屏 SRV -> 后台缓冲）--------
         {
             D3D12_GRAPHICS_PIPELINE_STATE_DESC desc{};
             desc.VS = {m_vsPresentBytecode.data(), m_vsPresentBytecode.size()};
             desc.PS = {m_psPresentBytecode.data(), m_psPresentBytecode.size()};
-            // Empty input layout: VSMain builds the fullscreen triangle from SV_VertexID, so no
-            // vertex buffer is bound and no input elements are declared.
+            // 空输入布局：VSMain 用 SV_VertexID 构建全屏三角形，因此不绑定顶点缓冲，
+            // 也不声明任何输入元素。
             desc.InputLayout = {nullptr, 0};
             desc.IBStripCutValue = D3D12_INDEX_BUFFER_STRIP_CUT_VALUE_DISABLED;
 
@@ -489,9 +489,9 @@ private:
             rt.LogicOp = D3D12_LOGIC_OP_NOOP;
             rt.RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
 
-            // Present pass has NO depth buffer at all: the fullscreen triangle is drawn directly in
-            // clip space (z = 0), every pixel is covered exactly once, and the final color is just
-            // the sampled offscreen texel — depth testing would change nothing.
+            // Present pass 完全没有深度缓冲：全屏三角形直接在裁剪空间绘制（z = 0），
+            // 每个像素恰好覆盖一次，最终颜色就是采样到的离屏纹素——深度测试不会改变任何结果。
+            // 
             desc.DepthStencilState.DepthEnable = FALSE;
             desc.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
             desc.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_ALWAYS;
@@ -530,20 +530,20 @@ private:
 
     d3d12::Context* m_context = nullptr;
 
-    // Two root signatures + two PSOs (one pair per pass).
+    // 两个根签名 + 两个 PSO（每个 pass 一对）。
     ComPtr<ID3D12RootSignature> m_sceneRootSignature;
     ComPtr<ID3D12RootSignature> m_presentRootSignature;
     ComPtr<ID3D12PipelineState> m_scenePipelineState;
     ComPtr<ID3D12PipelineState> m_presentPipelineState;
     ComPtr<ID3D12GraphicsCommandList> m_cmdList;
 
-    // Scene cube geometry.
+    // 场景立方体几何。
     ComPtr<ID3D12Resource> m_vertexBuffer;
     D3D12_VERTEX_BUFFER_VIEW m_vertexBufferView{};
     ComPtr<ID3D12Resource> m_indexBuffer;
     D3D12_INDEX_BUFFER_VIEW m_indexBufferView{};
 
-    // Offscreen target: color texture + RTV + SRV, depth texture + DSV.
+    // 离屏目标：颜色纹理 + RTV + SRV，深度纹理 + DSV。
     ComPtr<ID3D12Resource> m_offscreenColor;
     ComPtr<ID3D12Resource> m_depthBuffer;
     ComPtr<ID3D12DescriptorHeap> m_rtvHeap;
