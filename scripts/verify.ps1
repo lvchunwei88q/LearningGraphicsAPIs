@@ -69,6 +69,18 @@
 .PARAMETER MinResizeEvents
     How many resize records `--resize-test` must print to count as exercised. Default 3.
 
+.PARAMETER NumericDemos
+    Demos whose stdout must contain a numerical verdict, not just pictures. A demo that
+    copies GPU results back to the CPU (`compute_buffer_readback`) prints
+    `[INFO] [verify] PASS: ...`; without that line the gate would accept a demo that
+    silently stopped validating. Default: compute_buffer_readback.
+
+.PARAMETER NegativeControlDemos
+    Demos that implement `--expect-failure`, a deliberate-fault mode used to prove the
+    self check can actually fail (a self test that always prints PASS is worthless). The
+    gate runs them with `--expect-failure` and requires a **non-zero** exit plus the
+    `negative control OK` line. Default: compute_buffer_readback.
+
 .EXAMPLE
     pwsh scripts/verify.ps1
     Clean rebuild, run all demos with --frames 120, print the table.
@@ -97,7 +109,9 @@ param(
     [ValidateRange(0, 255)]
     [int]    $PixelTolerance = 8,
     [string[]] $FunctionalDemos = @('resize_swapchain_rebuild'),
-    [int]    $MinResizeEvents = 3
+    [int]    $MinResizeEvents = 3,
+    [string[]] $NumericDemos = @('compute_buffer_readback'),
+    [string[]] $NegativeControlDemos = @('compute_buffer_readback')
 )
 
 Set-StrictMode -Version Latest
@@ -333,6 +347,18 @@ if ($buildOk) {
                 $note = $note + '; missing "' + $ranFrames + '" (demo did not run to completion)'
             }
 
+            # Numerical demos additionally have to print their CPU-side verdict. Without
+            # this, a readback demo whose validation quietly stopped running (or quietly
+            # stopped comparing) would look exactly like a passing one: exit 0, frames
+            # rendered, no warnings.
+            $demoName = $exe.BaseName -replace '^(d3d12|vulkan)_', ''
+            if ($NumericDemos -contains $demoName) {
+                if (-not ($outLines -match '\[verify\] PASS:')) {
+                    $passed = $false
+                    $note = $note + '; missing "[verify] PASS:" (numeric validation did not run or did not pass)'
+                }
+            }
+
             $results += [pscustomobject]@{
                 Target      = $exe.BaseName
                 ExitCode    = $exitCode
@@ -519,6 +545,55 @@ if ($buildOk) {
                 Write-Host "    ${name}: no executable yet - functional check skipped" -ForegroundColor Yellow
             }
         }
+        # --- 7. Negative controls (--expect-failure) --------------------------
+        # A self test that can only ever print PASS is not evidence. Demos that implement
+        # `--expect-failure` deliberately corrupt one value on the GPU and must then FAIL:
+        # non-zero exit plus a MISMATCH record and the "negative control OK" line. Running
+        # this on every gate run is what keeps the numerical check honest.
+        foreach ($name in $NegativeControlDemos) {
+            foreach ($backend in 'd3d12', 'vulkan') {
+                $targetName = "${backend}_$name"
+                $exe = $exes | Where-Object { $_.BaseName -eq $targetName } | Select-Object -First 1
+                if (-not $exe) { continue }
+                $log = Join-Path $logDir ($targetName + '.expect-failure.log')
+                Remove-Item -LiteralPath $log -ErrorAction SilentlyContinue
+                $timer = [System.Diagnostics.Stopwatch]::StartNew()
+                try {
+                    $proc = Start-Process -FilePath $exe.FullName -ArgumentList '--expect-failure' `
+                        -WorkingDirectory $exe.DirectoryName -PassThru -NoNewWindow `
+                        -RedirectStandardOutput $log -RedirectStandardError ($log + '.err')
+                } catch {
+                    $functionalRows += [pscustomobject]@{
+                        Demo = $name; Backend = $backend; ResizeEvents = 'n/a'; Result = 'FAIL'
+                        Note = 'negative control could not start: ' + $_.Exception.Message
+                    }
+                    continue
+                }
+                $finished = $proc.WaitForExit($TimeoutSec * 1000)
+                $timer.Stop()
+                if (-not $finished) {
+                    try { $proc.Kill() } catch { }
+                    $functionalRows += [pscustomobject]@{
+                        Demo = $name; Backend = $backend; ResizeEvents = 'n/a'; Result = 'FAIL'
+                        Note = 'negative control killed after ' + $TimeoutSec + ' s'
+                    }
+                    continue
+                }
+                $lines = if (Test-Path -LiteralPath $log) { @(Get-Content -LiteralPath $log) } else { @() }
+                $sawMismatch = @($lines | Where-Object { $_ -match 'MISMATCH' }).Count -gt 0
+                $sawOk       = @($lines | Where-Object { $_ -match 'negative control OK' }).Count -gt 0
+                $passed = ($proc.ExitCode -ne 0) -and $sawMismatch -and $sawOk
+                $note = ('{0:N1}s; exit {1} as required' -f $timer.Elapsed.TotalSeconds, $proc.ExitCode)
+                if ($proc.ExitCode -eq 0) { $note = '; negative control exited 0 - the self check cannot fail' }
+                if (-not $sawMismatch) { $note += '; no MISMATCH record' }
+                if (-not $sawOk)       { $note += '; no "negative control OK" record' }
+                $functionalRows += [pscustomobject]@{
+                    Demo = $name; Backend = $backend; ResizeEvents = 'n/a'
+                    Result = $(if ($passed) { 'PASS' } else { 'FAIL' }); Note = $note
+                }
+            }
+        }
+
         if ($functionalRows.Count -gt 0) {
             $functionalRows | Format-Table -AutoSize | Out-String | Write-Host
         }

@@ -47,11 +47,18 @@ gate can run unattended (CI style, no prompts, no UI interaction).
    `-FunctionalDemos` are deliberately left out of this step (see
    [Functional check: resize_swapchain_rebuild](#functional-check-resize_swapchain_rebuild)).
 7. **Functional checks** - a demo that cannot be compared pixel by pixel (today:
-   `resize_swapchain_rebuild`) is run with `--resize-test` instead. Each backend must exit
-   `0`, print no `[ERROR]` record and report at least `-MinResizeEvents` (default 3)
-   size changes. The table has one row per backend; the demo counts as **one** functional
-   check and passes only when both backends pass. Reasons why this demo is not a pixel
-   pair are in the section of that name below.
+   `resize_swapchain_rebuild`, `compute_buffer_readback`) or that needs a deliberate-fault
+   run is driven through its scripted mode instead. `resize_swapchain_rebuild` runs
+   `--resize-test`: each backend must exit `0`, print no `[ERROR]` record and report at
+   least `-MinResizeEvents` (default 3) size changes. `compute_buffer_readback` runs
+   `--expect-failure`: it must exit **non-zero** and print a `MISMATCH` record plus
+   `negative control OK`, which is what proves the readback self check can fail at all.
+   The table has one row per backend; a demo counts as **one** functional check and passes
+   only when every row for it passes.
+8. **Numerical verdicts** - a target whose name is listed in `-NumericDemos` (today
+   `compute_buffer_readback`) must also print `[INFO] [verify] PASS:` in the normal
+   `--frames 120` run. Frame counts and a clean log prove a picture was drawn; they do not
+   prove the GPU-to-CPU comparison still ran.
 
 Per-target stdout/stderr is kept in `out/<config>/verify-logs/` for later inspection
 (the folder is inside the build tree, therefore ignored by Git).
@@ -116,8 +123,8 @@ explains must fail the gate - that is the point of the whitelist.
 ## Baseline on master (648d352, historical)
 
 The first recorded baseline, kept for comparison because it is the smallest one: four targets, no
-pixel step yet. **It is not the current expectation** - the repository now builds 18 targets
-(9 demo pairs) and the gate also compares the two backends pixel by pixel; the live numbers are in
+pixel step yet. **It is not the current expectation** - the repository now builds 20 targets
+(10 demo pairs) and the gate also compares the two backends pixel by pixel; the live numbers are in
 [Cross-backend pixel gate](#cross-backend-pixel-gate) below.
 
 Recorded 2026-12-28, Debug build, `--frames 120`, single run of
@@ -326,11 +333,13 @@ after batch 3 landed (`pwsh scripts/verify.ps1 -BuildTag orion`, Debug, 18 targe
 | `render_to_texture` | 0.000% | 1 | PASS | 2 pixels 1 LSB apart (`frac()` rounding), still inside the tolerance |
 | `compute_shader` | 0.000% | 1 | PASS | same 1-LSB story on the plasma `frac()` band |
 | `blending_msaa` | 0.000% | 0 | PASS | bit-identical once frozen, including the 4x MSAA resolve |
+| `compute_buffer_readback` | - | - | FAIL | `vulkan_compute_buffer_readback` is a placeholder: no output, no screenshot |
 
-**8 of 8 pairs pass with 0.000% beyond tolerance**: at most two pixels per pair differ and they
-differ by one unit, on the two demos that use `frac()` in a bright band. `resize_swapchain_rebuild`
-is deliberately absent from the table - it is a functional check, see
-[Functional check: resize_swapchain_rebuild](#functional-check-resize_swapchain_rebuild).
+**8 of 9 pairs pass with 0.000% beyond tolerance**: at most two pixels per pair differ and they
+differ by one unit, on the two demos that use `frac()` in a bright band. Two pairs are absent
+from the pixel logic by design or by absence of an implementation:
+`resize_swapchain_rebuild` is a functional check (see below), `compute_buffer_readback` is red
+because only the D3D12 side exists so far.
 
 ## Functional check: resize_swapchain_rebuild
 
@@ -365,12 +374,39 @@ Contract for `--resize-test` (what a new demo of this kind has to implement):
 | Prints one `[INFO] [resize-test] ...` record per stage, plus `[INFO] [resize] ...` lines for what was rebuilt | The gate counts lines mentioning `resize` and needs `>= -MinResizeEvents` (3) of them, so a demo that silently skips the script cannot pass |
 | Exits `0` and keeps the normal `[INFO] Rendered <N> frames in total` behaviour for `--frames` | Same "the binary really ran" guard as every other target |
 | Prints no `[ERROR]` | The resize path is where stale resource references surface (RTV still alive during `ResizeBuffers`, image views still bound during swap chain recreation) |
+| Really changes the window size, not only the requested extent (Vulkan) | `vkCreateSwapchainKHR` cannot exceed the surface's `currentExtent`: with the GLFW window left at 1280x720, a request for 960x540 came back as a 1280x720 swap chain with `VK_SUBOPTIMAL_KHR` - no error, just a silent clamp, and only the demo's own `requested vs actual` comparison caught it (`[ERROR] [resize] size mismatch after rebuild`). D3D12 `ResizeBuffers(960,540)` has no such coupling to the HWND |
 
 A functional check `FAIL`s with a note that names the reason (`only 0 resize record(s), need
 >= 3 (does the demo support --resize-test?)`, `exit N`, `[ERROR] present`, `killed after N s`),
 so a placeholder target is reported as "the demo does not implement `--resize-test`" rather
 than as a mysterious pixel failure. Current state (`18` targets, batch 3 in flight):
 `d3d12` side `PASS` with 26 resize records, `vulkan` side still the placeholder target.
+
+## Negative control: compute_buffer_readback
+
+`compute_buffer_readback` copies a compute shader's output buffer back to the CPU and compares it
+element by element against `common::ComputeReadbackExpected()`. A check like that has one obvious
+failure mode: it can be written so that it always passes (wrong buffer compared, early return,
+tolerance so wide that anything matches). The gate therefore drives the deliberate-fault mode on
+every run:
+
+```powershell
+out\orion\debug\bin\d3d12_compute_buffer_readback.exe --expect-failure
+```
+
+The demo then tells the shader to drop the `+1` on the last element's `X` channel, and the process
+must end with:
+
+| Signal | Expected |
+| --- | --- |
+| Exit code | **non-zero** (the gate FAILs an exit of `0`: "the self check cannot fail") |
+| Log | `[ERROR] [verify] MISMATCH element 1023 channel 0: expected -1.500000, got -2.500000` |
+| Log | `[INFO] [verify] --expect-failure negative control OK: caught the deliberate last-element fault` |
+
+The normal run has its own guard: the target must print `[INFO] [verify] PASS: 1024/1024 elements
+(4096/4096 channels) match the CPU reference exactly`, otherwise it FAILs with
+`missing "[verify] PASS:"`. Together the two runs mean "the numbers were compared" and "a wrong
+number is noticed", which is exactly what a picture cannot prove.
 
 ## Isolated build directories (`build.bat <tag>`)
 
@@ -420,6 +456,6 @@ build or the gate.
   the tables:
 
   ```
-  VERIFY OK, 18 target(s) 18 PASS, 8 pair(s) 8 PASS, 1 functional check(s) 1 PASS
-  VERIFY FAILED: vulkan_resize_swapchain_rebuild | resize_swapchain_rebuild vulkan (functional)
+  VERIFY OK, 20 target(s) 20 PASS, 9 pair(s) 9 PASS, 2 functional check(s) 2 PASS
+  VERIFY FAILED: vulkan_compute_buffer_readback | compute_buffer_readback (pixels) | resize_swapchain_rebuild vulkan (functional), compute_buffer_readback vulkan (functional)
   ```
