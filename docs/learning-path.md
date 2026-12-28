@@ -121,7 +121,7 @@ Status meanings: **done** = both backends implemented, reviewed and green in the
 | `instancing` | [instancing.md](instancing.md) | `d3d12_instancing` | `vulkan_instancing` | done |
 | `render_to_texture` | [render_to_texture.md](render_to_texture.md) | `d3d12_render_to_texture` | `vulkan_render_to_texture` | done |
 | `compute_shader` | [compute_shader.md](compute_shader.md) | `d3d12_compute_shader` | `vulkan_compute_shader` | done (Vulkan side landed after the D3D12 one; both green in the gate) |
-| `blending_msaa` | page not written yet | `d3d12_blending_msaa` | `vulkan_blending_msaa` | in progress (D3D12 done; Vulkan side is a placeholder target, so the gate still reports it) |
+| `blending_msaa` | [blending_msaa.md](blending_msaa.md) | `d3d12_blending_msaa` | `vulkan_blending_msaa` | done |
 | `resize_swapchain_rebuild` | [resize_swapchain_rebuild.md](resize_swapchain_rebuild.md) | `d3d12_resize_swapchain_rebuild` | `vulkan_resize_swapchain_rebuild` | in progress (D3D12 done; Vulkan in progress — placeholder target, contract published; Vulkan section of the doc marked pending re-verification) |
 | `shadow_map` (optional) | page not written yet | `d3d12_shadow_map` | `vulkan_shadow_map` | planned |
 | `gpu_timing` (optional) | page not written yet | `d3d12_gpu_timing` | `vulkan_gpu_timing` | planned |
