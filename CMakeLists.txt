@@ -117,6 +117,18 @@ function(add_shader_set NAME HLSL)
         PARENT_SCOPE)
 endfunction()
 
+# Compute shader set: one HLSL source -> cs.cso + cs.spv (entry CSMain, profile cs_6_0).
+# The existing add_shader_set only knows the VSMain/PSMain graphics pair, so compute-only
+# demos need this small sibling; register it through add_graphics_demo(... COMPUTE_SHADER_SET ...
+# COMPUTE_HLSL ...) below. It appends to SHADER_OUTPUTS exactly like add_shader_set.
+function(add_compute_shader_set NAME HLSL)
+    add_dxc_shader(${SHADER_OUT_DIR}/${NAME}.cs.cso ${HLSL} cs_6_0 CSMain FALSE)
+    add_dxc_shader(${SHADER_OUT_DIR}/${NAME}.cs.spv ${HLSL} cs_6_0 CSMain TRUE)
+    set(SHADER_OUTPUTS ${SHADER_OUTPUTS}
+        ${SHADER_OUT_DIR}/${NAME}.cs.cso ${SHADER_OUT_DIR}/${NAME}.cs.spv
+        PARENT_SCOPE)
+endfunction()
+
 # Shader sets are registered below together with their demo pair (add_graphics_demo), which keeps
 # one demo's HLSL source and its two executables in a single place.
 
@@ -160,26 +172,50 @@ target_link_libraries(vulkan_common PUBLIC common volk)
 #    A demo with two rendering passes can register a second shader set with
 #    EXTRA_SHADER_SET + EXTRA_HLSL (e.g. render_to_texture: scene pass + present pass); both sets
 #    are compiled and added to SHADER_OUTPUTS just like the primary one.
+#    A compute-only demo (no VS/PS of its own) uses COMPUTE_SHADER_SET + COMPUTE_HLSL instead of
+#    SHADER_SET + HLSL; add_shader_set / add_compute_shader_set are called for whichever pair(s)
+#    are present. (compute_shader uses COMPUTE_SHADER_SET with the shared render_to_texture_present
+#    VS/PS compiled earlier, so it registers only its .cs set here.)
 # ---------------------------------------------------------------------------
 set(GRAPHICS_DEMO_TARGETS "")
 
 function(add_graphics_demo DEMO)
-    cmake_parse_arguments(ARG "" "SHADER_SET;HLSL;EXTRA_SHADER_SET;EXTRA_HLSL" "D3D12_SOURCES;VULKAN_SOURCES" ${ARGN})
-    if (NOT ARG_SHADER_SET OR NOT ARG_HLSL)
-        message(FATAL_ERROR "add_graphics_demo(${DEMO}) requires SHADER_SET and HLSL")
+    cmake_parse_arguments(ARG ""
+        "SHADER_SET;HLSL;EXTRA_SHADER_SET;EXTRA_HLSL;COMPUTE_SHADER_SET;COMPUTE_HLSL"
+        "D3D12_SOURCES;VULKAN_SOURCES" ${ARGN})
+    if (ARG_HLSL AND NOT ARG_SHADER_SET)
+        message(FATAL_ERROR "add_graphics_demo(${DEMO}): HLSL requires SHADER_SET")
+    endif()
+    if (ARG_SHADER_SET AND NOT ARG_HLSL)
+        message(FATAL_ERROR "add_graphics_demo(${DEMO}): SHADER_SET requires HLSL")
     endif()
     if ((ARG_EXTRA_SHADER_SET AND NOT ARG_EXTRA_HLSL) OR (ARG_EXTRA_HLSL AND NOT ARG_EXTRA_SHADER_SET))
         message(FATAL_ERROR "add_graphics_demo(${DEMO}): EXTRA_SHADER_SET and EXTRA_HLSL must be given together")
+    endif()
+    if (ARG_COMPUTE_HLSL AND NOT ARG_COMPUTE_SHADER_SET)
+        message(FATAL_ERROR "add_graphics_demo(${DEMO}): COMPUTE_HLSL requires COMPUTE_SHADER_SET")
+    endif()
+    if (ARG_COMPUTE_SHADER_SET AND NOT ARG_COMPUTE_HLSL)
+        message(FATAL_ERROR "add_graphics_demo(${DEMO}): COMPUTE_SHADER_SET requires COMPUTE_HLSL")
+    endif()
+    if (NOT ARG_SHADER_SET AND NOT ARG_COMPUTE_SHADER_SET)
+        message(FATAL_ERROR "add_graphics_demo(${DEMO}) requires SHADER_SET+HLSL and/or COMPUTE_SHADER_SET+COMPUTE_HLSL")
     endif()
     if (NOT ARG_D3D12_SOURCES OR NOT ARG_VULKAN_SOURCES)
         message(FATAL_ERROR "add_graphics_demo(${DEMO}) requires D3D12_SOURCES and VULKAN_SOURCES")
     endif()
 
-    # Compile each HLSL source into <SHADER_SET>.{vs,ps}.{cso,spv}; add_shader_set appends to
-    # SHADER_OUTPUTS, so forward the accumulated list to our parent scope (the top-level list).
-    add_shader_set(${ARG_SHADER_SET} ${ARG_HLSL})
+    # Compile each HLSL source into <SHADER_SET>.{vs,ps}.{cso,spv} (or <NAME>.cs.{cso,spv} for
+    # compute); add_shader_set / add_compute_shader_set append to SHADER_OUTPUTS, so forward the
+    # accumulated list to our parent scope (the top-level list).
+    if (ARG_SHADER_SET)
+        add_shader_set(${ARG_SHADER_SET} ${ARG_HLSL})
+    endif()
     if (ARG_EXTRA_SHADER_SET)
         add_shader_set(${ARG_EXTRA_SHADER_SET} ${ARG_EXTRA_HLSL})
+    endif()
+    if (ARG_COMPUTE_SHADER_SET)
+        add_compute_shader_set(${ARG_COMPUTE_SHADER_SET} ${ARG_COMPUTE_HLSL})
     endif()
     set(SHADER_OUTPUTS ${SHADER_OUTPUTS} PARENT_SCOPE)
 
@@ -350,6 +386,41 @@ add_graphics_demo(render_to_texture
         ${SOURCE_DIR}/render_to_texture/d3d12/RenderToTextureDemo.h
     VULKAN_SOURCES
         ${RENDER_TO_TEXTURE_VULKAN_SOURCES})
+
+# Compute shader: compute_plasma.hlsl fills an RGBA8_UNORM 1280x720 UAV texture (b0 16B constants
+# time/width/height + u0 storage image; 8x8 threads/group -> 160x90 dispatch), then the SAME
+# present pass from render_to_texture (shaders/render_to_texture_present.hlsl + POINT/CLAMP
+# sampler) draws it to the back buffer: 1 Dispatch + 1 DrawInstanced(3,1) per frame, no geometry.
+# compute_plasma is a compute-only shader set (cs_6_0 -> out/debug/shaders/compute_plasma.cs.{cso,spv});
+# the present VS/PS are the already-registered render_to_texture_present set — the `shaders` target
+# below builds all outputs for every demo, so compute_shader reuses them verbatim without a copy.
+# The Vulkan sources live in source/compute_shader/vulkan/*. Same placeholder pattern as the other
+# demos: until that directory has its main.cpp, a generated stub keeps vulkan_compute_shader
+# linkable; a re-configure (build.bat) swaps in the real sources once they exist.
+set(COMPUTE_SHADER_VULKAN_SOURCES "")
+if (EXISTS ${SOURCE_DIR}/compute_shader/vulkan/main.cpp)
+    file(GLOB COMPUTE_SHADER_VULKAN_SOURCES CONFIGURE_DEPENDS
+        ${SOURCE_DIR}/compute_shader/vulkan/*.cpp
+        ${SOURCE_DIR}/compute_shader/vulkan/*.h)
+else()
+    set(COMPUTE_SHADER_VULKAN_PLACEHOLDER ${CMAKE_BINARY_DIR}/generated/compute_shader_vulkan_placeholder.cpp)
+    file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/generated)
+    # Generated into the build tree only; never committed and never copied to source/.
+    file(WRITE ${COMPUTE_SHADER_VULKAN_PLACEHOLDER}
+        "// Generated placeholder from CMakeLists.txt: source/compute_shader/vulkan/main.cpp is not present yet.\n"
+        "// It only exists so the vulkan_compute_shader target links while the Vulkan demo is in progress.\n"
+        "int main() { return 0; }\n")
+    set(COMPUTE_SHADER_VULKAN_SOURCES ${COMPUTE_SHADER_VULKAN_PLACEHOLDER})
+endif()
+add_graphics_demo(compute_shader
+    COMPUTE_SHADER_SET compute_plasma
+    COMPUTE_HLSL ${SHADER_DIR}/compute_plasma.hlsl
+    D3D12_SOURCES
+        ${SOURCE_DIR}/compute_shader/d3d12/main.cpp
+        ${SOURCE_DIR}/compute_shader/d3d12/ComputeShaderResources.h
+        ${SOURCE_DIR}/compute_shader/d3d12/ComputeShaderDemo.h
+    VULKAN_SOURCES
+        ${COMPUTE_SHADER_VULKAN_SOURCES})
 
 # Build all HLSL outputs first; every demo executable depends on this target.
 add_custom_target(shaders DEPENDS ${SHADER_OUTPUTS})
