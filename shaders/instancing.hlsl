@@ -1,41 +1,41 @@
 // ---------------------------------------------------------------------------
-// instancing.hlsl — shared by both D3D12 and Vulkan (compiled into DXIL and SPIR-V).
+// instancing.hlsl —— D3D12 与 Vulkan 共用（编译为 DXIL 和 SPIR-V）。
 //
-// One DrawIndexedInstanced(36, 125) call draws 125 cubes (the same 8-vertex / 36-index cube
-// used by depth_test): the vertex buffer holds only 8 corners, while a second, per-instance
-// buffer holds one 80-byte InstanceData record per cube. The input assembler advances the
-// per-instance attributes once per instance (InstanceDataStepRate = 1) while re-reading the
-// same 8 vertices for every instance.
+// 一次 DrawIndexedInstanced(36, 125) 调用绘制 125 个立方体（与 depth_test 相同的
+// 8 顶点 / 36 索引立方体）：顶点缓冲只保存 8 个角点，而第二个逐实例缓冲
+// 为每个立方体保存一条 80 字节 InstanceData 记录。输入装配器每个实例推进一次
+// 逐实例属性（InstanceDataStepRate = 1），同时为每个实例重读同样的 8 个顶点。
 //
-// Interface:
-//   Per-vertex input (D3D12 input slot 0 / Vulkan binding 0, stride 12, common::VertexP):
-//     POSITION  float3  offset 0
-//   Per-instance input (D3D12 input slot 1 / Vulkan binding 1, stride 80, step rate 1,
-//                       common::InstanceData):
-//     INSTANCE0 float4  offset 0    \  four rows = the COLUMNS of the column-vector model
-//     INSTANCE1 float4  offset 16    | matrix (the transposed CPU matrix, see the matrix note
-//     INSTANCE2 float4  offset 32    | below). HLSL input layouts can carry at most 4 floats
-//     INSTANCE3 float4  offset 48   /  per semantic, so a float4x4 has to be split over
-//                                     four semantics INSTANCE0..3 (or TEXCOORD0..3).
-//     COLOR     float4  offset 64   per-instance RGBA tint (rgb used, a = 1)
-//   Constants b0 SceneData (128 bytes, VERTEX):
-//     viewProj      float4x4  offset 0   fixed  P * V
-//     fieldRotation float4x4  offset 64  updated once per frame: RotateY(time * 0.25)
-//     D3D12 : root constants (SetGraphicsRoot32BitConstants, 32 DWORDs)
-//     Vulkan: push constants (vkCmdPushConstants, 128 bytes, offset 0)
+// 接口：
+// 接口：
+//   逐顶点输入（D3D12 输入槽 0 / Vulkan binding 0，步长 12，common::VertexP）：
+//     POSITION  float3  偏移 0
+//   逐实例输入（D3D12 输入槽 1 / Vulkan binding 1，步长 80，step rate 1，
+//               common::InstanceData）：
+//     INSTANCE0 float4  偏移 0    \ 四行 = 列向量模型矩阵的四列
+//     INSTANCE1 float4  偏移 16    | （转置后的 CPU 矩阵，见下方矩阵说明）。
+//     INSTANCE2 float4  偏移 32    | HLSL 输入布局每个语义最多 4 个 float，
+//     INSTANCE3 float4  偏移 48   /  因此 float4x4 必须拆为 4 个语义 INSTANCE0..3（或 TEXCOORD0..3）。
+//                                    每个语义最多 4 个 float，所以拆成四个语义。
+//     COLOR     float4  偏移 64   逐实例 RGBA 染色（使用 rgb，a = 1）
+//   常量 b0 SceneData（128 字节，VERTEX）：
+//     viewProj      float4x4  偏移 0   固定的 P * V
+//     fieldRotation float4x4  偏移 64  每帧更新一次：RotateY(time * 0.25)
+//     D3D12 : 根常量（SetGraphicsRoot32BitConstants，32 个 DWORD）
+//     Vulkan: push constants（vkCmdPushConstants，128 字节，偏移 0）
+// 通用 4x4 模型矩阵是展示逐实例数据如何进入着色器的最直接方式，而且 4x4 + 4 个 float
+// （80 字节）对 125 个实例仍然很小（总共 10,000 字节）。拆成 4 个语义是输入布局的
+// 固定限制（单个元素最多 float4），不是风格选择。
 //
-// Why float4x4 as four float4 semantics instead of, say, a rotation quaternion or position/
-// scale triple? A general 4x4 model matrix is the most direct way to show how per-instance
-// data enters a shader, and 4x4 + 4 floats (80 bytes) is still tiny for 125 instances
-// (10,000 bytes total). Splitting it into 4 semantics is a fixed constraint of the input
-// layouts (a single element is at most a float4), not a stylistic choice.
-//
-// Matrix convention (same as depth_test.hlsl / texture_sampling.hlsl):
-//   Every matrix is uploaded as raw row-major floats. The cbuffer uses HLSL's default
-//   column-major layout, so reading viewProj / fieldRotation gives the transpose and the
-//   row-vector multiply mul(rowVec, M) equals the CPU's column-vector M * v.
-//   For the per-instance attributes there is no cbuffer layout step: CPU stores the model
-//   matrix TRANSPOSED in the 4 INSTANCE rows (each row is one column of the CPU matrix).
+// 矩阵约定（同 depth_test.hlsl / texture_sampling.hlsl）：
+//   所有矩阵按原样行主序浮点数上传。cbuffer 使用 HLSL 默认列主序布局，
+//   因此读取 viewProj / fieldRotation 得到转置，行向量乘法 mul(rowVec, M) 等价于
+//   CPU 的列向量 M * v。
+//   逐实例属性没有 cbuffer 布局步骤：CPU 把模型矩阵转置后存入四行 INSTANCE
+//   （每行是 CPU 矩阵的一列）。`float4x4(i0, i1, i2, i3)` 因此构造同样的转置形式，
+//   mul(float4(position, 1), model) 再次等于 CPU 的 model * position。
+//   最终结果：world = fieldRotation * (model * position)，clip = viewProj * world。
+// ---------------------------------------------------------------------------
 //   `float4x4(i0, i1, i2, i3)` therefore builds the same transposed form, and
 //   mul(float4(position, 1), model) again equals the CPU's model * position.
 //   Net result: world = fieldRotation * (model * position), clip = viewProj * world.
@@ -68,23 +68,23 @@ ConstantBuffer<SceneData> Scene : register(b0);
 #endif
 
 VSOutput VSMain(VSInput input) {
-    // Rebuild the transposed model matrix row by row; see the matrix convention note above.
+    // 逐行重建转置后的模型矩阵；见上方矩阵约定说明。
     const float4x4 model = float4x4(input.instance0, input.instance1, input.instance2,
                                     input.instance3);
     float4 worldPosition = mul(float4(input.position, 1.0f), model);
 
-    // One shared rotation matrix spins the entire 5x5x5 field around the world Y axis. The
-    // CPU only computes this single matrix per frame; the 125 per-instance matrices were
+    // 一个共享旋转矩阵把整个 5x5x5 立方体场绕世界 Y 轴旋转。CPU 每帧只计算
+    // 这一个矩阵；125 个逐实例矩阵在启动时构造一次，之后不再触碰。
     // built once at startup and are never touched again.
     worldPosition = mul(worldPosition, Scene.fieldRotation);
 
     VSOutput output;
     output.position = mul(worldPosition, Scene.viewProj);
 
-    // No normal attribute (the vertex is position-only): a cheap position-derived shade is
-    // enough to tell the three visible faces of each cube apart and keep the field readable.
-    // Local position components are -1/+1, so this ranges from 0.55 (bottom-left) to 1.0
-    // (top-right) without any lighting constant or extra vertex data.
+    // 没有法线属性（顶点只含位置）：一个廉价的位置明暗就足以区分
+    // 每个立方体的三个可见面并保持画面可读。
+    // 局部位置分量为 -1/+1，因此该值范围从 0.55（左下）到 1.0（右上），
+    // 不需要光照常量或额外顶点数据。
     const float shade = 0.55f + 0.25f * (input.position.y * 0.5f + 0.5f) +
                         0.20f * (input.position.x * 0.5f + 0.5f);
     output.color = input.color.rgb * shade;
@@ -92,6 +92,6 @@ VSOutput VSMain(VSInput input) {
 }
 
 float4 PSMain(VSOutput input) : SV_Target {
-    // Flat opaque per-instance color, no texture and no lighting model.
+    // 逐实例平坦不透明颜色，无纹理、无光照模型。
     return float4(input.color, 1.0f);
 }

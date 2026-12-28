@@ -1,19 +1,19 @@
 // ---------------------------------------------------------------------------
-// [Instancing] D3D12 example — per-frame recording
+// [实例化] D3D12 示例 —— 逐帧录制
 //
-// InstancingResources.h creates everything once (root signature, PSO, depth target, 8-vertex cube,
-// 36-index buffer and the 125-entry instance buffer generated with a fixed-seed xorshift32); this
-// file only does the tiny per-frame work:
-//   * build ONE 128-byte SceneConstants block: fixed viewProj + fieldRotation = RotateY(time * 0.25).
-//     The 125 instance matrices are never recomputed or re-uploaded after Init.
-//   * reset/bind/record exactly ONE indexed instanced draw:
-//       DrawIndexedInstanced(36, 125, 0, 0, 0)  -> draw calls per frame: 1
-//     The input assembler runs the vertex shader for 36 indices x 125 instances while stepping
-//     through the instance buffer once per instance (InstanceDataStepRate = 1).
+// InstancingResources.h 一次性创建所有内容（根签名、PSO、深度目标、8 顶点立方体、
+// 36 索引缓冲以及由固定种子 xorshift32 生成的 125 条实例缓冲）；本文件只做
+// 很少的逐帧工作：
+//   * 构造一个 128 字节 SceneConstants 块：固定的 viewProj + fieldRotation = RotateY(time * 0.25)。
+//     125 个实例矩阵在 Init 后不再重新计算或上传。
+//   * 重置/绑定/录制恰好一次索引实例化绘制：
+//       DrawIndexedInstanced(36, 125, 0, 0, 0)  -> 每帧绘制调用数：1
+//     输入装配器为 36 个索引 x 125 个实例运行顶点着色器，每个实例推进实例缓冲一次
+//     （InstanceDataStepRate = 1）。
 //
-// Per-frame binding order (D3D12 <-> Vulkan):
+// 逐帧绑定顺序（D3D12 <-> Vulkan）：
 //   SetGraphicsRootSignature                              <-> vkCmdBindPipeline
-//   SetRoot32BitConstants(0, 32, scene) / 128 bytes       <-> vkCmdPushConstants(128 bytes, VERTEX, offset 0)
+//   SetRoot32BitConstants(0, 32, scene) / 128 字节        <-> vkCmdPushConstants(128 字节, VERTEX, 偏移 0)
 //   IASetVertexBuffers(0, 2, {cubeView, instanceView})    <-> vkCmdBindVertexBuffers(0, 2, {vb, instances}, {0, 0})
 //   IASetIndexBuffer                                      <-> vkCmdBindIndexBuffer
 //   DrawIndexedInstanced(36, 125, 0, 0, 0)                <-> vkCmdDrawIndexed(36, 125, 0, 0, 0)
@@ -42,16 +42,16 @@ public:
     void Init(d3d12::Context& context) {
         m_context = &context;
         m_resources.Init(context);
-        // viewProj is fixed for the whole run; only fieldRotation changes per frame.
+        // viewProj 整个运行期间固定不变；只有 fieldRotation 每帧变化。
         m_scene = InstancingResources::MakeBaseSceneConstants(context.Width(), context.Height());
     }
 
-    // info.time drives the whole-field spin (--freeze-time pins it for reproducible screenshots).
+    // info.time 驱动整个立方体场的旋转（--freeze-time 可固定它以便复现截图）。
     void DrawFrame(d3d12::Context&, const common::FrameInfo& info) {
         RenderFrame(info.time);
     }
 
-    // Called by DemoRunner after WaitForGpu(); only the demo-owned resources are released here.
+    // 由 DemoRunner 在 WaitForGpu() 之后调用；这里只释放 demo 自己的资源。
     void Shutdown(d3d12::Context&) {
         m_resources.Shutdown();
         m_context = nullptr;
@@ -84,19 +84,19 @@ private:
         cmdList->RSSetViewports(1, &viewport);
         cmdList->RSSetScissorRects(1, &scissor);
 
-        // A reset command list forgets its root signature and PSO; bind both every frame.
+        // 重置后的命令列表会忘记根签名和 PSO；每帧都要重新绑定两者。
         cmdList->SetGraphicsRootSignature(m_resources.RootSignature());
         cmdList->SetPipelineState(m_resources.PipelineState());
 
-        // Per-frame CPU work for the scene: ONE RotateY matrix in the 128-byte constants block.
-        // The 125 instance matrices were generated once at startup and stay untouched in the
-        // upload-heap instance buffer (zero per-instance CPU cost per frame).
+        // 场景的每帧 CPU 工作：128 字节常量块中的一个 RotateY 矩阵。
+        // 125 个实例矩阵在启动时生成一次，之后一直保存在 upload 堆实例缓冲中，不再改动
+        // （每帧逐实例 CPU 开销为零）。
         InstancingResources::SceneConstants scene = m_scene;
         scene.fieldRotation = common::RotateY(time * InstancingResources::kFieldSpinSpeed);
         cmdList->SetGraphicsRoot32BitConstants(0, 32, &scene, 0);
 
-        // Two vertex buffers: slot 0 = 8 cube corners (per vertex), slot 1 = 125 instances
-        // (per instance, step rate 1 as declared in the input layout).
+        // 两个顶点缓冲：槽 0 = 8 个立方体角点（逐顶点），槽 1 = 125 个实例
+        // （逐实例，step rate 1，在输入布局中声明）。
         const D3D12_VERTEX_BUFFER_VIEW vertexBuffers[2] = {
             m_resources.VertexBufferView(),
             m_resources.InstanceBufferView(),
@@ -105,7 +105,7 @@ private:
         cmdList->IASetIndexBuffer(&m_resources.IndexBufferView());
         cmdList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
 
-        // THE whole point of the example: one draw call for all 125 cubes.
+        // 本示例的全部要点：所有 125 个立方体只用一次绘制调用。
         // DrawIndexedInstanced(IndexCountPerInstance, InstanceCount, StartIndexLocation, BaseVertexLocation, StartInstanceLocation)
         cmdList->DrawIndexedInstanced(InstancingResources::kCubeIndexCount,
                                       InstancingResources::kInstanceCount, 0, 0, 0);

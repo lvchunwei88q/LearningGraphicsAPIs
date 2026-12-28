@@ -1,25 +1,25 @@
 // ---------------------------------------------------------------------------
-// [Instancing] Vulkan example — per-frame recording
+// [实例化] Vulkan 示例 —— 逐帧录制
 //
-// InstancingResources.h creates everything once (render pass, depth target, swap chain views,
-// framebuffers, 8-vertex cube, 36-index buffer and the 125-entry instance buffer generated with
-// a fixed-seed xorshift32); this file only does the tiny per-frame work:
-//   * build ONE 128-byte SceneConstants block: fixed viewProj + fieldRotation = RotateY(time * 0.25).
-//     The 125 instance matrices are never recomputed or re-uploaded after Init.
-//   * record exactly ONE indexed instanced draw:
-//       vkCmdDrawIndexed(cmd, 36, 125, 0, 0, 0)  -> draw calls per frame: 1
-//     The input assembler runs the vertex shader for 36 indices x 125 instances while stepping
-//     through the instance buffer once per instance (binding 1, VK_VERTEX_INPUT_RATE_INSTANCE).
+// InstancingResources.h 一次性创建所有内容（render pass、深度目标、swap chain 视图、
+// framebuffer、8 顶点立方体、36 索引缓冲以及由固定种子 xorshift32 生成的 125 条实例缓冲）；
+// 本文件只做很少的逐帧工作：
+//   * 构造一个 128 字节 SceneConstants 块：固定的 viewProj + fieldRotation = RotateY(time * 0.25)。
+//     125 个实例矩阵在 Init 后不再重新计算或上传。
+//   * 录制恰好一次索引实例化绘制：
+//       vkCmdDrawIndexed(cmd, 36, 125, 0, 0, 0)  -> 每帧绘制调用数：1
+//     输入装配器为 36 个索引 x 125 个实例运行顶点着色器，每个实例推进实例缓冲一次
+//     （binding 1，VK_VERTEX_INPUT_RATE_INSTANCE）。
 //
-// Per-frame binding order (Vulkan <-> D3D12):
-//   vkBeginCommandBuffer + vkCmdBeginRenderPass           <-> ResourceBarrier PRESENT->RT,
-//                                                              OMSetRenderTargets, Clear*, RSSet*
+// 逐帧绑定顺序（Vulkan <-> D3D12）：
+//   vkBeginCommandBuffer + vkCmdBeginRenderPass           <-> ResourceBarrier PRESENT->RT，
+//                                                              OMSetRenderTargets、Clear*、RSSet*
 //   vkCmdBindPipeline                                     <-> SetGraphicsRootSignature + SetPipelineState
-//   vkCmdPushConstants(128 bytes, VERTEX, offset 0)       <-> SetGraphicsRoot32BitConstants(0, 32, &scene, 0)
+//   vkCmdPushConstants(128 字节, VERTEX, 偏移 0)          <-> SetGraphicsRoot32BitConstants(0, 32, &scene, 0)
 //   vkCmdBindVertexBuffers(0, 2, {vb, instances}, {0, 0}) <-> IASetVertexBuffers(0, 2, vertexBuffers)
 //   vkCmdBindIndexBuffer                                  <-> IASetIndexBuffer + IASetPrimitiveTopology
 //   vkCmdDrawIndexed(36, 125, 0, 0, 0)                    <-> DrawIndexedInstanced(36, 125, 0, 0, 0)
-//   vkCmdEndRenderPass + vkEndCommandBuffer + EndFrame    <-> ResourceBarrier RT->PRESENT, Close, EndFrame
+//   vkCmdEndRenderPass + vkEndCommandBuffer + EndFrame    <-> ResourceBarrier RT->PRESENT、Close、EndFrame
 // ---------------------------------------------------------------------------
 #pragma once
 
@@ -46,17 +46,17 @@ public:
     void Init(vk::Context& context) {
         m_context = &context;
         m_resources.Init(context);
-        // viewProj is fixed for the whole run; only fieldRotation changes per frame.
+        // viewProj 整个运行期间固定不变；只有 fieldRotation 每帧变化。
         const VkExtent2D extent = context.Extent();
         m_scene = InstancingResources::MakeBaseSceneConstants(extent.width, extent.height);
     }
 
-    // info.time drives the whole-field spin (--freeze-time pins it for reproducible screenshots).
+    // info.time 驱动整个立方体场的旋转（--freeze-time 可固定它以便复现截图）。
     void DrawFrame(vk::Context&, const common::FrameInfo& info) {
         RenderFrame(info.time);
     }
 
-    // Called by DemoRunner after WaitIdle(); the context itself is shut down afterwards by the runner.
+    // 由 DemoRunner 在 WaitIdle() 之后调用；随后 runner 会关闭 context 本身。
     void Shutdown(vk::Context&) {
         m_resources.Shutdown();
         m_context = nullptr;
@@ -69,9 +69,9 @@ private:
             return; // swap chain invalid, skip this frame (does not happen with a fixed-size window)
         }
 
-        // Per-frame CPU work for the scene: ONE RotateY matrix in the 128-byte constants block.
-        // The 125 instance matrices were generated once at startup and stay untouched in the
-        // host-visible instance buffer (zero per-instance CPU cost per frame).
+        // 场景的每帧 CPU 工作：128 字节常量块中的一个 RotateY 矩阵。
+        // 125 个实例矩阵在启动时生成一次，之后一直保存在 host-visible 实例缓冲中
+        // （每帧逐实例 CPU 开销为零）。
         InstancingResources::SceneConstants scene = m_scene;
         scene.fieldRotation = common::RotateY(time * InstancingResources::kFieldSpinSpeed);
 
@@ -80,7 +80,7 @@ private:
         begin.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
         VK_CHECK(vkBeginCommandBuffer(cmd, &begin));
 
-        // Two clear values in attachment order: [0] = color, [1] = depth (1.0 = farthest, "empty").
+        // 两个清屏值按附件顺序排列：[0] = 颜色，[1] = 深度（1.0 = 最远，即「空」）。
         VkClearValue clears[2]{};
         clears[0].color.float32[0] = common::kClearColor[0];
         clears[0].color.float32[1] = common::kClearColor[1];
@@ -101,18 +101,18 @@ private:
         vkCmdBeginRenderPass(cmd, &pass, VK_SUBPASS_CONTENTS_INLINE);
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_resources.Pipeline());
 
-        // Push this frame's 128-byte constants (D3D12: SetGraphicsRoot32BitConstants(0, 32, &scene, 0)).
+        // 推入本帧的 128 字节常量（D3D12：SetGraphicsRoot32BitConstants(0, 32, &scene, 0)）。
         vkCmdPushConstants(cmd, m_resources.PipelineLayout(), VK_SHADER_STAGE_VERTEX_BIT, 0,
                            sizeof(scene), &scene);
 
-        // Two vertex buffers in ONE call: binding 0 = 8 cube corners (per vertex), binding 1 =
-        // 125 instances (per instance, VK_VERTEX_INPUT_RATE_INSTANCE in the pipeline's binding 1).
+        // 一次调用绑定两个顶点缓冲：binding 0 = 8 个立方体角点（逐顶点），binding 1 =
+        // 125 个实例（逐实例，管线中 binding 1 的 VK_VERTEX_INPUT_RATE_INSTANCE）。
         const VkBuffer vertexBuffers[2] = {m_resources.VertexBuffer(), m_resources.InstanceBuffer()};
         const VkDeviceSize vertexOffsets[2] = {0, 0};
         vkCmdBindVertexBuffers(cmd, 0, 2, vertexBuffers, vertexOffsets);
         vkCmdBindIndexBuffer(cmd, m_resources.IndexBuffer(), 0, VK_INDEX_TYPE_UINT16);
 
-        // THE whole point of the example: one indexed instanced draw for all 125 cubes.
+        // 本示例的全部要点：所有 125 个立方体只用一次索引实例化绘制。
         // vkCmdDrawIndexed(IndexCount, InstanceCount, FirstIndex, VertexOffset, FirstInstance)
         vkCmdDrawIndexed(cmd, InstancingResources::kCubeIndexCount, InstancingResources::kInstanceCount,
                          0, 0, 0);

@@ -1,42 +1,42 @@
 // ---------------------------------------------------------------------------
-// [Instancing] D3D12 resources — creation and one-time upload
+// [实例化] D3D12 资源 —— 创建与一次性上传
 //
-// Split from InstancingDemo.h on purpose (same pattern as TextureSamplingResources.h): this file
-// owns everything created once in Init() — root signature, depth target, the 8-vertex cube buffer,
-// the 36-index buffer, the 125-entry per-instance buffer (matrices + colors are generated ONCE and
-// never touched again), PSO and command list. InstancingDemo.h only updates the single shared
-// field-rotation matrix and records the frame.
+// 故意从 InstancingDemo.h 拆出（与 TextureSamplingResources.h 相同模式）：本文件负责
+// Init() 中只创建一次的内容 —— 根签名、深度目标、8 顶点立方体缓冲、36 索引缓冲、
+// 125 条逐实例缓冲（矩阵 + 颜色只生成一次，之后不再触碰）、PSO 和命令列表。
+// InstancingDemo.h 只更新唯一的共享 field-rotation 矩阵并录制帧。
 //
-// D3D12 <-> Vulkan mapping for the instancing-specific pieces:
-//   input slot 0: VertexP (8 corners, per vertex, stride 12)       <-> binding 0, per-vertex, stride 12
-//   input slot 1: InstanceData (125 records, per instance, stride 80, step rate 1)
-//                                                                 <-> binding 1, VK_VERTEX_INPUT_RATE_INSTANCE, stride 80
-//   INSTANCE0..3 (4 x R32G32B32A32, slot 1)                        <-> locations 1..4 (R32G32B32A32_SFLOAT, binding 1)
-//   COLOR (R32G32B32A32, slot 1)                                   <-> location 5
-//   IASetVertexBuffers(0, 2, {vertexView, instanceView})           <-> vkCmdBindVertexBuffers(0, 2, {vb, instances}, {0, 0})
-//   DrawIndexedInstanced(36, 125, 0, 0, 0)                         <-> vkCmdDrawIndexed(36, 125, 0, 0, 0)
-//   b0 root constants, 32 DWORDs = 128 bytes                       <-> push constants, 128 bytes, VERTEX
+// 实例化相关部分的 D3D12 <-> Vulkan 对应关系：
+//   输入槽 0：VertexP（8 个角点，逐顶点，步长 12）       <-> binding 0，逐顶点，步长 12
+//   输入槽 1：InstanceData（125 条记录，逐实例，步长 80，step rate 1）
+//                                                      <-> binding 1，VK_VERTEX_INPUT_RATE_INSTANCE，步长 80
+//   INSTANCE0..3（4 x R32G32B32A32，槽 1）              <-> location 1..4（R32G32B32A32_SFLOAT，binding 1）
+//   COLOR（R32G32B32A32，槽 1）                         <-> location 5
+//   IASetVertexBuffers(0, 2, {vertexView, instanceView}) <-> vkCmdBindVertexBuffers(0, 2, {vb, instances}, {0, 0})
+//   DrawIndexedInstanced(36, 125, 0, 0, 0)               <-> vkCmdDrawIndexed(36, 125, 0, 0, 0)
+//   b0 根常量，32 个 DWORD = 128 字节                    <-> push constants，128 字节，VERTEX
 //   b0 = { float4x4 viewProj; float4x4 fieldRotation; }
 //
-// Instance generation contract (ONE shared implementation for both backends:
-// common::GenerateInstancingData / common::MakeInstanceData in source/common/DemoAssets.h, so
-// the D3D12 and Vulkan demos upload bit-identical 10,000-byte instance buffers):
-//   * 5x5x5 grid, kGridSpacing = 2.0, centered on the origin: (ix-2)*2, (iy-2)*2, (iz-2)*2 for
-//     ix, iy, iz in 0..4 (x fastest: index = (iz * 5 + iy) * 5 + ix).
-//   * Deterministic xorshift32 PRNG seeded with 0x12345678u (std::rand() is implementation-defined,
-//     so it could build a different scene per compiler; xorshift32 is bit-identical everywhere).
-//   * Per instance, seven randoms in a fixed order (scaleX/Y/Z, angleY, colorR/G/B).
-//   * CPU model matrix M = T(grid) * RotateY(angleY) * Scale(sx, sy, sz) (column-vector convention);
-//     InstanceData.transform stores the four COLUMNS of M as its four float4 rows (the transposed
-//     matrix), so instancing.hlsl can multiply row vectors directly.
-//   See DemoAssets.h for the full contract and the exact formulas.
+// 实例生成契约（两个后端共享同一实现：
+// source/common/DemoAssets.h 中的 common::GenerateInstancingData / common::MakeInstanceData，
+// 因此 D3D12 与 Vulkan 示例上传逐位相同的 10,000 字节实例缓冲）：
+//   * 5x5x5 网格，kGridSpacing = 2.0，以原点为中心：(ix-2)*2、(iy-2)*2、(iz-2)*2，
+//     ix、iy、iz ∈ 0..4（x 方向最快：index = (iz * 5 + iy) * 5 + ix）。
+//   * 确定性 xorshift32 PRNG，种子 0x12345678u（std::rand() 由实现定义，
+//     不同编译器可能生成不同场景；xorshift32 在任何地方都逐位相同）。
+//   * 每个实例按固定顺序取七个随机数（scaleX/Y/Z、angleY、colorR/G/B）。
+//   * CPU 模型矩阵 M = T(grid) * RotateY(angleY) * Scale(sx, sy, sz)（列向量约定）；
+//     InstanceData.transform 把 M 的四个列存为四个 float4 行（转置矩阵），
+//     使 instancing.hlsl 可以直接左乘行向量。
+//   完整契约与精确公式见 DemoAssets.h。
 //
-// Camera / global constants (also shared with the Vulkan twin):
+// 相机 / 全局常量（同样与 Vulkan 孪生实现共享）：
 //   view       = LookAt({9.0, 7.2, 11.5}, {0, 0, 0}, {0, 1, 0})
 //   projection = Perspective(0.9 rad, 1280/720, 0.1, 100)
-//   viewProj   = projection * view, computed once
-//   fieldRotation = RotateY(time * kFieldSpinSpeed) updated once per frame (kFieldSpinSpeed = 0.25 rad/s)
-//   Cube indices are the same 8-corner / 36-index cube as depth_test (CCW from outside).
+//   viewProj   = projection * view，只计算一次
+//   fieldRotation = RotateY(time * kFieldSpinSpeed)，每帧更新一次（kFieldSpinSpeed = 0.25 rad/s）
+//   立方体索引与 depth_test 相同：8 个角点 / 36 个索引（从外侧看 CCW）。
+// ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 #pragma once
 
@@ -74,8 +74,8 @@ public:
     static constexpr DXGI_FORMAT kDepthFormat = DXGI_FORMAT_D32_FLOAT; // same as depth_test
     static constexpr UINT kCubeIndexCount = 36; // 6 faces * 2 triangles * 3 indices
 
-    // 8 cube corners in [-1, 1]^3 (same corner order / winding as depth_test). VertexP is
-    // position-only: per-instance color + the VS's cheap position shade replace a normal.
+    // [-1, 1]^3 中的 8 个立方体角点（角点顺序/绕序与 depth_test 相同）。VertexP 只含
+    // 位置：逐实例颜色 + VS 中廉价的位置明暗取代了法线。
     static constexpr common::VertexP kCubeVertices[8] = {
         {{-1.0f, -1.0f, -1.0f}}, // 0
         {{ 1.0f, -1.0f, -1.0f}}, // 1
@@ -87,8 +87,8 @@ public:
         {{-1.0f,  1.0f,  1.0f}}, // 7
     };
 
-    // 36 uint16 indices, every face CCW when seen from OUTSIDE (identical to depth_test). The PSO
-    // keeps FrontCounterClockwise = TRUE + CullMode = BACK, so these are the front faces.
+    // 36 个 uint16 索引，从外侧看每个面均为 CCW（与 depth_test 完全相同）。PSO
+    // 保持 FrontCounterClockwise = TRUE + CullMode = BACK，因此这些是正面。
     static constexpr std::uint16_t kCubeIndices[36] = {
         4, 5, 6, 4, 6, 7, // +Z face
         1, 0, 3, 1, 3, 2, // -Z face
@@ -98,10 +98,10 @@ public:
         0, 1, 5, 0, 5, 4, // -Y face
     };
 
-    // b0 constants, 128 bytes = 32 DWORDs (D3D12 root constants <-> Vulkan push constants).
-    // Both matrices are plain CommonMath row-major float4x4 uploaded raw; HLSL's default
-    // column-major layout reads them transposed, so the VS multiplies row vectors:
-    //   world = mul(mul(localPos, model), fieldRotation); clip = mul(world, viewProj).
+    // b0 常量，128 字节 = 32 个 DWORD（D3D12 根常量 <-> Vulkan push constants）。
+    // 两个矩阵都是普通 CommonMath 行主序 float4x4 原样上传；HLSL 默认
+    // 列主序布局会转置读取，因此 VS 左乘行向量：
+    //   world = mul(mul(localPos, model), fieldRotation)；clip = mul(world, viewProj)。
     struct SceneConstants {
         common::float4x4 viewProj;      // P * V, fixed (computed once in Init)
         common::float4x4 fieldRotation; // RotateY(time * kFieldSpinSpeed), one matrix per frame
@@ -118,8 +118,8 @@ public:
         CreateCommandList();
     }
 
-    // Resets the demo command list for this frame slot. A reset command list forgets its root
-    // signature and PSO, so InstancingDemo.h binds both while recording.
+    // 为当前帧槽重置 demo 命令列表。重置后的命令列表会忘记根签名和 PSO，
+    // 因此 InstancingDemo.h 在录制时会重新绑定两者。
     ID3D12GraphicsCommandList* BeginRecording(UINT slot) {
         HR(m_cmdList->Reset(m_context->AllocatorOf(slot), nullptr));
         return m_cmdList.Get();
@@ -139,8 +139,8 @@ public:
         m_context = nullptr;
     }
 
-    // Fixed part of the b0 constants: view * projection for this camera. The caller copies this
-    // and overwrites fieldRotation each frame before calling SetGraphicsRoot32BitConstants.
+    // b0 常量的固定部分：该相机对应的 view * projection。调用方复制它，
+    // 每帧覆盖 fieldRotation 后再传给 SetGraphicsRoot32BitConstants。
     static SceneConstants MakeBaseSceneConstants(UINT width, UINT height) {
         const common::float4x4 view = common::LookAt(
             {9.0f, 7.2f, 11.5f}, {0.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f});
@@ -161,12 +161,12 @@ public:
     const D3D12_INDEX_BUFFER_VIEW& IndexBufferView() const { return m_indexBufferView; }
 
 private:
-    // Deterministic per-instance data is generated ONCE in Init by common::GenerateInstancingData
-    // (common/DemoAssets.h, shared with the Vulkan twin) — no local copy here, so the two backends
-    // cannot drift apart.
+    // 确定性逐实例数据由 common::GenerateInstancingData 在 Init 中生成一次
+    // （common/DemoAssets.h，与 Vulkan 孪生实现共享）—— 这里没有本地副本，
+    // 因此两个后端不会漂移。
 
-    // UPLOAD heap: CPU writes it once, GPU reads it directly; static tiny geometry/instances need
-    // no staging copy (DEFAULT + CopyBufferRegion would be overkill at 10 KB).
+    // UPLOAD 堆：CPU 写一次，GPU 直接读取；很小的静态几何/实例数据无需
+    // staging 拷贝（10 KB 用 DEFAULT + CopyBufferRegion 反而小题大做）。
     void CreateUploadBuffer(std::uint64_t size, ID3D12Resource** outResource) {
         D3D12_HEAP_PROPERTIES heapProps{};
         heapProps.Type = D3D12_HEAP_TYPE_UPLOAD;
@@ -187,9 +187,9 @@ private:
     }
 
     // =======================================================================
-    // 1. Root signature: one root parameter, b0 root constants of 32 DWORDs = 128 bytes
-    //    ({ viewProj, fieldRotation }, both read only by the vertex shader).
-    //    No SRV/UAV/sampler: instance data arrives through the input assembler, not descriptors.
+    // 1. 根签名：一个根参数，b0 根常量共 32 个 DWORD = 128 字节
+    //    （{ viewProj, fieldRotation }，两者都只由顶点着色器读取）。
+    //    没有 SRV/UAV/采样器：实例数据经输入装配器进入，而不是描述符。
     // =======================================================================
     void CreateRootSignature() {
         D3D12_ROOT_PARAMETER param{};
@@ -215,8 +215,8 @@ private:
     }
 
     // =======================================================================
-    // 2. Depth target + DSV (same as depth_test: 125 overlapping cubes need the LESS depth test
-    //    and depth writes, otherwise farther cubes would paint over nearer ones).
+    // 2. 深度目标 + DSV（同 depth_test：125 个重叠立方体需要 LESS 深度测试
+    //    和深度写入，否则远处立方体会覆盖近处立方体）。
     // =======================================================================
     void CreateDepthBuffer() {
         ID3D12Device* device = m_context->Device();
@@ -257,7 +257,7 @@ private:
     }
 
     // =======================================================================
-    // 3. Cube geometry (shared by all instances): 8 VertexP (96 bytes) + 36 uint16 indices (72 bytes)
+    // 3. 立方体几何（所有实例共享）：8 个 VertexP（96 字节）+ 36 个 uint16 索引（72 字节）
     // =======================================================================
     void CreateGeometry() {
         const UINT vbSize = static_cast<UINT>(sizeof(kCubeVertices));
@@ -283,14 +283,14 @@ private:
     }
 
     // =======================================================================
-    // 4. Instance buffer: 125 x 80 bytes = 10,000 bytes in UPLOAD heap, written ONCE.
-    //    D3D12 input slots each have a single step rate, so the cube vertices stay in slot 0
-    //    (per vertex) and this buffer is bound as slot 1 (per instance, InstanceDataStepRate = 1
-    //    in VertexPInstancingInputLayout). No per-frame upload, no per-instance draw call.
+    // 4. 实例缓冲：125 x 80 字节 = 10,000 字节，放在 UPLOAD 堆，只写入一次。
+    //    D3D12 每个输入槽只有一种 step rate，因此立方体顶点留在槽 0（逐顶点），
+    //    本缓冲绑定为槽 1（逐实例，VertexPInstancingInputLayout 中 InstanceDataStepRate = 1）。
+    //    没有逐帧上传，也没有逐实例绘制调用。
     // =======================================================================
     void CreateInstances() {
         const std::vector<common::InstanceData> instances = common::GenerateInstancingData(kGridDim, kGridSpacing);
-        // gridDim 5 x 5 x 5 -> exactly kInstanceCount (125) records, 10,000 bytes.
+        // gridDim 5 x 5 x 5 -> 正好 kInstanceCount（125）条记录，10,000 字节。
 
         const UINT bufferSize = static_cast<UINT>(instances.size() * sizeof(common::InstanceData));
         CreateUploadBuffer(bufferSize, &m_instanceBuffer);
@@ -308,8 +308,8 @@ private:
     }
 
     // =======================================================================
-    // 5. PSO: instancing input layout (slot 0 vertex, slot 1 instance), same rasterizer/depth state
-    //    as depth_test and texture_sampling (BACK culling, CCW front, D32 LESS + depth write).
+    // 5. PSO：实例化输入布局（槽 0 顶点，槽 1 实例），光栅化/深度状态与
+    //    depth_test、texture_sampling 相同（BACK 剔除，CCW 正面，D32 LESS + 深度写入）。
     // =======================================================================
     void CreatePipelineState() {
         m_vsBytecode = common::LoadBinaryFile(SHADER_DIR "/instancing.vs.cso");
@@ -319,7 +319,7 @@ private:
         desc.VS = {m_vsBytecode.data(), m_vsBytecode.size()};
         desc.PS = {m_psBytecode.data(), m_psBytecode.size()};
 
-        // POSITION (slot 0, per vertex) + INSTANCE0..3 + COLOR (slot 1, per instance) from Vertex.h
+        // 来自 Vertex.h 的 POSITION（槽 0，逐顶点）+ INSTANCE0..3 + COLOR（槽 1，逐实例）
         desc.InputLayout = common::VertexPInstancingInputLayout();
         desc.IBStripCutValue = D3D12_INDEX_BUFFER_STRIP_CUT_VALUE_DISABLED;
 
