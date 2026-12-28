@@ -1,14 +1,14 @@
 // ---------------------------------------------------------------------------
-// 极简 D3D12：根签名 + PSO + 画一个三角形
+// Minimal D3D12: root signature + PSO + draw a triangle
 //
-// 设备 / 交换链 / RTV / 同步对象这些"建完还画不了东西"的样板代码已经搬到
-// common/d3d12/D3D12Context.h，所以这里只剩下真正要对着学的两步：
+// Boilerplate that "creates everything but still draws nothing" (device / swap chain / RTV / sync objects) has been moved to
+// common/d3d12/D3D12Context.h, so only the steps really worth studying are left here:
 //
-//   1. 根签名     ID3D12RootSignature   ←→ Vulkan 的 VkPipelineLayout
-//   2. PSO        ID3D12PipelineState   ←→ Vulkan 的 VkPipeline
-//   3. 录制命令   ID3D12GraphicsCommandList（DrawInstanced）
+//   1. Root signature   ID3D12RootSignature   <-> Vulkan's VkPipelineLayout
+//   2. PSO              ID3D12PipelineState   <-> Vulkan's VkPipeline
+//   3. Record commands  ID3D12GraphicsCommandList (DrawInstanced)
 //
-// 建议和 vulkan_demo/main.cpp 并排看，两边字段几乎一一对应。
+// Read alongside the Vulkan demo's main.cpp; the fields on both sides correspond almost one-to-one.
 // ---------------------------------------------------------------------------
 
 #include <windows.h>
@@ -34,8 +34,8 @@ using namespace common;
 
 namespace {
 
-// 资源状态转换屏障。D3D12 不会替你猜资源当前在什么状态，用错了要么报错要么画面乱跳
-// （Vulkan 的 RenderPass 会替你做这件事，所以那边看不到这段代码）
+// Resource state transition barrier. D3D12 will not guess a resource's current state for you; using it wrongly either raises errors or makes the image jump around
+// (Vulkan's RenderPass does this for you, which is why that side has no such code)
 void Transition(ID3D12GraphicsCommandList* list, ID3D12Resource* resource,
                 D3D12_RESOURCE_STATES before, D3D12_RESOURCE_STATES after) {
     D3D12_RESOURCE_BARRIER barrier{};
@@ -53,8 +53,8 @@ public:
     void Run(int argc, char** argv) {
         const AppOptions options = ParseCommandLine(argc, argv);
 
-        // 窗口 + 设备 + 交换链 + 同步，一行搞定（细节见 D3D12Context.cpp）
-        m_window.Create(kWindowWidth, kWindowHeight, "D3D12 最小三角形");
+        // Window + device + swap chain + sync in a single call (see D3D12Context.cpp for details)
+        m_window.Create(kWindowWidth, kWindowHeight, "D3D12 Minimal Triangle");
         m_context.Init(m_window.Handle(), static_cast<UINT>(m_window.Width()),
                        static_cast<UINT>(m_window.Height()));
 
@@ -63,24 +63,24 @@ public:
         CreateCommandList();
 
         int rendered = 0;
-        LOG_INFO("开始渲染：ESC / 关窗退出%s", options.frames > 0 ? "（限帧模式）" : "");
+        LOG_INFO("Rendering started: ESC / close the window to exit%s", options.frames > 0 ? " (frame-limited mode)" : "");
         while (!ShouldQuit(options, rendered, m_window)) {
             m_window.PollEvents();
             RenderFrame();
             ++rendered;
         }
 
-        m_context.WaitForGpu(); // 销毁前等 GPU 空转，否则会撕资源的引用
+        m_context.WaitForGpu(); // Wait for the GPU to go idle before destroying resources, otherwise resource references get torn
         m_context.DrainDebugMessages();
-        LOG_INFO("共渲染 %d 帧", rendered);
+        LOG_INFO("Rendered %d frames in total", rendered);
         m_context.Shutdown();
     }
 
 private:
     // =======================================================================
-    // 1. 根签名：着色器能看到的"资源入口"
-    //    这里什么都不传（三角形只用 SV_VertexID 和常量颜色），所以是个空签名。
-    //    对应 Vulkan 的 VkPipelineLayout（也是空的）。
+    // 1. Root signature: the "resource entry points" visible to the shaders
+    //    Nothing is passed here (the triangle only uses SV_VertexID and constant colors), so it is an empty signature.
+    //    Corresponds to Vulkan's VkPipelineLayout (also empty).
     // =======================================================================
     void CreateRootSignature() {
         D3D12_ROOT_SIGNATURE_DESC desc{};
@@ -88,7 +88,7 @@ private:
         desc.pParameters = nullptr;
         desc.NumStaticSamplers = 0;
         desc.pStaticSamplers = nullptr;
-        // 允许带输入装配阶段的管线使用这个签名（本例其实没有顶点输入，写上无害）
+        // Allow pipelines with an input assembler stage to use this signature (this example has no vertex input, but setting it is harmless)
         desc.Flags = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;
 
         ComPtr<ID3DBlob> signature;
@@ -100,28 +100,28 @@ private:
     }
 
     // =======================================================================
-    // 2. PSO：把所有固定功能状态一次性打包
-    //    D3D12 的 PSO 是一个不可变对象，创建时就把状态全定死；
-    //    Vulkan 的 VkPipeline 完全对应，两边的字段几乎一一对应。
+    // 2. PSO: package all fixed-function state in one go
+    //    A D3D12 PSO is an immutable object; all state is fixed at creation time.
+    //    Vulkan's VkPipeline corresponds exactly, and the fields match almost one-to-one.
     // =======================================================================
     void CreatePipelineState() {
-        // 2.1 读着色器字节码（CMake 用 dxc 从同一份 triangle.hlsl 编出来的 DXIL）
+        // 2.1 Load shader bytecode (DXIL compiled by dxc from the same triangle.hlsl during the CMake build)
         m_vsBytecode = LoadBinaryFile(SHADER_DIR "/triangle.vs.cso");
         m_psBytecode = LoadBinaryFile(SHADER_DIR "/triangle.ps.cso");
 
         D3D12_GRAPHICS_PIPELINE_STATE_DESC desc{};
 
-        // 2.2 着色器：D3D12 直接吃 DXIL 字节码
+        // 2.2 Shaders: D3D12 consumes DXIL bytecode directly
         desc.VS = {m_vsBytecode.data(), m_vsBytecode.size()};
         desc.PS = {m_psBytecode.data(), m_psBytecode.size()};
 
-        // 2.3 输入布局：留空。顶点由 SV_VertexID 生成，不需要顶点缓冲
+        // 2.3 Input layout: empty. Vertices are generated from SV_VertexID, so no vertex buffer is needed
         desc.InputLayout = {nullptr, 0};
         desc.IBStripCutValue = D3D12_INDEX_BUFFER_STRIP_CUT_VALUE_DISABLED;
 
-        // 2.4 光栅化
+        // 2.4 Rasterization
         desc.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
-        desc.RasterizerState.CullMode = D3D12_CULL_MODE_NONE; // 三角形两面都画，先不纠结绕序
+        desc.RasterizerState.CullMode = D3D12_CULL_MODE_NONE; // Draw both sides of the triangle; ignore winding order for now
         desc.RasterizerState.FrontCounterClockwise = FALSE;
         desc.RasterizerState.DepthBias = D3D12_DEFAULT_DEPTH_BIAS;
         desc.RasterizerState.DepthBiasClamp = D3D12_DEFAULT_DEPTH_BIAS_CLAMP;
@@ -132,8 +132,8 @@ private:
         desc.RasterizerState.ForcedSampleCount = 0;
         desc.RasterizerState.ConservativeRaster = D3D12_CONSERVATIVE_RASTERIZATION_MODE_OFF;
 
-        // 2.5 混合：不混合，直接覆盖。注意每个字段都得给合法值，
-        //     全零结构体里的 BlendOp=0 不是合法枚举，调试层会直接拒绝创建 PSO
+        // 2.5 Blending: no blending, just overwrite. Note that every field needs a valid value:
+        //     BlendOp=0 in a zero-initialized struct is not a valid enum, and the debug layer will refuse to create the PSO
         D3D12_RENDER_TARGET_BLEND_DESC& rt = desc.BlendState.RenderTarget[0];
         desc.BlendState.AlphaToCoverageEnable = FALSE;
         desc.BlendState.IndependentBlendEnable = FALSE;
@@ -148,7 +148,7 @@ private:
         rt.LogicOp = D3D12_LOGIC_OP_NOOP;
         rt.RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
 
-        // 2.6 深度模板：这次没有深度缓冲，整体关掉
+        // 2.6 Depth stencil: no depth buffer this time, so disable it entirely
         desc.DepthStencilState.DepthEnable = FALSE;
         desc.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
         desc.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_LESS_EQUAL;
@@ -163,43 +163,43 @@ private:
         desc.DepthStencilState.FrontFace = keepOp;
         desc.DepthStencilState.BackFace = keepOp;
 
-        // 2.7 其余必须是"有效值"的字段
+        // 2.7 Remaining fields that must have "valid values"
         desc.NodeMask = 0;
         desc.SampleMask = UINT_MAX;
         desc.SampleDesc = {1, 0};
 
-        // 2.8 图元类型 + 渲染目标格式（必须和交换链/RTV 一致）
+        // 2.8 Primitive topology type + render target format (must match the swap chain / RTV)
         desc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
         desc.NumRenderTargets = 1;
         desc.RTVFormats[0] = d3d12::Context::kBackBufferFormat;
         desc.DSVFormat = DXGI_FORMAT_UNKNOWN;
 
-        // 2.9 绑上根签名，交给设备编译
+        // 2.9 Attach the root signature and let the device compile it
         desc.pRootSignature = m_rootSignature.Get();
         HR(m_context.Device()->CreateGraphicsPipelineState(&desc, IID_PPV_ARGS(&m_pipelineState)));
-        LOG_INFO("PSO 创建完成（顶点着色器 %zu 字节，像素着色器 %zu 字节）",
+        LOG_INFO("PSO created (vertex shader: %zu bytes, pixel shader: %zu bytes)",
                  m_vsBytecode.size(), m_psBytecode.size());
     }
 
-    // 3. 命令列表：复用一个就够，每帧 Reset 到对应帧槽的分配器上
+    // 3. Command list: one is enough; reset it each frame with that frame slot's allocator
     void CreateCommandList() {
         HR(m_context.Device()->CreateCommandList(
             0, D3D12_COMMAND_LIST_TYPE_DIRECT, m_context.AllocatorOf(0), nullptr,
             IID_PPV_ARGS(&m_cmdList)));
-        // 命令列表创建出来是打开状态，先关掉，后面每帧再 Reset
+        // A newly created command list is open; close it first and Reset it on each frame afterwards
         HR(m_cmdList->Close());
     }
 
     // =======================================================================
-    // 每帧：等槽位 → 录制 → 提交/呈现
+    // Per frame: wait for the slot -> record -> submit/present
     // =======================================================================
     void RenderFrame() {
-        const UINT slot = m_context.BeginFrame(); // 等到这一槽上次的提交跑完
+        const UINT slot = m_context.BeginFrame(); // Wait for this slot's previous submission to finish
 
         HR(m_cmdList->Reset(m_context.AllocatorOf(slot), m_pipelineState.Get()));
         ID3D12Resource* backBuffer = m_context.BackBuffer(slot);
 
-        // 后缓冲从 PRESENT 切到 RENDER_TARGET 才能往里画
+        // Transition the back buffer from PRESENT to RENDER_TARGET before drawing into it
         Transition(m_cmdList.Get(), backBuffer, D3D12_RESOURCE_STATE_PRESENT,
                    D3D12_RESOURCE_STATE_RENDER_TARGET);
 
@@ -215,16 +215,16 @@ private:
         m_cmdList->RSSetScissorRects(1, &scissor);
 
         m_cmdList->SetGraphicsRootSignature(m_rootSignature.Get());
-        m_cmdList->SetPipelineState(m_pipelineState.Get()); // 绑定 PSO
+        m_cmdList->SetPipelineState(m_pipelineState.Get()); // Bind the PSO
         m_cmdList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-        m_cmdList->DrawInstanced(3, 1, 0, 0); // 3 个顶点，1 个实例
+        m_cmdList->DrawInstanced(3, 1, 0, 0); // 3 vertices, 1 instance
 
-        // 切回 PRESENT，Present 才允许
+        // Transition back to PRESENT, which Present requires
         Transition(m_cmdList.Get(), backBuffer, D3D12_RESOURCE_STATE_RENDER_TARGET,
                    D3D12_RESOURCE_STATE_PRESENT);
 
         HR(m_cmdList->Close());
-        m_context.EndFrame(slot, m_cmdList.Get()); // 执行 + Present + 记 fence
+        m_context.EndFrame(slot, m_cmdList.Get()); // Execute + Present + record fence
     }
 
     Window m_window;
@@ -246,7 +246,7 @@ int main(int argc, char** argv) {
         demo.Run(argc, argv);
         return 0;
     } catch (const std::exception& e) {
-        LOG_ERROR("异常退出：%s", e.what());
+        LOG_ERROR("Exiting with exception: %s", e.what());
         return 1;
     }
 }

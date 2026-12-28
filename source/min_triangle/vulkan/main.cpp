@@ -1,23 +1,23 @@
 // ---------------------------------------------------------------------------
-// 极简 Vulkan：VkPipelineLayout + VkPipeline(PSO) + 画一个三角形
+// Minimal Vulkan: VkPipelineLayout + VkPipeline (PSO) + draw one triangle
 //
-// 实例 / 校验层 / 表面 / 设备 / 交换链 / RenderPass / Framebuffer / 命令缓冲 / 同步
-// 这些"建完还画不了东西"的样板代码已经搬到 common/vulkan/VkContext.h，
-// 所以这里只剩下真正要对着学的两步：
+// The "you still cannot draw anything after creating it" boilerplate — instance / validation layers / surface /
+// device / swap chain / render pass / framebuffers / command buffers / synchronization — has been moved to
+// common/vulkan/VkContext.h, so all that remains here are the two steps really worth studying:
 //
-//   1. VkPipelineLayout   ←→ D3D12 的 ID3D12RootSignature
-//   2. VkPipeline         ←→ D3D12 的 ID3D12PipelineState (PSO)
-//   3. 录制命令           vkCmdDraw
+//   1. VkPipelineLayout   <-> ID3D12RootSignature in D3D12
+//   2. VkPipeline         <-> ID3D12PipelineState (PSO) in D3D12
+//   3. Recording commands   vkCmdDraw
 //
-// 依赖：
-//   * GLFW：开窗口 + 建 VkSurfaceKHR（glfwCreateWindowSurface）
-//   * volk：函数指针加载器 —— Vulkan 的入口不是简单链接 lib，
-//           而是运行时从 vulkan-1.dll 里逐个取函数指针（已在 VkContext::Init 里调好）
+// Dependencies:
+//   * GLFW: open the window + create the VkSurfaceKHR (glfwCreateWindowSurface)
+//   * volk: function pointer loader — Vulkan entry points are not simply linked against a lib;
+//           function pointers are fetched one by one from vulkan-1.dll at runtime (already done in VkContext::Init)
 // ---------------------------------------------------------------------------
 
-// 注意包含顺序：先把 volk.h 拉进来（它内部包含 vulkan.h），
-// 之后 glfw3.h 才会声明 glfwCreateWindowSurface 等 Vulkan 辅助函数。
-// VkContext.h 已经保证了这一点，这里保留 Windows.h 只是为了和 D3D12 版对称
+// Note the include order: pull in volk.h first (it includes vulkan.h internally),
+// and only afterwards does glfw3.h declare Vulkan helpers such as glfwCreateWindowSurface.
+// VkContext.h already guarantees this; Windows.h is kept here only to mirror the D3D12 version
 #include <windows.h>
 
 #include <volk.h>
@@ -44,14 +44,14 @@ public:
     void Run(int argc, char** argv) {
         const AppOptions options = ParseCommandLine(argc, argv);
 
-        // 窗口 + 实例 + 设备 + 交换链 + RenderPass + 同步，一行搞定（细节见 VkContext.cpp）
-        m_window.Create(kWindowWidth, kWindowHeight, "Vulkan 最小三角形");
+        // Window + instance + device + swap chain + render pass + sync in one call (details in VkContext.cpp)
+        m_window.Create(kWindowWidth, kWindowHeight, "Vulkan Minimal Triangle");
         m_context.Init(m_window);
 
         CreatePipeline();
 
         int rendered = 0;
-        LOG_INFO("开始渲染：ESC / 关窗退出%s", options.frames > 0 ? "（限帧模式）" : "");
+        LOG_INFO("Rendering started: ESC / close the window to exit%s", options.frames > 0 ? " (frame-limited mode)" : "");
         while (!ShouldQuit(options, rendered, m_window)) {
             m_window.PollEvents();
             DrawFrame();
@@ -59,21 +59,21 @@ public:
         }
 
         m_context.WaitIdle();
-        LOG_INFO("共渲染 %d 帧", rendered);
+        LOG_INFO("Rendered %d frames", rendered);
         DestroyPipeline();
         m_context.Shutdown();
     }
 
 private:
     // =======================================================================
-    // 1~2. 管线（Vulkan 的 PSO）：字段和 D3D12_GRAPHICS_PIPELINE_STATE_DESC 一一对应
-    //      注意 Vulkan 拆成了 VkPipelineLayout（=根签名）+ VkPipeline（=状态集合）
+    // 1~2. Pipeline (Vulkan's PSO): fields map one-to-one to D3D12_GRAPHICS_PIPELINE_STATE_DESC.
+    //      Note Vulkan splits it into VkPipelineLayout (= root signature) + VkPipeline (= state bundle)
     // =======================================================================
     void CreatePipeline() {
         VkDevice device = m_context.Device();
         const VkExtent2D extent = m_context.Extent();
 
-        // 1.1 读 SPIR-V（和 D3D12 读 .cso 一样，都是字节块）
+        // 1.1 Read SPIR-V (just like D3D12 reads .cso: both are blobs of bytes)
         const auto vsCode = LoadBinaryFile(SHADER_DIR "/triangle.vs.spv");
         const auto psCode = LoadBinaryFile(SHADER_DIR "/triangle.ps.spv");
 
@@ -81,7 +81,7 @@ private:
             VkShaderModuleCreateInfo info{};
             info.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
             info.codeSize = code.size();
-            info.pCode = reinterpret_cast<const uint32_t*>(code.data()); // 必须是 4 字节对齐的 SPIR-V
+            info.pCode = reinterpret_cast<const uint32_t*>(code.data()); // must be 4-byte aligned SPIR-V
             VkShaderModule module = VK_NULL_HANDLE;
             VK_CHECK(vkCreateShaderModule(device, &info, nullptr, &module));
             return module;
@@ -93,13 +93,13 @@ private:
         stages[0].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
         stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
         stages[0].module = vs;
-        stages[0].pName = "main"; // dxc 用 -fspv-entrypoint-name=main 改成这个名字
+        stages[0].pName = "main"; // dxc renamed it to this with -fspv-entrypoint-name=main
         stages[1].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
         stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
         stages[1].module = ps;
         stages[1].pName = "main";
 
-        // 2.1 顶点输入：全空。顶点由 SV_VertexID 生成（HLSL 里没有输入参数）
+        // 2.1 Vertex input: completely empty. Vertices are generated from SV_VertexID (the HLSL has no input parameters)
         VkPipelineVertexInputStateCreateInfo vertexInput{};
         vertexInput.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
 
@@ -107,8 +107,8 @@ private:
         inputAssembly.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
         inputAssembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
 
-        // 2.2 视口与裁剪。负高度是 Vulkan 惯用的 Y 翻转写法：
-        //     HLSL/D3D 的裁剪空间 Y 朝上，Vulkan 的 NDC Y 朝下，翻转一次两边画面就一致了
+        // 2.2 Viewport and scissor. A negative height is the idiomatic Vulkan Y flip:
+        //     HLSL/D3D clip space has Y up while Vulkan NDC has Y down; flipping once makes both windows identical
         VkViewport viewport{};
         viewport.x = 0.0f;
         viewport.y = static_cast<float>(extent.height);
@@ -128,29 +128,29 @@ private:
         viewportState.scissorCount = 1;
         viewportState.pScissors = &scissor;
 
-        // 2.3 光栅化
+        // 2.3 Rasterization
         VkPipelineRasterizationStateCreateInfo raster{};
         raster.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
         raster.depthClampEnable = VK_FALSE;
         raster.rasterizerDiscardEnable = VK_FALSE;
         raster.polygonMode = VK_POLYGON_MODE_FILL;
-        raster.cullMode = VK_CULL_MODE_NONE; // 和 D3D12 版一样：双面都画
+        raster.cullMode = VK_CULL_MODE_NONE; // same as the D3D12 version: draw both sides
         raster.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
         raster.depthBiasEnable = VK_FALSE;
         raster.lineWidth = 1.0f;
 
-        // 2.4 多重采样
+        // 2.4 Multisampling
         VkPipelineMultisampleStateCreateInfo multisample{};
         multisample.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
         multisample.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
 
-        // 2.5 深度模板：没有深度缓冲，全关
+        // 2.5 Depth/stencil: no depth buffer, all off
         VkPipelineDepthStencilStateCreateInfo depthStencil{};
         depthStencil.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
         depthStencil.depthTestEnable = VK_FALSE;
         depthStencil.depthWriteEnable = VK_FALSE;
 
-        // 2.6 混合：不混合，直接覆盖
+        // 2.6 Blending: none, just overwrite
         VkPipelineColorBlendAttachmentState blendAttachment{};
         blendAttachment.blendEnable = VK_FALSE;
         blendAttachment.srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
@@ -168,12 +168,12 @@ private:
         blend.attachmentCount = 1;
         blend.pAttachments = &blendAttachment;
 
-        // 1.2 管线布局 = D3D12 的根签名。这里没有参数，空布局
+        // 1.2 Pipeline layout = D3D12's root signature. No parameters here, so an empty layout
         VkPipelineLayoutCreateInfo layoutInfo{};
         layoutInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
         VK_CHECK(vkCreatePipelineLayout(device, &layoutInfo, nullptr, &m_pipelineLayout));
 
-        // 2.7 组装 VkPipeline（= PSO）
+        // 2.7 Assemble VkPipeline (= PSO)
         VkGraphicsPipelineCreateInfo info{};
         info.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
         info.stageCount = 2;
@@ -192,20 +192,20 @@ private:
         info.basePipelineIndex = -1;
 
         VK_CHECK(vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &info, nullptr, &m_pipeline));
-        LOG_INFO("VkPipeline 创建完成（VS %zu 字节，PS %zu 字节）", vsCode.size(), psCode.size());
+        LOG_INFO("VkPipeline created (VS %zu bytes, PS %zu bytes)", vsCode.size(), psCode.size());
 
-        // 着色器模块编进管线后就可以销毁了
+        // Shader modules can be destroyed once they are baked into the pipeline
         vkDestroyShaderModule(device, vs, nullptr);
         vkDestroyShaderModule(device, ps, nullptr);
     }
 
     // =======================================================================
-    // 每帧：等围栏/取图像 → 录制 → 提交/呈现
+    // Per frame: wait on fence/acquire image -> record -> submit/present
     // =======================================================================
     void DrawFrame() {
         const vk::Frame frame = m_context.BeginFrame();
         if (frame.cmd == VK_NULL_HANDLE) {
-            return; // 交换链失效，跳过这一帧（窗口固定时不会发生）
+            return; // swap chain invalid, skip this frame (does not happen with a fixed-size window)
         }
         RecordCommands(frame);
         m_context.EndFrame(frame);
@@ -220,8 +220,8 @@ private:
         VkClearValue clear{};
         clear.color = {{kClearColor[0], kClearColor[1], kClearColor[2], kClearColor[3]}};
 
-        // RenderPass 开始：除了清屏和附件，还顺带把图像切到 COLOR_ATTACHMENT 布局
-        // （D3D12 里这一步是手写的 ResourceBarrier + ClearRenderTargetView）
+        // Begin the render pass: besides clearing and attachments, it also switches the image to the COLOR_ATTACHMENT layout
+        // (in D3D12 this step is a hand-written ResourceBarrier + ClearRenderTargetView)
         VkRenderPassBeginInfo pass{};
         pass.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
         pass.renderPass = m_context.RenderPass();
@@ -232,14 +232,14 @@ private:
         pass.pClearValues = &clear;
 
         vkCmdBeginRenderPass(cmd, &pass, VK_SUBPASS_CONTENTS_INLINE);
-        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pipeline); // 绑定 PSO
-        vkCmdDraw(cmd, 3, 1, 0, 0); // 3 个顶点
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pipeline); // bind the PSO
+        vkCmdDraw(cmd, 3, 1, 0, 0); // 3 vertices
         vkCmdEndRenderPass(cmd);
 
         VK_CHECK(vkEndCommandBuffer(cmd));
     }
 
-    // 管线归 demo 自己管，销毁顺序和创建相反
+    // The pipeline belongs to the demo; destruction order is the reverse of creation
     void DestroyPipeline() {
         VkDevice device = m_context.Device();
         if (m_pipeline) vkDestroyPipeline(device, m_pipeline, nullptr);
@@ -263,7 +263,7 @@ int main(int argc, char** argv) {
         demo.Run(argc, argv);
         return 0;
     } catch (const std::exception& e) {
-        LOG_ERROR("异常退出：%s", e.what());
+        LOG_ERROR("Exiting with exception: %s", e.what());
         return 1;
     }
 }

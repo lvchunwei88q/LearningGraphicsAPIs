@@ -12,29 +12,29 @@ namespace demo {
 
 namespace {
 
-// 三角形本身不缩小，靠根常量里的 scale 缩成不满屏的一块；颜色上紫下青粉
+// The triangle itself is not shrunk; the scale in the root constants shrinks it to less than full screen; colors: purple top, cyan-blue right, pink left
 constexpr Vertex kVertices[3] = {
-    {{0.00f, 0.70f}, {0.85f, 0.55f, 1.00f}},  // 上：浅紫
-    {{0.70f, -0.60f}, {0.35f, 0.85f, 1.00f}}, // 右下：青蓝
-    {{-0.70f, -0.60f}, {1.00f, 0.45f, 0.70f}},// 左下：粉红
+    {{0.00f, 0.70f}, {0.85f, 0.55f, 1.00f}},  // top: light purple
+    {{0.70f, -0.60f}, {0.35f, 0.85f, 1.00f}}, // bottom right: cyan-blue
+    {{-0.70f, -0.60f}, {1.00f, 0.45f, 0.70f}},// bottom left: pink
 };
 
-// 和 HLSL 的 FrameData 完全一致（4 个 float = 16 字节）
+// Matches HLSL's FrameData exactly (4 floats = 16 bytes)
 struct FrameData {
     float offset[2];
     float scale[2];
 };
 
-// 和 HLSL 的 SceneData 一致
+// Matches HLSL's SceneData
 struct SceneData {
     float tint[4];
 };
 
-// 常量缓冲大小必须是 256 的倍数
+// Constant buffer size must be a multiple of 256
 constexpr UINT kConstantBufferSize = 256;
 
-// 建一个 UPLOAD 堆缓冲：CPU 可写、GPU 可直接读。
-// 省掉"暂存堆 + CopyBufferRegion"，数据只有几十字节时这是最直接的写法。
+// Create an UPLOAD-heap buffer: CPU-writable and directly readable by the GPU.
+// This skips "staging heap + CopyBufferRegion", which is the most direct approach when the data is only a few dozen bytes.
 void CreateUploadBuffer(ID3D12Device* device, UINT64 size, ID3D12Resource** outResource) {
     D3D12_HEAP_PROPERTIES heapProps{};
     heapProps.Type = D3D12_HEAP_TYPE_UPLOAD;
@@ -71,16 +71,16 @@ void ShaderBinding::Create(d3d12::Context& context) {
     CreateRootSignature(context);
     CreateBuffers(context);
     CreateDescriptorHeap(context);
-    LOG_INFO("[资源绑定] 根签名 + 顶点缓冲 + 常量缓冲 + CBV 就绪");
+    LOG_INFO("[Resource Binding] Root signature + vertex buffer + constant buffer + CBV ready");
 }
 
 // ===========================================================================
-// 1. 根签名：着色器能看到的资源入口
-//    b0 根常量（32 位常量内联进根签名，改起来最快 = Vulkan 的 push constant）
-//    b1 描述符表（表里放一个 CBV，指向常量缓冲 = Vulkan 的 descriptor set）
+// 1. Root signature: the resource entry points visible to the shaders
+//    b0 root constants (32-bit constants inlined into the root signature, fastest to update = Vulkan's push constant)
+//    b1 descriptor table (holds one CBV pointing to the constant buffer = Vulkan's descriptor set)
 // ===========================================================================
 void ShaderBinding::CreateRootSignature(d3d12::Context& context) {
-    // 描述符范围：表里 1 个 CBV，对应着色器的 b1
+    // Descriptor range: one CBV in the table, matching register b1 in the shader
     D3D12_DESCRIPTOR_RANGE cbvRange{};
     cbvRange.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_CBV;
     cbvRange.NumDescriptors = 1;
@@ -90,14 +90,14 @@ void ShaderBinding::CreateRootSignature(d3d12::Context& context) {
 
     D3D12_ROOT_PARAMETER params[2]{};
 
-    // 参数 0：4 个 32 位常量（offset.xy + scale.xy），只给 VS
+    // Parameter 0: four 32-bit constants (offset.xy + scale.xy), visible to the VS only
     params[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
     params[0].Constants.ShaderRegister = 0;
     params[0].Constants.RegisterSpace = 0;
     params[0].Constants.Num32BitValues = 4;
     params[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_VERTEX;
 
-    // 参数 1：描述符表，只给 PS
+    // Parameter 1: descriptor table, visible to the PS only
     params[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
     params[1].DescriptorTable.NumDescriptorRanges = 1;
     params[1].DescriptorTable.pDescriptorRanges = &cbvRange;
@@ -119,12 +119,12 @@ void ShaderBinding::CreateRootSignature(d3d12::Context& context) {
 }
 
 // ===========================================================================
-// 2. 顶点缓冲 + 常量缓冲
+// 2. Vertex buffer + constant buffer
 // ===========================================================================
 void ShaderBinding::CreateBuffers(d3d12::Context& context) {
     ID3D12Device* device = context.Device();
 
-    // 顶点缓冲：建完就不改
+    // Vertex buffer: created once and never modified
     const UINT vbSize = sizeof(kVertices);
     CreateUploadBuffer(device, vbSize, &m_vertexBuffer);
     void* mapped = nullptr;
@@ -136,13 +136,13 @@ void ShaderBinding::CreateBuffers(d3d12::Context& context) {
     m_vertexBufferView.SizeInBytes = vbSize;
     m_vertexBufferView.StrideInBytes = sizeof(Vertex);
 
-    // 常量缓冲：持久映射，每帧直接 memcpy
+    // Constant buffer: persistently mapped, memcpy'd directly every frame
     CreateUploadBuffer(device, kConstantBufferSize, &m_constantBuffer);
     HR(m_constantBuffer->Map(0, nullptr, &m_constantBufferMapped));
 }
 
 // ===========================================================================
-// 3. CBV 描述符堆：必须是 shader 可见的堆，否则命令列表里绑了也读不到
+// 3. CBV descriptor heap: must be shader-visible, otherwise the shader cannot read it even if bound in the command list
 // ===========================================================================
 void ShaderBinding::CreateDescriptorHeap(d3d12::Context& context) {
     ID3D12Device* device = context.Device();
@@ -161,11 +161,11 @@ void ShaderBinding::CreateDescriptorHeap(d3d12::Context& context) {
 }
 
 // ===========================================================================
-// 4. 每帧绑定：根常量（b0）→ CBV 描述符表（b1）→ 顶点缓冲
+// 4. Per-frame binding: root constants (b0) -> CBV descriptor table (b1) -> vertex buffer
 // ===========================================================================
 void ShaderBinding::Bind(ID3D12GraphicsCommandList* cmdList, float time) {
-    // ① 根常量：每帧算一遍，三角形缓慢漂 + 轻微呼吸缩放。
-    //    画面在动，就说明 VS 真的每帧读到了这份常量
+    // (1) Root constants: recomputed every frame so the triangle drifts slowly and gently breathes in scale.
+    //    If the image moves, the VS is truly reading these constants every frame
     FrameData frame{};
     frame.offset[0] = 0.30f * std::sin(time * 0.9f);
     frame.offset[1] = 0.08f * std::sin(time * 1.7f);
@@ -174,7 +174,7 @@ void ShaderBinding::Bind(ID3D12GraphicsCommandList* cmdList, float time) {
     frame.scale[1] = pulse;
     cmdList->SetGraphicsRoot32BitConstants(0, 4, &frame, 0);
 
-    // ② 常量缓冲：写进去（持久映射），再把描述符堆和表挂上
+    // (2) Constant buffer: write to it (persistent mapping), then bind the descriptor heap and table
     SceneData scene{};
     scene.tint[0] = 1.0f;
     scene.tint[1] = 1.0f;
@@ -186,7 +186,7 @@ void ShaderBinding::Bind(ID3D12GraphicsCommandList* cmdList, float time) {
     cmdList->SetDescriptorHeaps(1, heaps);
     cmdList->SetGraphicsRootDescriptorTable(1, m_cbvHeap->GetGPUDescriptorHandleForHeapStart());
 
-    // ③ 顶点缓冲
+    // (3) Vertex buffer
     cmdList->IASetVertexBuffers(0, 1, &m_vertexBufferView);
 }
 

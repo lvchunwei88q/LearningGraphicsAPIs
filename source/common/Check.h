@@ -1,5 +1,6 @@
-// 错误检查：图形 API 全是"返回码"风格的接口，忘了检查就会在后面某个奇怪的地方崩
-// 这里统一用异常，主函数一个 try/catch 就能把错误打印清楚
+// Error checking: graphics APIs all use a "return code" style, and if you forget to check it
+// the program crashes somewhere strange later on. We use exceptions uniformly here, so a single
+// try/catch in main can print the error clearly.
 #pragma once
 
 #include <windows.h>
@@ -9,17 +10,17 @@
 
 namespace common {
 
-// HRESULT 失败就抛异常，顺便把十六进制错误码和出错的调用一起打出来
+// Throws when the HRESULT indicates failure, also printing the hex error code and the failing call
 inline void ThrowIfFailed(HRESULT hr, const char* expression) {
     if (FAILED(hr)) {
         char buffer[512];
         std::snprintf(buffer, sizeof(buffer),
-                      "HRESULT 失败 (0x%08X)：%s", static_cast<unsigned>(hr), expression);
+                      "HRESULT failed (0x%08X): %s", static_cast<unsigned>(hr), expression);
         throw std::runtime_error(buffer);
     }
 }
 
 } // namespace common
 
-// 用法：HR(device->CreateCommandQueue(&desc, IID_PPV_ARGS(&queue)));
+// Usage: HR(device->CreateCommandQueue(&desc, IID_PPV_ARGS(&queue)));
 #define HR(call) ::common::ThrowIfFailed((call), #call)

@@ -1,10 +1,10 @@
 // ---------------------------------------------------------------------------
-// 【资源绑定测试】D3D12 版
+// [Resource Binding Test] D3D12 version
 //
-// 这个文件只负责"管线"这半边：窗口、设备/交换链（来自 D3D12Context）、PSO、主循环。
-// 资源怎么建、怎么绑在 ShaderBinding.h/.cpp 里，两边分开看更清楚。
+// This file handles only the "pipeline" half: window, device/swap chain (from D3D12Context), PSO, and the main loop.
+// How resources are created and bound lives in ShaderBinding.h/.cpp; reading the two halves separately is clearer.
 //
-// 对照 Vulkan 版：source/resource_binding/vulkan/main.cpp
+// Vulkan counterpart: source/resource_binding/vulkan/main.cpp
 // ---------------------------------------------------------------------------
 
 #include <windows.h>
@@ -30,7 +30,7 @@ using namespace common;
 
 namespace {
 
-constexpr const char* kWindowTitle = "D3D12 资源绑定";
+constexpr const char* kWindowTitle = "D3D12 Resource Binding";
 
 void Transition(ID3D12GraphicsCommandList* list, ID3D12Resource* resource,
                 D3D12_RESOURCE_STATES before, D3D12_RESOURCE_STATES after) {
@@ -53,12 +53,12 @@ public:
         m_context.Init(m_window.Handle(), static_cast<UINT>(m_window.Width()),
                        static_cast<UINT>(m_window.Height()));
 
-        m_binding.Create(m_context); // 根签名 + 顶点缓冲 + 常量缓冲 + CBV
+        m_binding.Create(m_context); // Root signature + vertex buffer + constant buffer + CBV
         CreatePipelineState();
         CreateCommandList();
 
         int rendered = 0;
-        LOG_INFO("开始渲染：ESC / 关窗退出%s", options.frames > 0 ? "（限帧模式）" : "");
+        LOG_INFO("Rendering started: ESC / close the window to exit%s", options.frames > 0 ? " (frame-limited mode)" : "");
         while (!ShouldQuit(options, rendered, m_window)) {
             m_window.PollEvents();
             RenderFrame(static_cast<float>(glfwGetTime()));
@@ -67,13 +67,13 @@ public:
 
         m_context.WaitForGpu();
         m_context.DrainDebugMessages();
-        LOG_INFO("共渲染 %d 帧", rendered);
+        LOG_INFO("Rendered %d frames in total", rendered);
         m_binding.Shutdown();
         m_context.Shutdown();
     }
 
 private:
-    // PSO：固定功能状态 + 顶点输入布局，根签名来自 ShaderBinding
+    // PSO: fixed-function state + vertex input layout; the root signature comes from ShaderBinding
     void CreatePipelineState() {
         m_vsBytecode = LoadBinaryFile(SHADER_DIR "/resource_binding.vs.cso");
         m_psBytecode = LoadBinaryFile(SHADER_DIR "/resource_binding.ps.cso");
@@ -83,7 +83,7 @@ private:
         desc.VS = {m_vsBytecode.data(), m_vsBytecode.size()};
         desc.PS = {m_psBytecode.data(), m_psBytecode.size()};
 
-        // 输入布局：语义名对上 HLSL 的 VSInput，格式/偏移对上 Vertex 结构体
+        // Input layout: semantic names match VSInput in HLSL; format/offset match the Vertex struct
         const D3D12_INPUT_ELEMENT_DESC inputElements[] = {
             {"POSITION", 0, DXGI_FORMAT_R32G32_FLOAT, 0, 0,
              D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0},
@@ -94,7 +94,7 @@ private:
         desc.IBStripCutValue = D3D12_INDEX_BUFFER_STRIP_CUT_VALUE_DISABLED;
 
         desc.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
-        desc.RasterizerState.CullMode = D3D12_CULL_MODE_NONE; // 两面都画
+        desc.RasterizerState.CullMode = D3D12_CULL_MODE_NONE; // Draw both sides
         desc.RasterizerState.FrontCounterClockwise = FALSE;
         desc.RasterizerState.DepthBias = D3D12_DEFAULT_DEPTH_BIAS;
         desc.RasterizerState.DepthBiasClamp = D3D12_DEFAULT_DEPTH_BIAS_CLAMP;
@@ -141,7 +141,7 @@ private:
 
         desc.pRootSignature = m_binding.RootSignature();
         HR(m_context.Device()->CreateGraphicsPipelineState(&desc, IID_PPV_ARGS(&m_pipelineState)));
-        LOG_INFO("PSO 创建完成");
+        LOG_INFO("PSO created");
     }
 
     void CreateCommandList() {
@@ -174,7 +174,7 @@ private:
         m_cmdList->SetGraphicsRootSignature(m_binding.RootSignature());
         m_cmdList->SetPipelineState(m_pipelineState.Get());
 
-        // 资源怎么绑全在 ShaderBinding::Bind 里
+        // All resource binding lives in ShaderBinding::Bind
         m_binding.Bind(m_cmdList.Get(), time);
 
         m_cmdList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
@@ -205,7 +205,7 @@ int main(int argc, char** argv) {
         demo.Run(argc, argv);
         return 0;
     } catch (const std::exception& e) {
-        LOG_ERROR("异常退出：%s", e.what());
+        LOG_ERROR("Exiting with exception: %s", e.what());
         return 1;
     }
 }

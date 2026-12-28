@@ -13,25 +13,25 @@ Context::~Context() {
 }
 
 // ===========================================================================
-// 1. DXGI 工厂（D3D12 里设备由它枚举出来）
+// 1. DXGI factory (in D3D12, devices are enumerated through it)
 // ===========================================================================
 void Context::CreateFactory() {
     UINT dxgiFlags = 0;
 #ifdef _DEBUG
-    // 调试层能抓到几乎所有的用法错误，Debug 下务必开着
+    // The debug layer catches almost every usage error; always keep it on in Debug builds
     ComPtr<ID3D12Debug> debugLayer;
     if (SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&debugLayer)))) {
         debugLayer->EnableDebugLayer();
         dxgiFlags |= DXGI_CREATE_FACTORY_DEBUG;
-        LOG_INFO("已启用 D3D12 调试层");
+        LOG_INFO("D3D12 debug layer enabled");
     }
 #endif
     HR(CreateDXGIFactory2(dxgiFlags, IID_PPV_ARGS(&m_factory)));
 }
 
 // ===========================================================================
-// 2. 设备：先挑一块支持 D3D12 的显卡，再造 ID3D12Device
-//    对应 Vulkan 的 vkEnumeratePhysicalDevices + vkCreateDevice
+// 2. Device: pick a GPU that supports D3D12, then create ID3D12Device
+//    Corresponds to Vulkan's vkEnumeratePhysicalDevices + vkCreateDevice
 // ===========================================================================
 void Context::CreateDevice() {
     ComPtr<IDXGIAdapter1> adapter;
@@ -46,33 +46,33 @@ void Context::CreateDevice() {
         DXGI_ADAPTER_DESC1 desc{};
         candidate->GetDesc1(&desc);
         if (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) {
-            continue; // 跳过 WARP 软件光栅化器
+            continue; // Skip the WARP software rasterizer
         }
 
-        // 第四个参数传 nullptr 表示"只探测这块卡支不支持"，不真的创建
+        // Passing nullptr as the fourth parameter means "only probe whether this GPU is supported" without actually creating a device
         if (SUCCEEDED(D3D12CreateDevice(candidate.Get(), D3D_FEATURE_LEVEL_11_0,
                                         __uuidof(ID3D12Device), nullptr))) {
             adapter = candidate;
             m_adapterName = desc.Description;
-            LOG_INFO("选择显卡：%ls（专用显存 %.0f MB）", desc.Description,
+            LOG_INFO("Selected GPU: %ls (dedicated VRAM %.0f MB)", desc.Description,
                      desc.DedicatedVideoMemory / (1024.0 * 1024.0));
             break;
         }
     }
     if (!adapter) {
-        throw std::runtime_error("没有找到支持 D3D12 的显卡");
+        throw std::runtime_error("No GPU supporting D3D12 was found");
     }
 
     HR(D3D12CreateDevice(adapter.Get(), D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&m_device)));
 
 #ifdef _DEBUG
-    // 取出调试消息队列，退出时统一打印，免得错误被吞在调试器输出窗口里
+    // Grab the debug message queue and print everything on exit, so errors are not swallowed by the debugger output window
     if (SUCCEEDED(m_device->QueryInterface(IID_PPV_ARGS(&m_infoQueue)))) {
         m_infoQueue->SetMuteDebugOutput(FALSE);
     }
 #endif
 
-    // 命令队列 = 往 GPU 塞活的通道。这里用最通用的 DIRECT（图形/计算/拷贝都能发）
+    // Command queue = the channel for submitting work to the GPU. Use the most general DIRECT type (accepts graphics/compute/copy)
     D3D12_COMMAND_QUEUE_DESC queueDesc{};
     queueDesc.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
     queueDesc.Priority = D3D12_COMMAND_QUEUE_PRIORITY_NORMAL;
@@ -81,7 +81,7 @@ void Context::CreateDevice() {
 }
 
 // ===========================================================================
-// 3. 交换链 + RTV：拿到几张可写的后缓冲
+// 3. Swap chain + RTV: obtain several writable back buffers
 // ===========================================================================
 void Context::CreateSwapChain(HWND hwnd) {
     DXGI_SWAP_CHAIN_DESC1 desc{};
@@ -91,18 +91,18 @@ void Context::CreateSwapChain(HWND hwnd) {
     desc.SampleDesc.Count = 1;
     desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
     desc.BufferCount = common::kFramesInFlight;
-    // FLIP_DISCARD：现代 D3D12 的标准做法，允许直接丢弃已呈现内容
+    // FLIP_DISCARD: the standard modern D3D12 approach; presented contents may be discarded directly
     desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
     desc.AlphaMode = DXGI_ALPHA_MODE_UNSPECIFIED;
 
     ComPtr<IDXGISwapChain1> swapChain1;
     HR(m_factory->CreateSwapChainForHwnd(m_queue.Get(), hwnd, &desc,
                                          nullptr, nullptr, &swapChain1));
-    // 别让 Alt+Enter 自己切全屏，逻辑会乱
+    // Prevent Alt+Enter from toggling fullscreen on its own, which would break the logic
     HR(m_factory->MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER));
     HR(swapChain1.As(&m_swapChain));
 
-    // RTV 描述符堆：几张后缓冲就要几个描述符
+    // RTV descriptor heap: one descriptor per back buffer
     D3D12_DESCRIPTOR_HEAP_DESC heapDesc{};
     heapDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
     heapDesc.NumDescriptors = common::kFramesInFlight;
@@ -124,13 +124,13 @@ D3D12_CPU_DESCRIPTOR_HANDLE Context::RTV(UINT imageIndex) const {
 }
 
 // ===========================================================================
-// 4. 同步对象：fence + Win32 事件
+// 4. Synchronization objects: fence + Win32 event
 // ===========================================================================
 void Context::CreateSyncObjects() {
     HR(m_device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&m_fence)));
     m_fenceEvent = CreateEventEx(nullptr, nullptr, 0, EVENT_ALL_ACCESS);
     if (!m_fenceEvent) {
-        throw std::runtime_error("CreateEventEx 失败");
+        throw std::runtime_error("CreateEventEx failed");
     }
 }
 
@@ -142,24 +142,24 @@ void Context::Init(HWND hwnd, UINT width, UINT height) {
     CreateSwapChain(hwnd);
     CreateSyncObjects();
 
-    // 每帧一个命令分配器，和交换链后缓冲一一对应
+    // One command allocator per frame, matching the swap chain back buffers one-to-one
     for (FrameSlot& slot : m_slots) {
         HR(m_device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,
                                             IID_PPV_ARGS(&slot.allocator)));
     }
-    LOG_INFO("D3D12 设备与交换链就绪（%ux%u，%u 帧在飞）", m_width, m_height,
+    LOG_INFO("D3D12 device and swap chain ready (%ux%u, %u frames in flight)", m_width, m_height,
              common::kFramesInFlight);
 }
 
 void Context::Shutdown() {
     if (!m_device && !m_factory) {
-        return; // 已经释放过（demo 手动调一次 + 析构再调一次是安全的）
+        return; // Already released (safe to call once manually in the demo and again from the destructor)
     }
     if (m_fenceEvent) {
         CloseHandle(m_fenceEvent);
         m_fenceEvent = nullptr;
     }
-    // 顺序反了就没人释放，泄漏的句柄不报错所以最容易漏看
+    // If the order is reversed nothing gets released; leaked handles raise no error, so they are easy to miss
     m_fence.Reset();
     for (FrameSlot& slot : m_slots) {
         slot.allocator.Reset();
@@ -176,12 +176,12 @@ void Context::Shutdown() {
 }
 
 // ===========================================================================
-// 每帧：等槽位 → (demo 录命令) → 提交/呈现/记 fence
+// Per frame: wait for the slot -> (demo records commands) -> submit/present/signal fence
 // ===========================================================================
 UINT Context::BeginFrame() {
     const UINT index = m_swapChain->GetCurrentBackBufferIndex();
 
-    // 等这一槽两帧前的那次提交执行完，才能安全复用分配器和后缓冲
+    // Wait until the submission from two frames ago for this slot has finished before reusing its allocator and back buffer
     WaitForFence(m_slots[index].fenceValue);
     HR(m_slots[index].allocator->Reset());
     return index;
@@ -191,16 +191,16 @@ void Context::EndFrame(UINT slot, ID3D12GraphicsCommandList* cmdList) {
     ID3D12CommandList* lists[] = {cmdList};
     m_queue->ExecuteCommandLists(1, lists);
 
-    HR(m_swapChain->Present(1, 0)); // 1 = 开垂直同步，不撕裂
+    HR(m_swapChain->Present(1, 0)); // 1 = enable vsync to avoid tearing
 
-    // 记下"这次提交对应哪个 fence 值"，下次复用该槽位前要等到它
+    // Record which fence value this submission corresponds to; the slot must wait for it before being reused
     m_slots[slot].fenceValue = ++m_fenceValue;
     HR(m_queue->Signal(m_fence.Get(), m_slots[slot].fenceValue));
 }
 
 void Context::WaitForFence(std::uint64_t value) {
     if (value == 0) {
-        return; // 这一槽还没提交过任何东西
+        return; // Nothing has been submitted for this slot yet
     }
     if (m_fence->GetCompletedValue() < value) {
         HR(m_fence->SetEventOnCompletion(value, m_fenceEvent));
@@ -235,7 +235,7 @@ void Context::DrainDebugMessages() {
         std::vector<char> buffer(length);
         auto* message = reinterpret_cast<D3D12_MESSAGE*>(buffer.data());
         if (SUCCEEDED(m_infoQueue->GetMessage(i, message, &length))) {
-            LOG_WARN("[D3D12 调试层] %s", message->pDescription);
+            LOG_WARN("[D3D12 debug layer] %s", message->pDescription);
         }
     }
     m_infoQueue->ClearStoredMessages();

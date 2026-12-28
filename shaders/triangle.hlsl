@@ -1,32 +1,32 @@
 // ---------------------------------------------------------------------------
-// 一份 HLSL，两个编译目标（由 CMake 在构建时用 dxc 编两次）：
+// One HLSL source, two compile targets (CMake runs dxc twice at build time):
 //
-//   D3D12 : dxc -T vs_6_0 -E VSMain  triangle.hlsl -Fo triangle.vs.cso   （DXIL 字节码）
-//   Vulkan: dxc -T vs_6_0 -E VSMain -spirv triangle.hlsl -Fo triangle.vs.spv （SPIR-V）
+//   D3D12 : dxc -T vs_6_0 -E VSMain  triangle.hlsl -Fo triangle.vs.cso   (DXIL bytecode)
+//   Vulkan: dxc -T vs_6_0 -E VSMain -spirv triangle.hlsl -Fo triangle.vs.spv (SPIR-V)
 //
-// 说明：
-//   * 顶点位置由 SV_VertexID 直接算出来，所以两个后端都不需要顶点缓冲、
-//     不需要输入布局（D3D12 的 InputLayout 为空，Vulkan 的 VertexInput 全零）。
-//   * SV_Position / COLOR0 这些语义 dxc 会自动映射成 SPIR-V 的 BuiltIn/Location，
-//     所以同一份源码在 Vulkan 里也能跑，不需要改写成 GLSL。
+// Notes:
+//   * Vertex positions are computed directly from SV_VertexID, so neither backend needs
+//     a vertex buffer or an input layout (D3D12 InputLayout is empty, Vulkan VertexInput all zeros).
+//   * dxc maps semantics such as SV_Position / COLOR0 to SPIR-V BuiltIn/Location automatically,
+//     so the same source also runs on Vulkan without rewriting it as GLSL.
 // ---------------------------------------------------------------------------
 
 struct VSOutput {
-    float4 position : SV_Position; // 裁剪空间坐标
-    float4 color    : COLOR0;      // 顶点色，插值后交给 PS
+    float4 position : SV_Position; // clip-space position
+    float4 color    : COLOR0;      // vertex color, interpolated and passed to the PS
 };
 
-// 三个顶点（NDC 空间，Y 向上）
+// Three vertices (NDC space, Y up)
 static const float2 kPositions[3] = {
-    float2( 0.0f,  0.7f),   // 上
-    float2( 0.7f, -0.6f),   // 右下
-    float2(-0.7f, -0.6f),   // 左下
+    float2( 0.0f,  0.7f),   // top
+    float2( 0.7f, -0.6f),   // bottom right
+    float2(-0.7f, -0.6f),   // bottom left
 };
 
 static const float3 kColors[3] = {
-    float3(0.85f, 0.55f, 1.00f),  // 浅紫
-    float3(0.35f, 0.85f, 1.00f),  // 青蓝
-    float3(1.00f, 0.45f, 0.70f),  // 粉红
+    float3(0.85f, 0.55f, 1.00f),  // light purple
+    float3(0.35f, 0.85f, 1.00f),  // cyan blue
+    float3(1.00f, 0.45f, 0.70f),  // pink
 };
 
 VSOutput VSMain(uint vertexID : SV_VertexID) {

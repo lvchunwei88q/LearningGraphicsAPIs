@@ -1,10 +1,10 @@
-// 窗口：GLFW 只用来开窗口和收输入，不创建任何图形上下文
-// D3D12 需要 HWND，Vulkan 需要 VkSurfaceKHR（由 GLFW 帮忙建），所以这层能两边共用
+// Window: GLFW is only used to open a window and receive input; it creates no graphics context.
+// D3D12 needs an HWND, Vulkan needs a VkSurfaceKHR (which GLFW helps create), so this layer is shared by both.
 #pragma once
 
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
-// GLFW_EXPOSE_NATIVE_WIN32 之后才能拿到 glfwGetWin32Window
+// glfwGetWin32Window is only available after defining GLFW_EXPOSE_NATIVE_WIN32
 #define GLFW_EXPOSE_NATIVE_WIN32
 #include <GLFW/glfw3native.h>
 
@@ -20,14 +20,14 @@ public:
     Window(const Window&) = delete;
     Window& operator=(const Window&) = delete;
 
-    // 固定大小、不可缩放：省掉交换链重建的所有样板代码
+    // Fixed size, not resizable: skips all the boilerplate of swap chain recreation
     void Create(int width, int height, const char* title);
 
-    bool ShouldClose() const;  // 点关闭按钮 或 按 ESC
+    bool ShouldClose() const;  // close button clicked or ESC pressed
     void PollEvents() const;
 
     GLFWwindow* Native() const { return m_window; }
-    HWND        Handle() const { return glfwGetWin32Window(m_window); } // D3D12 用
+    HWND        Handle() const { return glfwGetWin32Window(m_window); } // for D3D12
 
     int Width() const { return m_width; }
     int Height() const { return m_height; }
