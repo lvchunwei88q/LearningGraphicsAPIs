@@ -24,6 +24,11 @@ VKAPI_ATTR VkBool32 VKAPI_CALL DebugCallback(
     return VK_FALSE; // returning TRUE aborts the call that misbehaved; during learning FALSE keeps it observable
 }
 
+// How many times BeginFrame retries vkAcquireNextImageKHR (rebuilding through the Resize core each
+// time) when the driver keeps answering VK_ERROR_OUT_OF_DATE_KHR. Bounded so a broken or minimized
+// surface can never trap the frame loop; after that the frame is skipped (cmd == VK_NULL_HANDLE).
+constexpr uint32_t kOutOfDateRetryLimit = 3;
+
 bool HasValidationLayer() {
     uint32_t count = 0;
     vkEnumerateInstanceLayerProperties(&count, nullptr);
@@ -58,7 +63,8 @@ void Context::Init(common::Window& window) {
     CreateSurface();
     PickPhysicalDevice();
     CreateLogicalDevice();
-    CreateSwapChain();
+    m_swapchain = CreateSwapChain(VK_NULL_HANDLE, nullptr);
+    FetchSwapChainImages();
     CreateImageViews();
     CreateRenderPass();
     CreateFramebuffers();
@@ -217,13 +223,19 @@ void Context::CreateLogicalDevice() {
 // ===========================================================================
 // 4. Swap chain: a row of presentable images. In D3D12 DXGI manages it for you; in Vulkan you do it all yourself
 // ===========================================================================
-void Context::CreateSwapChain() {
+// Creates the swap chain and returns its handle WITHOUT storing it in m_swapchain: Init() adopts
+// it directly, while RebuildSwapChain() keeps the old handle alive (oldSwapchain handover) until
+// the views/framebuffers/semaphores that wrap the old chain have been released.
+VkSwapchainKHR Context::CreateSwapChain(VkSwapchainKHR oldSwapchain,
+                                        const VkExtent2D* requestedExtent) {
     VkSurfaceCapabilitiesKHR caps{};
     VK_CHECK(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(m_physicalDevice, m_surface, &caps));
 
     // 4.1 Format: deliberately prefer a "non-sRGB" format.
     //     An sRGB swap chain encodes the shader's linear output once more: the same 0.06 clear color
     //     becomes about 0.25 on screen, which would not match D3D12 (UNORM). While learning, keep the two APIs visually identical.
+    //     On resize the surface format list is queried again; the same preferred entry is chosen, so
+    //     m_swapchainFormat stays the same and the existing render pass remains format-compatible.
     uint32_t formatCount = 0;
     VK_CHECK(vkGetPhysicalDeviceSurfaceFormatsKHR(m_physicalDevice, m_surface, &formatCount, nullptr));
     std::vector<VkSurfaceFormatKHR> formats(formatCount);
@@ -240,11 +252,31 @@ void Context::CreateSwapChain() {
 
     // 4.2 Size and present mode. FIFO is the only one guaranteed to be supported (equals vsync, no tearing)
     m_swapchainFormat = chosenFormat.format;
-    m_swapchainExtent = caps.currentExtent;
-    if (m_swapchainExtent.width == UINT32_MAX) { // some platforms let the application choose the size
-        m_swapchainExtent.width = static_cast<uint32_t>(m_window->Width());
-        m_swapchainExtent.height = static_cast<uint32_t>(m_window->Height());
+    VkExtent2D extent{};
+    if (requestedExtent != nullptr) {
+        // Explicit resize target (demo.Resize() for WM_SIZE / the scripted --resize-test). It is
+        // clamped into the surface's supported range below. When the user drags the window the
+        // requested size already equals caps.currentExtent; a scripted test may request a size
+        // before the OS window itself follows.
+        extent = *requestedExtent;
+    } else {
+        extent = caps.currentExtent;
+        if (extent.width == UINT32_MAX) { // some platforms let the application choose the size
+            extent.width = static_cast<uint32_t>(m_window->Width());
+            extent.height = static_cast<uint32_t>(m_window->Height());
+        }
     }
+    // VUID-VkSwapchainCreateInfoKHR-imageExtent-01274: extent must lie within
+    // [minImageExtent, maxImageExtent]. Only apply the upper bound when the surface reports one.
+    if (extent.width < caps.minImageExtent.width) extent.width = caps.minImageExtent.width;
+    if (extent.height < caps.minImageExtent.height) extent.height = caps.minImageExtent.height;
+    if (caps.maxImageExtent.width > 0 && extent.width > caps.maxImageExtent.width) {
+        extent.width = caps.maxImageExtent.width;
+    }
+    if (caps.maxImageExtent.height > 0 && extent.height > caps.maxImageExtent.height) {
+        extent.height = caps.maxImageExtent.height;
+    }
+    m_swapchainExtent = extent;
 
     uint32_t imageCount = caps.minImageCount + 1;
     if (caps.maxImageCount > 0 && imageCount > caps.maxImageCount) {
@@ -267,17 +299,151 @@ void Context::CreateSwapChain() {
     info.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
     info.presentMode = VK_PRESENT_MODE_FIFO_KHR;
     info.clipped = VK_TRUE;
-    info.oldSwapchain = VK_NULL_HANDLE;
+    // oldSwapchain handover: during a rebuild the old swap chain is passed here and retired by a
+    // successful create, letting the driver reuse its presentation resources. The caller destroys
+    // the old VkSwapchainKHR (and the views/framebuffers/semaphores wrapping it) afterwards.
+    info.oldSwapchain = oldSwapchain;
 
     // Note: on some AMD driver + validation layer combinations this reports a warning like "pCreateInfo->flags has
     // VkSwapchainCreateFlagBitsKHR values (MUTABLE_FORMAT)", even though the flags actually passed are 0
     // (flags is never assigned above). It is a false positive and does not affect execution.
-    VK_CHECK(vkCreateSwapchainKHR(m_device, &info, nullptr, &m_swapchain));
+    VkSwapchainKHR swapchain = VK_NULL_HANDLE;
+    VK_CHECK(vkCreateSwapchainKHR(m_device, &info, nullptr, &swapchain));
 
+    // Remember the window client size this swap chain was created for: the OUT_OF_DATE/SUBOPTIMAL
+    // recovery path compares against it to decide whether the window itself changed size.
+    if (m_window != nullptr) {
+        m_swapchainWindowWidth = m_window->Width();
+        m_swapchainWindowHeight = m_window->Height();
+    }
+    return swapchain;
+}
+
+void Context::FetchSwapChainImages() {
+    uint32_t imageCount = 0;
     VK_CHECK(vkGetSwapchainImagesKHR(m_device, m_swapchain, &imageCount, nullptr));
     m_swapchainImages.resize(imageCount);
     VK_CHECK(vkGetSwapchainImagesKHR(m_device, m_swapchain, &imageCount, m_swapchainImages.data()));
+    m_swapchainImages.resize(imageCount);
     LOG_INFO("Swap chain: %ux%u, %u images", m_swapchainExtent.width, m_swapchainExtent.height, imageCount);
+}
+
+// ===========================================================================
+// Window resize — counterpart of d3d12::Context::Resize / IDXGISwapChain::ResizeBuffers
+// ===========================================================================
+bool Context::Resize(std::uint32_t width, std::uint32_t height) {
+    // Zero-size (minimized) and same-size requests return BEFORE WaitIdle: minimizing must not
+    // stall on the GPU (and on some drivers a minimized surface keeps acquiring OUT_OF_DATE), and
+    // an unchanged size has nothing to rebuild.
+    if (width == 0 || height == 0) {
+        LOG_INFO("[resize] zero-size request %ux%u (minimized) -> skip swap chain rebuild; keeping %ux%u",
+                 width, height, m_swapchainExtent.width, m_swapchainExtent.height);
+        return false;
+    }
+    if (width == m_swapchainExtent.width && height == m_swapchainExtent.height) {
+        LOG_INFO("[resize] request %ux%u equals current size -> nothing to rebuild", width, height);
+        return false;
+    }
+    return RebuildSwapChain(width, height);
+}
+
+// The single rebuild core shared by public Resize() and the OUT_OF_DATE/SUBOPTIMAL recovery path.
+// Preconditions: width > 0 and height > 0.
+bool Context::RebuildSwapChain(std::uint32_t width, std::uint32_t height) {
+    // 1) GPU idle: no command buffer or presentation operation may still reference the old swap
+    //    chain images, views, framebuffers or semaphores. D3D12 does the same with WaitForGpu();
+    //    skipping it would be a use-after-free and would fail ResizeBuffers with
+    //    DXGI_ERROR_INVALID_CALL.
+    WaitIdle();
+
+    // 2) Drop the lazily allocated capture resources: the staging buffer was sized for the old
+    //    extent and m_captureDone has one semaphore per old swap chain image. The next captured
+    //    frame re-creates them for the new extent (EnsureCaptureResources).
+    DestroyCaptureResources();
+
+    // 3) Create the new swap chain with oldSwapchain handover WHILE the old chain and everything
+    //    wrapping it (context image views, framebuffers, renderFinished semaphores) are still alive.
+    const VkSwapchainKHR oldSwapchain = m_swapchain;
+    const VkExtent2D requestedExtent{width, height};
+    const VkSwapchainKHR newSwapchain = CreateSwapChain(oldSwapchain, &requestedExtent);
+
+    // 4) Only AFTER the new swap chain exists, release the objects that wrapped the old one.
+    //    A VkImageView created from a swap chain image must not outlive its VkSwapchainKHR, so the
+    //    order is: new swap chain -> old framebuffers -> old image views -> old semaphores ->
+    //    old swap chain.
+    for (VkFramebuffer framebuffer : m_framebuffers) {
+        if (framebuffer) vkDestroyFramebuffer(m_device, framebuffer, nullptr);
+    }
+    m_framebuffers.clear();
+    for (VkImageView view : m_swapchainImageViews) {
+        if (view) vkDestroyImageView(m_device, view, nullptr);
+    }
+    m_swapchainImageViews.clear();
+    // "Render finished" semaphores are per swap chain image: the new chain may have a different
+    // image count, so they are destroyed and re-created for the new images below.
+    for (VkSemaphore semaphore : m_renderFinished) {
+        if (semaphore) vkDestroySemaphore(m_device, semaphore, nullptr);
+    }
+    m_renderFinished.clear();
+    m_imagesInFlight.clear();
+
+    // 5) Retire the old swap chain (retired by the successful vkCreateSwapchainKHR above and now
+    //    unreferenced).
+    if (oldSwapchain != VK_NULL_HANDLE) {
+        vkDestroySwapchainKHR(m_device, oldSwapchain, nullptr);
+    }
+
+    // 6) Adopt the new swap chain and fetch its images (the count may differ from the old chain's).
+    m_swapchain = newSwapchain;
+    m_swapchainOutOfDate = false;
+    FetchSwapChainImages();
+
+    // 7) Recreate what owns pixels at the new extent: image views, framebuffers, per-image
+    //    semaphores and the images-in-flight table. The render pass only encodes attachment
+    //    formats/sample counts/load-store ops/layouts (no pixel extent), so it stays; command
+    //    pool/buffers, imageAvailable semaphores, in-flight fences and every pipeline / pipeline
+    //    layout / vertex+index buffer are size-independent and stay too.
+    CreateImageViews();
+    CreateFramebuffers();
+
+    VkSemaphoreCreateInfo semaphoreInfo{};
+    semaphoreInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
+    m_renderFinished.resize(m_swapchainImages.size(), VK_NULL_HANDLE);
+    for (VkSemaphore& semaphore : m_renderFinished) {
+        VK_CHECK(vkCreateSemaphore(m_device, &semaphoreInfo, nullptr, &semaphore));
+    }
+    m_imagesInFlight.assign(m_swapchainImages.size(), VK_NULL_HANDLE);
+
+    LOG_INFO("[resize] swap chain rebuilt: %ux%u (%u images, oldSwapchain handover), image views + framebuffers recreated; render pass, pipelines, pipeline layout and command buffers kept (size-independent)",
+             m_swapchainExtent.width, m_swapchainExtent.height,
+             static_cast<uint32_t>(m_swapchainImages.size()));
+    return true;
+}
+
+bool Context::RecoverSwapChainFromOutOfDate(const char* reason) {
+    // VK_ERROR_OUT_OF_DATE_KHR / VK_SUBOPTIMAL_KHR recovery: the driver says the swap chain no
+    // longer matches the surface. Rebuild through the SAME RebuildSwapChain() core that public
+    // Resize() uses (no second ad-hoc path). Target extent: follow the window if its client size
+    // changed since the swap chain was created; otherwise rebuild at the current extent (same-size
+    // rebuild is allowed here because OUT_OF_DATE/SUBOPTIMAL can happen without a size change:
+    // monitor move, DPI change, driver reset).
+    VkExtent2D desired = m_swapchainExtent;
+    if (m_window != nullptr && m_window->Width() > 0 && m_window->Height() > 0) {
+        const int windowWidth = m_window->Width();
+        const int windowHeight = m_window->Height();
+        if (windowWidth != m_swapchainWindowWidth || windowHeight != m_swapchainWindowHeight) {
+            desired.width = static_cast<std::uint32_t>(windowWidth);
+            desired.height = static_cast<std::uint32_t>(windowHeight);
+        }
+    }
+    if (desired.width == 0 || desired.height == 0) {
+        return false; // cannot create a zero-size swap chain; keep the old one and skip this frame
+    }
+    LOG_INFO("[resize] %s -> rebuild via the same Resize/RebuildSwapChain path (%ux%u -> %ux%u)",
+             reason, m_swapchainExtent.width, m_swapchainExtent.height, desired.width,
+             desired.height);
+    RebuildSwapChain(desired.width, desired.height);
+    return true;
 }
 
 void Context::CreateImageViews() {
@@ -407,18 +573,52 @@ Frame Context::BeginFrame() {
     frame.frameIndex = m_currentFrame;
     VkCommandBuffer cmd = m_commandBuffers[frame.frameIndex];
 
+    // Deferred OUT_OF_DATE/SUBOPTIMAL recovery: the previous frame's acquire or present asked for
+    // a rebuild. Do it BEFORE touching the swap chain again, through the same core as Resize().
+    // (D3D12 has no out-of-date acquire; its equivalent is ResizeBuffers/WaitForGpu in
+    // Context::Resize. If the window is minimized the rebuild is refused and this frame is skipped.)
+    if (m_swapchainOutOfDate) {
+        if (!RecoverSwapChainFromOutOfDate(
+                "deferred OUT_OF_DATE/SUBOPTIMAL from the previous frame")) {
+            return frame; // cmd stays NULL: caller skips this frame
+        }
+    }
+
     // Wait on the fence of the previous frame in this slot; once it signals, its command buffer and semaphore are reusable
     VK_CHECK(vkWaitForFences(m_device, 1, &m_inFlightFences[frame.frameIndex], VK_TRUE, UINT64_MAX));
 
     uint32_t imageIndex = 0;
-    const VkResult acquire = vkAcquireNextImageKHR(m_device, m_swapchain, UINT64_MAX,
-                                                   m_imageAvailable[frame.frameIndex],
-                                                   VK_NULL_HANDLE, &imageIndex);
+    VkResult acquire = vkAcquireNextImageKHR(m_device, m_swapchain, UINT64_MAX,
+                                             m_imageAvailable[frame.frameIndex],
+                                             VK_NULL_HANDLE, &imageIndex);
+    // VK_ERROR_OUT_OF_DATE_KHR: NO image was acquired (DXGI has no such acquire code; its nearest
+    // analogue is Present/Resize reporting a stale swap chain). Rebuild immediately through the
+    // same Resize/RebuildSwapChain path for the current window size and retry the acquire on the
+    // new swap chain. Bounded by kOutOfDateRetryLimit so a broken or minimized surface can never
+    // spin forever; if it is still out of date afterwards the frame is skipped (cmd NULL).
+    for (uint32_t attempt = 0;
+         acquire == VK_ERROR_OUT_OF_DATE_KHR && attempt < kOutOfDateRetryLimit; ++attempt) {
+        if (!RecoverSwapChainFromOutOfDate(
+                "vkAcquireNextImageKHR returned VK_ERROR_OUT_OF_DATE_KHR")) {
+            return frame; // cmd stays NULL: minimized, caller skips this frame
+        }
+        imageIndex = 0;
+        acquire = vkAcquireNextImageKHR(m_device, m_swapchain, UINT64_MAX,
+                                        m_imageAvailable[frame.frameIndex], VK_NULL_HANDLE,
+                                        &imageIndex);
+    }
     if (acquire == VK_ERROR_OUT_OF_DATE_KHR) {
-        return frame; // cmd stays NULL so the caller skips this frame; should not happen with a fixed-size window
+        return frame; // still out of date after bounded retries: skip this frame (cmd stays NULL)
     }
     if (acquire != VK_SUCCESS && acquire != VK_SUBOPTIMAL_KHR) {
         Check(acquire, "vkAcquireNextImageKHR");
+    }
+    if (acquire == VK_SUBOPTIMAL_KHR) {
+        // The image is usable, but the swap chain no longer matches the surface. Present this
+        // frame normally, then rebuild through the same Resize/RebuildSwapChain path at the start
+        // of the next BeginFrame (rebuilding here would invalidate the just-acquired image).
+        LOG_INFO("[resize] vkAcquireNextImageKHR returned VK_SUBOPTIMAL_KHR -> rebuild via the same Resize/RebuildSwapChain path on the next frame");
+        m_swapchainOutOfDate = true;
     }
 
     // The same image may still be in use by an earlier frame; wait for it
@@ -565,6 +765,43 @@ bool Context::CaptureBackBuffer(std::vector<std::uint8_t>& rgba, std::uint32_t& 
     return true;
 }
 
+void Context::DestroyCaptureResources() {
+    // Idempotent: Safe to call when nothing was ever captured (all handles are VK_NULL_HANDLE).
+    if (m_device != VK_NULL_HANDLE) {
+        // The copy command buffer belongs to m_commandPool, so free it while the pool is alive.
+        if (m_captureCmd) {
+            vkFreeCommandBuffers(m_device, m_commandPool, 1, &m_captureCmd);
+            m_captureCmd = VK_NULL_HANDLE;
+        }
+        if (m_captureBuffer) {
+            vkDestroyBuffer(m_device, m_captureBuffer, nullptr);
+            m_captureBuffer = VK_NULL_HANDLE;
+        }
+        if (m_captureMemory) {
+            vkFreeMemory(m_device, m_captureMemory, nullptr);
+            m_captureMemory = VK_NULL_HANDLE;
+        }
+        if (m_captureStart) {
+            vkDestroySemaphore(m_device, m_captureStart, nullptr);
+            m_captureStart = VK_NULL_HANDLE;
+        }
+        for (VkSemaphore semaphore : m_captureDone) {
+            if (semaphore) vkDestroySemaphore(m_device, semaphore, nullptr);
+        }
+        if (m_captureFence) {
+            vkDestroyFence(m_device, m_captureFence, nullptr);
+            m_captureFence = VK_NULL_HANDLE;
+        }
+    }
+    m_captureDone.clear();
+    m_captureBufferSize = 0;
+    m_captureWidth = 0;
+    m_captureHeight = 0;
+    m_capturedRgba.clear();
+    m_hasCapture = false;
+    m_captureRequested = false;
+}
+
 void Context::EndFrame(const Frame& frame) {
     if (m_captureRequested) {
         EnsureCaptureResources();
@@ -618,8 +855,16 @@ void Context::EndFrame(const Frame& frame) {
     present.pImageIndices = &frame.imageIndex;
 
     const VkResult presentResult = vkQueuePresentKHR(m_presentQueue, &present);
-    if (presentResult != VK_SUCCESS && presentResult != VK_SUBOPTIMAL_KHR &&
-        presentResult != VK_ERROR_OUT_OF_DATE_KHR) {
+    if (presentResult == VK_ERROR_OUT_OF_DATE_KHR || presentResult == VK_SUBOPTIMAL_KHR) {
+        // Neither is fatal: the frame was handed to the presentation engine, but the swap chain
+        // is stale (D3D12 counterpart: a failed Present / ResizeBuffers returning
+        // DXGI_ERROR_INVALID_CALL, except here it is expected and recoverable). Schedule a rebuild
+        // through the same Resize/RebuildSwapChain path at the start of the next BeginFrame.
+        LOG_INFO("[resize] vkQueuePresentKHR returned %s -> rebuild via the same Resize/RebuildSwapChain path on the next frame",
+                 presentResult == VK_ERROR_OUT_OF_DATE_KHR ? "VK_ERROR_OUT_OF_DATE_KHR"
+                                                           : "VK_SUBOPTIMAL_KHR");
+        m_swapchainOutOfDate = true;
+    } else if (presentResult != VK_SUCCESS) {
         Check(presentResult, "vkQueuePresentKHR");
     }
 
@@ -681,26 +926,9 @@ void Context::Shutdown() {
         for (VkSemaphore semaphore : m_renderFinished) {
             if (semaphore) vkDestroySemaphore(m_device, semaphore, nullptr);
         }
-        // Capture resources: the command buffer belongs to m_commandPool, so free it before the pool is destroyed.
-        if (m_captureCmd) {
-            vkFreeCommandBuffers(m_device, m_commandPool, 1, &m_captureCmd);
-            m_captureCmd = VK_NULL_HANDLE;
-        }
-        if (m_captureBuffer) vkDestroyBuffer(m_device, m_captureBuffer, nullptr);
-        if (m_captureMemory) vkFreeMemory(m_device, m_captureMemory, nullptr);
-        if (m_captureStart) vkDestroySemaphore(m_device, m_captureStart, nullptr);
-        for (VkSemaphore semaphore : m_captureDone) {
-            if (semaphore) vkDestroySemaphore(m_device, semaphore, nullptr);
-        }
-        if (m_captureFence) vkDestroyFence(m_device, m_captureFence, nullptr);
-        m_captureBuffer = VK_NULL_HANDLE;
-        m_captureMemory = VK_NULL_HANDLE;
-        m_captureStart = VK_NULL_HANDLE;
-        m_captureDone.clear();
-        m_captureFence = VK_NULL_HANDLE;
-        m_capturedRgba.clear();
-        m_hasCapture = false;
-        m_captureRequested = false;
+        // Capture resources: the copy command buffer belongs to m_commandPool, so every capture
+        // object is released before the pool itself is destroyed (same helper the resize rebuild uses).
+        DestroyCaptureResources();
         if (m_commandPool) vkDestroyCommandPool(m_device, m_commandPool, nullptr);
         for (VkFramebuffer fb : m_framebuffers) vkDestroyFramebuffer(m_device, fb, nullptr);
         if (m_renderPass) vkDestroyRenderPass(m_device, m_renderPass, nullptr);
@@ -729,6 +957,9 @@ void Context::Shutdown() {
     m_swapchainImages.clear();
     m_framebuffers.clear();
     m_imagesInFlight.clear();
+    m_swapchainOutOfDate = false;
+    m_swapchainWindowWidth = 0;
+    m_swapchainWindowHeight = 0;
     // The "Vulkan resources released" line is printed by common/DemoRunner.h right after this
     // function returns, so D3D12 and Vulkan produce the same startup -> "Rendered ... in total" ->
     // "<Backend> resources released" ending sequence.

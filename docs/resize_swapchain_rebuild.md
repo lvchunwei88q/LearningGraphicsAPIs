@@ -5,15 +5,15 @@ window (or run the scripted `--resize-test`) and the cube stays centred and undi
 size: the swap-chain back buffers, RTVs, depth buffer/DSV, viewport, scissor and projection aspect
 follow the new client size, while the PSO, root signature, vertex/index buffers and shaders are
 created once and never rebuilt.
-Targets: `d3d12_resize_swapchain_rebuild`, `vulkan_resize_swapchain_rebuild` (Vulkan target is a
-placeholder until the Vulkan pass lands) — HLSL: `shaders/depth_test.hlsl` (reused unchanged, not
-copied) — Sources: `source/resize_swapchain_rebuild/d3d12/`,
-`source/resize_swapchain_rebuild/vulkan/` (pending), shared resize hooks in `source/common/`.
+Targets: `d3d12_resize_swapchain_rebuild`, `vulkan_resize_swapchain_rebuild` — HLSL:
+`shaders/depth_test.hlsl` (reused unchanged, not copied) — Sources:
+`source/resize_swapchain_rebuild/d3d12/`, `source/resize_swapchain_rebuild/vulkan/`, shared
+resize hooks in `source/common/`.
 
-> **Status:** D3D12 is implemented and verified; the Vulkan side is still a placeholder target.
-> The [Vulkan comparison](#vulkan-comparison-pending-vulkan-implementation) is written from the
-> agreed contract and is explicitly **not verified yet** — it must be re-checked and corrected when
-> the Vulkan side lands.
+> **Status:** D3D12 and Vulkan are both implemented and verified. The
+> [Vulkan section](#vulkan-implementation-and-comparison) documents the Vulkan rebuild path
+> (`VkContext::Resize` / `RebuildSwapChain`), the Win32 surface constraint found while testing and
+> the measured Vulkan numbers.
 
 ## Overview
 
@@ -40,6 +40,9 @@ The answer is not "rebuild everything". It is a short, explicit list:
 The second half is the part beginners get wrong: recreating size-independent objects (especially a
 graphics PSO) on every resize is a common performance accident. The PSO is compiled once at startup
 and keeps working after `ResizeBuffers`; only the things that actually own pixels are recreated.
+The Vulkan side follows the same rule with different object names (`VkRenderPass` / `VkPipeline` /
+pipeline layout / vertex and index buffers kept; swap chain, image views, framebuffers, depth
+image and per-image semaphores rebuilt) — see the Vulkan table below.
 
 The scene is deliberately the `depth_test` cube — the lesson is the rebuild lifecycle, not a new
 rendering feature. `shaders/depth_test.hlsl` is reused unchanged through `REUSE_SHADER_SET depth_test`
@@ -58,6 +61,9 @@ multicolored cube as `depth_test`. Dragging the window border stretches the last
 while the mouse is held (no swap-chain rebuild during the drag); when the border is released, the
 next frame is rendered at the new size and the cube is centred without stretching. Maximizing,
 restoring and minimizing/restoring also end with a correctly sized frame.
+
+The Vulkan executable (`.\out\vega\debug\bin\vulkan_resize_swapchain_rebuild.exe`) behaves the same
+from the user's point of view: resizable 1280x720 window, same cube, same `--resize-test` script.
 
 The automated script `--resize-test` steps through four sizes, 10 frames each, without touching the
 mouse:
@@ -83,6 +89,12 @@ and writes a PPM file. The log proves that the sizes really changed, for example
 [resize-test] finished: 4 sizes x 10 frames verified, result=PASS
 [INFO] Rendered 40 frames in total
 ```
+
+On Vulkan the same script logs the shared `[window] resize committed: 960x540 -> pending swap chain
+rebuild` line, then `Swap chain: 960x540, 3 images`,
+`[resize] swap chain rebuilt: 960x540 (3 images, oldSwapchain handover), image views + framebuffers recreated; render pass, pipelines, pipeline layout and command buffers kept (size-independent)`
+and the same `[resize-test] stage ...` lines (measured numbers in the Vulkan verification table
+below).
 
 The scene itself never changes: `world = Multiply(RotateY(angle), RotateX(angle * 0.6f))`, the same
 `LookAt({2.6f, 2.0f, 3.4f}, ...)`, the same `Perspective(0.9f, aspect, 0.1f, 100.0f)` — except that
@@ -190,15 +202,18 @@ script never bypasses the rebuild path.
 
 ### Zero-size requests are guarded three times
 
-A minimized window must never reach `ResizeBuffers` with a 0 width or height. The guards are layered:
+A minimized window must never reach `ResizeBuffers` (D3D12) or `vkCreateSwapchainKHR` (Vulkan) with
+a 0 width or height. The guards are layered:
 
 1. `Window::HandleNativeMessage` treats `SIZE_MINIMIZED` as "record 0, log, do not commit".
-2. `ResizeSwapchainDemo::Resize(context, width, height)` checks `width <= 0 || height <= 0`, stores
-   `m_pendingWidth`/`m_pendingHeight`, logs
+2. `ResizeSwapchainDemo::Resize(context, width, height)` (both backends) checks
+   `width <= 0 || height <= 0`, stores `m_pendingWidth`/`m_pendingHeight`, logs
    `[resize] request %dx%d (minimized/zero size): deferred, keeping swap chain %ux%u and depth %ux%u`
    and returns without touching anything.
-3. `d3d12::Context::Resize(width, height)` independently checks `width == 0 || height == 0` and
-   returns `false` after logging the `[resize] zero-size request ...` message.
+3. `d3d12::Context::Resize(width, height)` and `vk::Context::Resize(width, height)` independently
+   check `width == 0 || height == 0` and return `false` after logging the `[resize] zero-size
+   request ...` message — on Vulkan **before** `vkDeviceWaitIdle`, so a minimized window never
+   stalls on the GPU.
 
 When a valid size arrives later (restore), the normal path commits it and rebuilds once.
 
@@ -219,6 +234,17 @@ release the RTV heap and back buffers and call `ResizeBuffers`. The demo release
 buffer and DSV in `RebuildDepthTarget` **after** `context.Resize()` returns, so the same
 GPU-idle guarantee covers the depth resources too.
 
+Vulkan has the same rule with different API names. `vk::Context::RebuildSwapChain` calls
+`WaitIdle()` (`vkDeviceWaitIdle`) before `DestroyCaptureResources()` and before anything is
+released; `demo.Resize` calls `context.WaitIdle()` and releases its own framebuffers, depth
+image/view and color views **before** `context.Resize()`, because the demo objects wrap the old
+swap chain images and a `VkImageView` must not outlive the `VkSwapchainKHR` it was created from.
+Inside `RebuildSwapChain` the order is: wait idle -> create the new swap chain with
+`oldSwapchain` handover -> destroy the old framebuffers/image views/per-image semaphores ->
+`vkDestroySwapchainKHR(oldSwapchain)` -> adopt the new chain and recreate views/framebuffers. The old
+swap chain (and everything wrapping it) is never released before `vkCreateSwapchainKHR` has
+succeeded.
+
 ### Why only changing the viewport is wrong
 
 The viewport is one of the things that follows the new size, but it is not the pixel storage.
@@ -233,7 +259,11 @@ and depth buffer at 1280x720:
   colour target.
 
 `ResizeBuffers` is what actually reallocates the back-buffer pixel storage; the viewport, RTVs,
-depth buffer/DSV and projection are all rebuilt around that new storage.
+depth buffer/DSV and projection are all rebuilt around that new storage. On Vulkan the same is true
+with `vkCreateSwapchainKHR` as the pixel-storage step: a stale 1280x720 viewport/scissor outside the
+new render area trips validation, a `VkImage` depth attachment created at 1280x720 cannot be
+attached to 960x540 framebuffers, and `vkCmdBeginRenderPass`'s `renderArea.extent` and the
+framebuffer's `width/height` must both equal `context.Extent()`.
 
 ### The `--resize-test` state machine
 
@@ -243,16 +273,17 @@ In `DemoRunner`, after `demo.Init(context)`, a `requires` hook calls
 After each `DrawFrame`, `demo.IsFinished()` can end the loop early; at exit, `demo.ExitOk()` can
 turn the process exit code non-zero.
 
-In `ResizeSwapchainDemo.h`:
+In both `ResizeSwapchainDemo.h` files (D3D12 and Vulkan):
 
 - `kResizeTestStageCount = 4`, `kResizeTestFramesPerStage = 10`,
   `kResizeTestSizes = {{1280, 720}, {960, 540}, {1600, 900}, {1280, 720}}`.
 - `StepResizeTest` increments `m_frameInStage`; on the 10th frame of each stage it calls
-  `context.RequestCapture()` **before** `RenderFrame`, so `Context::EndFrame` reads the back buffer
-  after the command list finishes and before `Present`. It then calls
-  `context.CancelCaptureRequest()` (one-shot capture) and runs `VerifyStage` + `AdvanceStage`.
+  `context.RequestCapture()` **before** `RenderFrame`, so `EndFrame` reads the back buffer after the
+  command list finishes and before present. It then calls `context.CancelCaptureRequest()` (one-shot
+  capture on both backends) and runs `VerifyStage` + `AdvanceStage`.
 - `VerifyStage` calls `context.CaptureBackBuffer(rgba, capturedW, capturedH)`, requires the captured
-  width/height to equal both the expected script size and `context.Width()/Height()`, and calls
+  width/height to equal both the expected script size and the context's current back-buffer size
+  (`context.Width()/Height()` on D3D12, `context.Extent()` on Vulkan), and calls
   `CountNonBackgroundPixels` (same `dr + dg + db > 24` criterion as `DemoRunner`'s self-test) to
   require `differing > 0`. It logs
   `[resize-test] stage %d/%d %dx%d: back buffer actual %ux%u, viewport %ux%u, self-test PASS: %zu pixels differ from clear color`
@@ -265,16 +296,17 @@ In `ResizeSwapchainDemo.h`:
 - PPM destination: `--resize-out-dir` if given; otherwise the parent directory of `--screenshot` if
   one was given; otherwise the current working directory. File name is
   `resize_<W>x<H>.ppm` (`P6\n<W> <H>\n255\n` header, RGB bytes converted from the captured RGBA).
+- Vulkan extra step inside `Resize`: when the requested size differs from the window's client size,
+  the demo calls `glfwSetWindowSize(window->Native(), width, height)` first (see the Win32 surface
+  constraint in the Vulkan section). On a manual drag the window size already matches, so this is a
+  no-op there.
 
-## Vulkan comparison (pending Vulkan implementation)
+## Vulkan implementation and comparison
 
-> **PENDING — to be re-verified after the Vulkan side lands. Nothing in this section is verified
-> yet.** The D3D12 side is implemented and tested; the Vulkan executable is currently a generated
-> placeholder (`vulkan_resize_swapchain_rebuild`). The text below is the agreed contract for the
-> Vulkan pass, not a report of a running Vulkan demo. Correct the API details and numbers here once
-> the real Vulkan sources and tests exist.
-
-The shared parts are already backend-neutral and are what the Vulkan demo plugs into:
+The Vulkan side is implemented in `source/resize_swapchain_rebuild/vulkan/ResizeSwapchainDemo.h` and
+the shared `source/common/vulkan/VkContext.{h,cpp}`. Every API detail and number in this section was
+measured on the build described under "Verification (Vulkan — measured)" below. The backend-neutral
+parts are shared unchanged:
 
 - `Window::Create(..., resizable=true)` handles `WM_ENTERSIZEMOVE` / `WM_SIZE` /
   `WM_EXITSIZEMOVE` / `SIZE_MINIMIZED` exactly as above and exposes `ConsumeResizeRequest`.
@@ -284,66 +316,119 @@ The shared parts are already backend-neutral and are what the Vulkan demo plugs 
   `PollEvents()` drains `window.ConsumeResizeRequest(w, h)` into `demo.Resize(context, w, h)`.
 - `demo.IsFinished()` ends the scripted test; `demo.ExitOk()` decides the exit code.
 
-What the Vulkan `Resize(context, width, height)` must do, following the same "rebuild only what owns
-pixels" rule:
+### What the Vulkan demo keeps vs rebuilds
 
-1. Zero-size / same-size requests: return early without touching the swap chain.
-2. Wait for the GPU to be idle (`vkDeviceWaitIdle`, or wait all in-flight fences) so no command
-   buffer or presentation operation still references the old swap-chain images.
-3. Destroy size-dependent objects: per-image `VkFramebuffer`s, swap-chain `VkImageView`s, the depth
-   `VkImage`/`VkImageView` (and its memory), and any object whose size is baked in.
-4. Create a new swap chain with `vkCreateSwapchainKHR` using the new extent
-   (`VkExtent2D{width, height}`) and surface capabilities; drain/retire the old `VkSwapchainKHR`.
-5. Fetch the new images with `vkGetSwapchainImagesKHR`, create new `VkImageView`s, recreate the
-   depth image/view and the framebuffers (and a render pass if its attachment size semantics depend
-   on the extent; with dynamic rendering there is no render-pass object to rebuild).
-6. Re-apply viewport/scissor to the new extent and compute the projection aspect from the new
-   width/height.
-7. Keep the size-independent objects: graphics pipeline (`VkPipeline`), pipeline layout, descriptor
-   set layouts/sets, `depth_test` shader modules (`depth_test.vs.spv` / `depth_test.ps.spv`,
-   `REUSE_SHADER_SET depth_test`), vertex/index `VkBuffer`s and the cube data.
+| Piece | Size-dependent? | On resize | Vulkan calls in this demo | Why |
+| --- | --- | --- | --- | --- |
+| Swap chain (`VkSwapchainKHR`) | **Must rebuild** | Recreated | `VkContext::RebuildSwapChain`: `vkDeviceWaitIdle` -> `vkCreateSwapchainKHR` with `imageExtent = {width, height}` and `oldSwapchain = old chain` (same surface/format/present mode FIFO, `usage = COLOR_ATTACHMENT \| TRANSFER_SRC`) -> destroy old wrappers -> `vkDestroySwapchainKHR(old)` -> `vkGetSwapchainImagesKHR` | Same role as `ResizeBuffers`. `oldSwapchain` handover lets the driver reuse presentation resources. `vkDeviceWaitIdle` is the `WaitForGpu()` counterpart; skipping it is the Vulkan form of `DXGI_ERROR_INVALID_CALL` / use-after-free. |
+| Context image views + framebuffers | **Must rebuild** | Recreated | `Context::CreateImageViews()` / `CreateFramebuffers()` after `FetchSwapChainImages()` | Views wrap the new images; a `VkFramebuffer` also stores width/height. Views must be destroyed before the `VkSwapchainKHR` they wrap. |
+| Per-image `m_renderFinished` semaphores + `m_imagesInFlight` | **Must rebuild** | Recreated | Destroyed in `RebuildSwapChain` after the new chain exists, re-created for the new `m_swapchainImages.size()` | "Render finished" semaphores are per swap chain image (presentation is async) and the new chain can report a different image count (3 images in every measured stage here). |
+| Capture staging resources | **Invalidated** | Dropped lazily | `Context::DestroyCaptureResources()`: frees `m_captureCmd`, staging buffer/memory, `m_captureStart`, `m_captureDone` (per image), `m_captureFence`, resets `m_captureWidth/Height`, `m_hasCapture`, `m_capturedRgba`, `m_captureRequested`; `EnsureCaptureResources()` reallocates for the new extent on the next captured frame | The staging buffer was sized for the old extent and `m_captureDone` had one semaphore per old image. `CancelCaptureRequest()` disarms a one-shot capture after the captured frame (same helper as D3D12). |
+| Demo swap chain color views | **Must rebuild** (demo) | Recreated | `CreateColorImageViews()`: `vkGetSwapchainImagesKHR(context.SwapChain())` + `vkCreateImageView` | The demo's depth-enabled render pass needs its own framebuffers; `VkContext`'s views/framebuffers are color-only. Released BEFORE `Context::Resize` destroys the old swap chain. |
+| Depth buffer (`D32_SFLOAT`) | **Must rebuild** (demo) | Recreated | `CreateDepthResources()`: `vkCreateImage` (`VK_FORMAT_D32_SFLOAT`, new extent, `VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT`) + device-local memory + `vkCreateImageView` (`VK_IMAGE_ASPECT_DEPTH_BIT`) | A `VkImage`'s extent is fixed at creation; a 1280x720 depth image cannot be attached to 960x540 framebuffers. D3D12 counterpart: `RebuildDepthTarget` + DSV. |
+| Demo framebuffers | **Must rebuild** (demo) | Recreated | `CreateFramebuffers()`: one `VkFramebuffer` per new image, attachments `{color view, depth view}`, `width/height = context.Extent()` | A `VkFramebuffer` embeds concrete attachment views AND the extent. |
+| Viewport / scissor | **Must rebuild** | Per frame | `vkCmdSetViewport` (negative height Y flip) / `vkCmdSetScissor` from `context.Extent()`; pipeline declares `VK_DYNAMIC_STATE_VIEWPORT` + `VK_DYNAMIC_STATE_SCISSOR` | Dynamic state sized to the current render target; a stale 1280x720 rectangle after shrinking trips validation (outside render area). |
+| Projection aspect | **Must rebuild** | Per frame | `aspect = extent.width / extent.height` -> `Perspective(0.9f, aspect, 0.1f, 100.0f)` | Keeps square pixel proportions at any window aspect. |
+| **`VkRenderPass`** | **Keep** | **Not rebuilt** | Created once in `CreateRenderPass()` (color = swap chain format, depth = `D32_SFLOAT`) | Encodes attachment formats, sample counts, load/store ops, layouts and subpass dependencies only — no pixel extent. Verified across all four scripted sizes with validation enabled. |
+| **`VkPipeline` / `VkPipelineLayout`** | **Keep** | **Not rebuilt** | Created once in `CreatePipeline()`; log `VkPipeline created once from depth_test shaders ...; it has no size dependency and is reused across resize rebuilds` | Shaders, vertex layout, raster/depth/blend state and formats; viewport/scissor are dynamic state, `mvp` is a 64-byte push constant. |
+| **Cube vertex/index buffers** | **Keep** | **Not rebuilt** | `CreateGeometryBuffers()` once; bound every frame | Model-space geometry; resizing changes the projection, not the mesh. |
+| **Command pool/buffers, `imageAvailable` semaphores, in-flight fences** | **Keep** | **Not rebuilt** | `m_commandBuffers[2]`, `m_imageAvailable[2]`, `m_inFlightFences[2]` survive every rebuild (all idle after `vkDeviceWaitIdle`; in-flight fences stay signaled for the next frames) | Per frame slot, not per swap chain image. |
+| **Shaders** (`depth_test.vs.spv` / `.ps.spv`) | **Keep** | **Not rebuilt** | `REUSE_SHADER_SET depth_test`; loaded once in `CreatePipeline()` | Same HLSL source as depth_test, no copy. |
 
-### Why a Vulkan render pass may depend on size while a D3D12 PSO does not
+### The rebuild order inside `vk::Context::Resize` / `RebuildSwapChain`
 
-On D3D12 the graphics PSO (`m_pipelineState`) stores shader bytecode, input layout, rasterizer,
-depth/blend state, sample count and the RTV/DSV **formats** only. The render-target and depth
-textures, their RTVs/DSVs and the viewport/scissor are separate objects or dynamic command-list
-state, so the same PSO survives `ResizeBuffers` unchanged — this is why the D3D12 side keeps the PSO
-and only rebuilds the size-bound resources.
+1. `vk::Context::Resize(width, height)` (public; called by `demo.Resize`):
+   - `width == 0 || height == 0` -> log `[resize] zero-size request %ux%u (minimized) -> skip swap chain rebuild; keeping %ux%u`, return `false`. This happens **before** `vkDeviceWaitIdle`: minimizing must not wait on the GPU or release anything.
+   - width/height equal to the current extent -> log `[resize] request %ux%u equals current size -> nothing to rebuild`, return `false`.
+   - otherwise -> `RebuildSwapChain(width, height)`.
+2. `vk::Context::RebuildSwapChain(width, height)` — the single rebuild core, also used by the OUT_OF_DATE/SUBOPTIMAL recovery path:
+   1. `WaitIdle()` (`vkDeviceWaitIdle`) — GPU idle before any old resource is touched.
+   2. `DestroyCaptureResources()` — drop staging resources sized for the old extent.
+   3. `CreateSwapChain(oldSwapchain, &requestedExtent)` — re-queries `vkGetPhysicalDeviceSurfaceCapabilitiesKHR` and surface formats, clamps the requested extent into `[minImageExtent, maxImageExtent]`, keeps the same preferred format (`B8G8R8A8_UNORM`), creates the new chain with `info.oldSwapchain = old chain`. **The new chain exists before anything old is destroyed.**
+   4. Release the old objects wrapping the old chain: context framebuffers, context image views, per-image `m_renderFinished` semaphores, `m_imagesInFlight.clear()` — after the new swap chain exists and before the old chain dies.
+   5. `vkDestroySwapchainKHR(oldSwapchain)`.
+   6. Adopt the new handle: `FetchSwapChainImages()` (`vkGetSwapchainImagesKHR`, log `Swap chain: %ux%u, %u images`), then `CreateImageViews()` and `CreateFramebuffers()`.
+   7. Re-create one `m_renderFinished` semaphore per new image and `m_imagesInFlight.assign(count, VK_NULL_HANDLE)`.
+   8. Log `[resize] swap chain rebuilt: %ux%u (%u images, oldSwapchain handover), image views + framebuffers recreated; render pass, pipelines, pipeline layout and command buffers kept (size-independent)` and return `true`.
+3. Back in `demo::ResizeSwapchainDemo::Resize(context, width, height)`:
+   - Follow the window: `glfwSetWindowSize(window->Native(), width, height)` when `window->Width()/Height()` differ from the requested size (see the Win32 surface constraint below).
+   - `context.WaitIdle()`, then `DestroySwapChainTargets()` (demo framebuffers, depth image/view/memory, demo color views) **before** `context.Resize()` destroys the old `VkSwapchainKHR`.
+   - `context.Resize(width, height)`; if it rebuilt, `CreateSwapChainTargets(context)` (fresh color views from the new swap chain images, fresh depth image at the new extent, fresh framebuffers). If it refused, the targets are recreated for the unchanged chain and the call returns.
+   - Checks `context.Extent()` equals the requested size (mismatch logs `[resize] size mismatch after rebuild: requested %dx%d, swap chain reports %ux%u` and marks the test failed), then logs `[resize] viewport/scissor updated to %ux%u, swap chain image views + depth target %ux%u + framebuffers recreated; VkRenderPass, VkPipeline, pipeline layout and vertex/index buffers kept (size-independent)`.
 
-On Vulkan, `VkPipeline` and `VkPipelineLayout` are likewise size-independent, but the classic
-`VkRenderPass` + `VkFramebuffer` pair is not purely a format/state object: a `VkFramebuffer`
-combines the render pass with concrete `VkImageView`s at a specific extent, and a `VkRenderPass`
-encodes attachment formats, sample counts, load/store ops and layouts plus subpass dependencies;
-if the implementation uses a render pass whose attachment size semantics, render-area-dependent
-feedback layout or attachment-recreation logic depends on the old extent, that render pass and all
-framebuffers must be recreated with the new extent. Using `VK_KHR_dynamic_rendering` removes the
-`VkRenderPass`/`VkFramebuffer` objects from the resize equation (the pipeline stays, attachment
-views and the render area are supplied at draw time), which matches the D3D12 model more closely.
-**This paragraph is part of the pending contract and must be checked against the real Vulkan
-implementation when it lands.**
+### Win32 surface constraint found during testing
 
-### D3D12 ↔ Vulkan mapping (contract — pending verification)
+The first `--resize-test` run failed with `requested 960x540, swap chain reports 1280x720`:
+on a Vulkan Win32 surface `vkGetPhysicalDeviceSurfaceCapabilitiesKHR` reports the window client area
+as the swap chain extent (`maxImageExtent == currentExtent`, 1280x720 for the GLFW window), so a
+requested extent different from the window is clamped/rejected. D3D12's
+`ResizeBuffers(0, 960, 540, ...)` has no such link — its back buffers may differ from the HWND.
+The fix is honest to the surface: when the requested size differs from the window client size, the
+demo calls `glfwSetWindowSize` first. On Windows `SetWindowPos` dispatches `WM_SIZE` synchronously,
+so `caps.currentExtent` already equals 960x540 when `vkCreateSwapchainKHR` runs; the shared `Window`
+subclass also commits that `WM_SIZE` (`[window] resize committed: 960x540 -> pending swap chain
+rebuild`), and the next frame's `ConsumeResizeRequest` calls `demo.Resize(960, 540)` again, which
+returns immediately because `context.Extent()` already equals the request (same-size no-op).
+Consequence: in `--resize-test` the scripted stages really resize the OS window on Vulkan.
 
-| Step | D3D12 (verified) | Vulkan (contract, pending verification) |
+### VK_ERROR_OUT_OF_DATE_KHR / VK_SUBOPTIMAL_KHR handling (implemented)
+
+`VkContext` keeps `m_swapchainOutOfDate` and one rebuild core (`RebuildSwapChain`), so the public
+`Resize()` and the recovery path are the same code:
+
+- `vkAcquireNextImageKHR` returns `VK_ERROR_OUT_OF_DATE_KHR`: no image was acquired. `BeginFrame`
+  calls `RecoverSwapChainFromOutOfDate(...)`, which rebuilds through `RebuildSwapChain` and retries
+  the acquire, bounded by `kOutOfDateRetryLimit = 3`; if it still fails the frame is skipped
+  (`Frame::cmd == VK_NULL_HANDLE`). A minimized window refuses the rebuild and skips the frame.
+- `vkAcquireNextImageKHR` returns `VK_SUBOPTIMAL_KHR`: the acquired image is used for this frame;
+  the flag is set and the next `BeginFrame` rebuilds before acquiring.
+- `vkQueuePresentKHR` returns `VK_ERROR_OUT_OF_DATE_KHR` or `VK_SUBOPTIMAL_KHR`: neither is fatal
+  (the frame was presented); the flag is set and the next `BeginFrame` rebuilds.
+- Recovery target extent: the window client size if it changed since the swap chain was created
+  (`m_swapchainWindowWidth/Height`), otherwise the current extent — rebuilding at the same size is
+  allowed on this path because DPI/monitor/driver events can invalidate a swap chain without a size
+  change.
+- D3D12 correspondence: DXGI has no "out-of-date acquire" result; the nearest analogues are a
+  failed `Present` (`DXGI_ERROR_DEVICE_REMOVED/RESET`) and `ResizeBuffers` failing with
+  `DXGI_ERROR_INVALID_CALL`. Normal resizing stays explicit on both backends:
+  `Window` -> `DemoRunner` -> `demo.Resize`.
+- Measured: during `--resize-test` (real window resized) none of these branches fired — every
+  `vkQueuePresentKHR` returned `VK_SUCCESS` and the 4 stages needed exactly the 3 explicit rebuilds.
+
+### Why the Vulkan render pass is NOT rebuilt (and what is)
+
+`VkRenderPass` here only encodes attachment formats, sample counts, load/store ops, layouts and
+subpass dependencies — none of it depends on the pixel extent. It is created once in
+`CreateRenderPass()` and reused across all four sizes (validation layer stayed silent). What *is*
+size-dependent on Vulkan is the `VkFramebuffer` (it binds concrete `VkImageView`s and stores
+`width`/`height`) and the attachment `VkImage` (the depth extent is fixed at creation). Using
+`VK_KHR_dynamic_rendering` would remove `VkRenderPass`/`VkFramebuffer` from the resize equation, but
+it is not required to keep a render pass alive across resize. `VkPipeline` is likewise
+size-independent because viewport/scissor are `VK_DYNAMIC_STATE_*` and the projection is a push
+constant — exactly like the D3D12 PSO.
+
+### D3D12 ↔ Vulkan mapping (both implemented and measured)
+
+| Step | D3D12 (verified) | Vulkan (implemented, measured) |
 | --- | --- | --- |
-| Resize trigger | Win32 subclass `WM_ENTERSIZEMOVE` / `WM_SIZE` / `WM_EXITSIZEMOVE` → `ConsumeResizeRequest` → `demo.Resize` | Same shared `Window`/`DemoRunner` hook; `GLFW_RESIZABLE` window surface must be created with `VK_KHR_surface` + `VK_KHR_win32_surface`; framebuffer-size changes arrive through the same shared `ConsumeResizeRequest` |
-| Wait for GPU | `WaitForGpu()` (fence waits for all in-flight command lists) | `vkDeviceWaitIdle(device)` or waiting all in-flight `VkFence`s / submitting to an idle queue |
-| Swap-chain pixel storage | `IDXGISwapChain::ResizeBuffers(0, width, height, DXGI_FORMAT_UNKNOWN, 0)` | `vkCreateSwapchainKHR` with `VkSwapchainCreateInfoKHR.imageExtent = {width, height}` (after `vkDeviceWaitIdle`); old swap chain retired/destroyed after the new one is created and no images are acquired from it |
-| Back-buffer views | `GetBuffer(i, ...)` + `CreateRenderTargetView` on a recreated RTV heap | `vkGetSwapchainImagesKHR` + `vkCreateImageView` (2D, `VK_IMAGE_ASPECT_COLOR_BIT`, swap-chain format) for each image |
-| Depth buffer | Recreate `D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL` `D32_FLOAT` texture at the new width/height; recreate DSV heap/descriptor | Recreate a `VkImage` (depth format, `VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT`, new `VkExtent2D`) + allocate/bind memory + `vkCreateImageView`; transition to depth-attachment layout as required by the render pass |
-| Render targets bound per frame | No framebuffer object; `OMSetRenderTargets(1, &rtv, FALSE, &dsv)` each frame | `VkFramebuffer` per swap-chain image referencing the new color `VkImageView` and depth `VkImageView`; recreate all framebuffers after new views |
-| Render pass / pipeline state | PSO (`CreateGraphicsPipelineState`) is size-independent and kept | `VkPipeline` and `VkPipelineLayout` are size-independent and kept; `VkRenderPass` may embed attachment size semantics — recreate it only if the existing one depends on the old extent (or use `VK_KHR_dynamic_rendering` so no render pass needs recreating) |
-| Viewport / scissor / projection | `RSSetViewports` / `RSSetScissorRects` from `context.Width()/Height()`; `Perspective(0.9f, width / height, ...)` | `vkCmdSetViewport` / `vkCmdSetScissor` from the new `VkExtent2D` each frame; same projection aspect formula |
-| Size-independent geometry and shaders | Cube VB/IB and root signature kept; `depth_test.vs.cso` / `depth_test.ps.cso` loaded once | Cube `VkBuffer`s (vertex/index) and descriptor sets kept; `depth_test.vs.spv` / `depth_test.ps.spv` created once from the shared HLSL |
-| Out-of-date handling | `ResizeBuffers` failure returns `HRESULT` (e.g. `DXGI_ERROR_INVALID_CALL` if back-buffer references remain); `Present` can return device-removed/reset errors; this demo checks `ResizeBuffers` failure with `HR(hr)` and throws | Check `VK_ERROR_OUT_OF_DATE_KHR` / `VK_SUBOPTIMAL_KHR` from `vkAcquireNextImageKHR` and `vkQueuePresentKHR` and rebuild the swap chain; recreate on suboptimal if the extent changed |
-| Back-buffer capture for self-test | `Context::CaptureBackBuffer`: barrier back buffer to `COPY_SOURCE`, `CopyTextureRegion` into a readback buffer, map; footprint sized per capture | Copy the swap-chain image to a host-visible staging `VkBuffer` (`vkCmdCopyImageToBuffer`, needs `VK_IMAGE_USAGE_TRANSFER_SRC_BIT` on the swap-chain images) or render into an offscreen copyable image first; check the swap-chain image usage flags in `VkContext.cpp` — if `VK_IMAGE_USAGE_TRANSFER_DST_BIT` is missing, do not assume a resolve/copy into a swap-chain image works; coordinate any `VkContext` change with the manager |
-| Scripted `--resize-test` | 4 stages x 10 frames: `{1280x720, 960x540, 1600x900, 1280x720}`; one-shot capture on the 10th frame; PPM `resize_<W>x<H>.ppm` | Same four sizes and 10 frames per stage; call the same `Resize()` method between stages; verify back-buffer dimensions and non-background pixels; log `[resize-test] finished: 4 sizes x 10 frames verified, result=PASS` |
+| Resize trigger | Win32 subclass `WM_ENTERSIZEMOVE` / `WM_SIZE` / `WM_EXITSIZEMOVE` -> `ConsumeResizeRequest` -> `demo.Resize` | Same shared `Window`/`DemoRunner` hook; `VK_KHR_surface` + `VK_KHR_win32_surface`; resizing the OS window emits the same `WM_SIZE` commit (scripted stages call `glfwSetWindowSize` first) |
+| Wait for GPU | `WaitForGpu()` (fence waits for all in-flight command lists) | `vkDeviceWaitIdle` via `Context::WaitIdle()` in `RebuildSwapChain`, and in `demo.Resize` before releasing demo views/framebuffers/depth |
+| Swap-chain pixel storage | `IDXGISwapChain::ResizeBuffers(0, width, height, DXGI_FORMAT_UNKNOWN, 0)` | `vkCreateSwapchainKHR` with `imageExtent = {width, height}` and `oldSwapchain = old chain`, then `vkDestroySwapchainKHR(oldSwapchain)`; extent clamped to `[minImageExtent, maxImageExtent]`; on Win32 the caps tie it to the window, so the demo resizes the window first |
+| Back-buffer views | `GetBuffer(i, ...)` + `CreateRenderTargetView` on a recreated RTV heap | `vkGetSwapchainImagesKHR` + `vkCreateImageView` (2D, `VK_IMAGE_ASPECT_COLOR_BIT`, swap-chain format) for the context, plus the demo's own second set for its depth-enabled pass |
+| Depth buffer | Recreate `D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL` `D32_FLOAT` texture at the new width/height; recreate DSV heap/descriptor | `CreateDepthResources()`: new `VkImage` (`VK_FORMAT_D32_SFLOAT`, `VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT`, new `VkExtent2D`) + device-local memory + `vkCreateImageView` (`VK_IMAGE_ASPECT_DEPTH_BIT`); the render pass's `UNDEFINED -> DEPTH_STENCIL_ATTACHMENT_OPTIMAL` transition handles layout |
+| Render targets bound per frame | No framebuffer object; `OMSetRenderTargets(1, &rtv, FALSE, &dsv)` each frame | Demo `VkFramebuffer` per image referencing the new color `VkImageView` and depth `VkImageView`; bound through `vkCmdBeginRenderPass` |
+| Render pass / pipeline state | PSO (`CreateGraphicsPipelineState`) is size-independent and kept | `VkRenderPass`, `VkPipeline`, `VkPipelineLayout` are all size-independent and kept (formats/state only; dynamic viewport/scissor) |
+| Viewport / scissor / projection | `RSSetViewports` / `RSSetScissorRects` from `context.Width()/Height()`; `Perspective(0.9f, width / height, ...)` | `vkCmdSetViewport` (negative height Y flip) / `vkCmdSetScissor` from `context.Extent()` each frame; same projection aspect formula |
+| Size-independent geometry and shaders | Cube VB/IB and root signature kept; `depth_test.vs.cso` / `depth_test.ps.cso` loaded once | Cube vertex/index `VkBuffer`s kept; `depth_test.vs.spv` / `depth_test.ps.spv` loaded once from the shared HLSL (`REUSE_SHADER_SET depth_test`) |
+| Out-of-date handling | `ResizeBuffers` failure returns `HRESULT` (e.g. `DXGI_ERROR_INVALID_CALL` if back-buffer references remain); `Present` can return device-removed/reset; this demo checks with `HR(hr)` and throws | `VK_ERROR_OUT_OF_DATE_KHR` / `VK_SUBOPTIMAL_KHR` from acquire/present: `m_swapchainOutOfDate` + rebuild through the same `RebuildSwapChain` core (immediate bounded retry for acquire OUT_OF_DATE, next-frame rebuild for SUBOPTIMAL/present); never fatal |
+| Back-buffer capture for self-test | `Context::CaptureBackBuffer`: barrier to `COPY_SOURCE`, `CopyTextureRegion` into a readback buffer, map | `VkContext` staging `VkBuffer` + `vkCmdCopyImageToBuffer` in a separate command buffer before present; swap-chain `imageUsage` already includes `VK_IMAGE_USAGE_TRANSFER_SRC_BIT`; `CancelCaptureRequest()` disarms after the captured frame; `DestroyCaptureResources()` drops the staging state on resize |
+| Scripted `--resize-test` | 4 stages x 10 frames: `{1280x720, 960x540, 1600x900, 1280x720}`; one-shot capture on the 10th frame; PPM `resize_<W>x<H>.ppm` | Same four sizes, 10 frames per stage, same `Resize()` method between stages, same `VerifyStage`/`WriteStagePpm`; `VerifyStage` compares the captured size with the expected size and `context.Extent()`; logs `[resize-test] finished: 4 sizes x 10 frames verified, result=PASS` |
 
 The functional gate (`scripts/verify.ps1`) does not compare these two backends pixel by pixel while
 the windows are mid-resize: it runs `--resize-test` on each available target and requires exit code
-0, zero `[ERROR]` lines and at least three resize records per target. Until the Vulkan target is
-implemented, the Vulkan placeholder cannot satisfy that check.
+0, zero `[ERROR]` lines and at least three resize records per target. Both
+`d3d12_resize_swapchain_rebuild` and `vulkan_resize_swapchain_rebuild` pass that check on this
+build (see the measured tables below).
 
 ## Code map + run & verify
 
@@ -358,7 +443,10 @@ implemented, the Vulkan placeholder cannot satisfy that check.
 | `source/resize_swapchain_rebuild/d3d12/main.cpp` | Thin entry point: `common::RunDemo<d3d12::Context, demo::ResizeSwapchainDemo>(argc, argv, "D3D12 Resize Swap Chain Rebuild")`. |
 | `source/resize_swapchain_rebuild/d3d12/ResizeSwapchainResources.h` | One-time size-independent setup: root signature (b0 16 DWORDs), cube `VertexPC` VB/IB, PSO from shared `depth_test.vs.cso` / `depth_test.ps.cso`, command list; `RebuildDepthTarget(device, width, height)` for the size-dependent `D32_FLOAT` depth buffer + DSV. |
 | `source/resize_swapchain_rebuild/d3d12/ResizeSwapchainDemo.h` | `kResizableWindow = true`; `kResizeTestStageCount` / `kResizeTestFramesPerStage` / `kResizeTestSizes`; `ConfigureResizeTest`; the single `Resize(context, width, height)` entry point; `RenderFrame`; `StepResizeTest` / `VerifyStage` / `CountNonBackgroundPixels` / `WriteStagePpm` / `AdvanceStage`; `IsFinished` / `ExitOk`. |
-| `CMakeLists.txt` | `add_graphics_demo(resize_swapchain_rebuild ...)` with `REUSE_SHADER_SET depth_test`; D3D12 sources plus `VULKAN_SOURCES ${RESIZE_SWAPCHAIN_VULKAN_SOURCES}`. If `source/resize_swapchain_rebuild/vulkan/main.cpp` does not exist yet, CMake generates `resize_swapchain_rebuild_vulkan_placeholder.cpp` in the build tree only (never committed); once that file exists, a reconfigure globs the Vulkan sources. |
+| `source/common/vulkan/VkContext.h`, `source/common/vulkan/VkContext.cpp` | `Context::Resize(width, height)` (zero-size/same-size guards return `false` BEFORE `vkDeviceWaitIdle`), `RebuildSwapChain` (single rebuild core shared with the out-of-date path), `RecoverSwapChainFromOutOfDate`, `CreateSwapChain(oldSwapchain, requestedExtent)` + `FetchSwapChainImages`, `CreateImageViews` / `CreateFramebuffers` / per-image `renderFinished` semaphores, `DestroyCaptureResources`, `CancelCaptureRequest()`, `Window()` accessor, `m_swapchainOutOfDate` deferred recovery. Keeps the render pass, command buffers, `imageAvailable` semaphores, in-flight fences and pipeline objects across a rebuild. |
+| `source/resize_swapchain_rebuild/vulkan/main.cpp` | Thin entry point: `common::RunDemo<vk::Context, demo::ResizeSwapchainDemo>(argc, argv, "Vulkan Resize Swap Chain Rebuild")`. |
+| `source/resize_swapchain_rebuild/vulkan/ResizeSwapchainDemo.h` | `kResizableWindow = true`; `kResizeTestStageCount` / `kResizeTestFramesPerStage` / `kResizeTestSizes`; `ConfigureResizeTest`; `CreateRenderPass` (swap chain format + `D32_SFLOAT`, created once); `CreateSwapChainTargets` / `DestroySwapChainTargets` (own color views, depth image/view/memory, framebuffers); `CreateGeometryBuffers` + `CreatePipeline` (once, `VK_DYNAMIC_STATE_VIEWPORT/SCISSOR`); `Resize(context, width, height)` (follows the window with `glfwSetWindowSize` if needed, `WaitIdle`, releases demo targets BEFORE `context.Resize`, recreates them after); `RenderFrame` sets dynamic viewport/scissor and projection aspect from `context.Extent()`; `StepResizeTest` / `VerifyStage` / `CountNonBackgroundPixels` / `WriteStagePpm` / `AdvanceStage`; `IsFinished` / `ExitOk`. |
+| `CMakeLists.txt` | `add_graphics_demo(resize_swapchain_rebuild ...)` with `REUSE_SHADER_SET depth_test`; D3D12 sources plus `VULKAN_SOURCES ${RESIZE_SWAPCHAIN_VULKAN_SOURCES}`. With `source/resize_swapchain_rebuild/vulkan/main.cpp` present, the `CONFIGURE_DEPENDS` glob picks up the real Vulkan sources; the generated `resize_swapchain_rebuild_vulkan_placeholder.cpp` (build tree only, never committed) remains a fallback for a missing directory. |
 | `shaders/depth_test.hlsl` | Reused unchanged; no `shaders/resize_swapchain_rebuild.hlsl` exists. |
 | `README.md`, `docs/learning-path.md` | Index row and status board entry for this demo. |
 
@@ -369,6 +457,9 @@ implemented, the Vulkan placeholder cannot satisfy that check.
 .\out\vega\debug\bin\d3d12_resize_swapchain_rebuild.exe --frames 120
 .\out\vega\debug\bin\d3d12_resize_swapchain_rebuild.exe --resize-test --resize-out-dir capture
 .\out\vega\debug\bin\d3d12_resize_swapchain_rebuild.exe --frames 30 --freeze-time 0.723 --screenshot capture\resize_frozen.ppm --self-test
+.\out\vega\debug\bin\vulkan_resize_swapchain_rebuild.exe --frames 120
+.\out\vega\debug\bin\vulkan_resize_swapchain_rebuild.exe --resize-test --resize-out-dir capture
+.\out\vega\debug\bin\vulkan_resize_swapchain_rebuild.exe --frames 30 --freeze-time 0.723 --screenshot capture\resize_frozen_vk.ppm --self-test
 ```
 
 Manual test: drag the window border (watch the log commit once on mouse release), maximize/restore
@@ -393,12 +484,34 @@ These numbers come from the D3D12 executable built on `master` at commit `e85549
 | Frozen frame (`--frames 30 --freeze-time 0.723 --screenshot ... --self-test`) | exit 0; `[ERROR]` 0; `[WARN]` 0; self-test PASS — **170120** pixels differ from clear color; 1280x720 PPM 2,764,816 bytes; SHA-256 `DE0748E749065E1673C37BD1F3C26F24F871EB394A7F6704A5314C33240E9121` (two runs identical); PNG visual check: cube centred, square proportion, no stretching; the 1600x900 stage PNG has the same undistorted cube |
 | `--resize-test` log invariant | each stage logs `back buffer actual` = expected size = `viewport`; `[resize] back buffers now` appears for 960x540, 1600x900 and 1280x720 |
 | Native `WM_*` path (manual Win32 message test) | `WM_ENTERSIZEMOVE` → `WM_SIZE(960, 540)` → `WM_EXITSIZEMOVE`: one `[window] resize committed: 960x540 -> pending swap chain rebuild`, one `[resize] back buffers now 960x540, viewport 960x540 ...`, exit 0, 0 `[ERROR]` / 0 `[WARN]`; `WM_SIZE(SIZE_MINIMIZED)` logs `[window] WM_SIZE SIZE_MINIMIZED -> keep current swap chain, defer resize` and performs no rebuild, then restore `WM_SIZE(960, 540)` rebuilds once, exit 0, 0 `[ERROR]` / 0 `[WARN]` |
-| Gate (`pwsh scripts/verify.ps1 -BuildTag vega`) | functional check: runs `--resize-test`, requires exit 0, zero `[ERROR]` lines and ≥ 3 resize records (`-MinResizeEvents 3`); the Vulkan placeholder target is expected to fail until the Vulkan implementation lands |
+| Gate (`pwsh scripts/verify.ps1 -BuildTag vega`) | functional check: runs `--resize-test`, requires exit 0, zero `[ERROR]` lines and ≥ 3 resize records (`-MinResizeEvents 3`); at commit `e855490` the Vulkan target was still the generated placeholder, so that run showed D3D12 PASS and the Vulkan functional check FAIL. After the Vulkan pass landed (Vulkan table below) the same gate reports PASS for both targets |
 
-Vulkan column: **pending** — the Vulkan sources do not exist yet; `vulkan_resize_swapchain_rebuild`
-is a placeholder that exits 0 immediately and writes no frames, so there are no Vulkan verification
-numbers to report. Do not copy the D3D12 numbers into a Vulkan column until the Vulkan side is
-implemented and measured.
+### Verification (Vulkan — measured)
+
+These numbers come from the Vulkan executable built on `master` at `5d5ccd2` plus the Vulkan pass
+described in this page, with `build.bat clean vega2` (95 Ninja steps, exit 0, 20 executables) and a
+later incremental `build.bat vega2` (exit 0). Machine: AMD Radeon(TM) 860M Graphics, Vulkan 1.4.349,
+`VK_LAYER_KHRONOS_validation` enabled (Debug build).
+
+| Check | Vulkan result |
+| --- | --- |
+| Build (`build.bat clean vega2`) | PASS — exit 0, 20 executables; `vulkan_resize_swapchain_rebuild.exe` is linked from the real sources (`source/resize_swapchain_rebuild/vulkan/main.cpp`), no placeholder |
+| `--frames 120` | exit 0; `[ERROR]` 0; `[WARN]` 1 (the whitelisted `vkCreateSwapchainKHR` MUTABLE_FORMAT false positive); ends with `[INFO] Rendered 120 frames in total` / `[INFO] Vulkan resources released` |
+| `--resize-test --resize-out-dir <dir>` | exit 0; `[ERROR]` 0; `[WARN]` 4 (initial create + 3 rebuilds, all the same whitelisted `vkCreateSwapchainKHR` false positive); `Rendered 40 frames in total`; 4/4 stages PASS; 3 `[resize] swap chain rebuilt: ...` logs (960x540, 1600x900, 1280x720), each `3 images, oldSwapchain handover`; no `VK_SUBOPTIMAL_KHR` / `VK_ERROR_OUT_OF_DATE_KHR` recovery fired |
+| Stage 1/4 — 1280x720 | back buffer actual 1280x720, viewport 1280x720; self-test PASS — **164139** pixels differ from clear color; `resize_1280x720.ppm` 2,764,816 bytes |
+| Stage 2/4 — 960x540 | back buffer actual 960x540, viewport 960x540; self-test PASS — **92215** pixels differ from clear color; `resize_960x540.ppm` 1,555,215 bytes |
+| Stage 3/4 — 1600x900 | back buffer actual 1600x900, viewport 1600x900; self-test PASS — **253656** pixels differ from clear color; `resize_1600x900.ppm` 4,320,016 bytes |
+| Stage 4/4 — 1280x720 | back buffer actual 1280x720, viewport 1280x720; self-test PASS — **156916** pixels differ from clear color; `resize_1280x720.ppm` 2,764,816 bytes (same filename as stage 1; stage 4 overwrites it) |
+| Stage summary | `[resize-test] finished: 4 sizes x 10 frames verified, result=PASS` |
+| Frozen frame (`--frames 30 --freeze-time 0.723 --screenshot ... --self-test`) | exit 0; `[ERROR]` 0; `[WARN]` 1 (whitelist); self-test PASS — **170120** pixels differ from clear color; 1280x720 PPM 2,764,816 bytes; SHA-256 `DE0748E749065E1673C37BD1F3C26F24F871EB394A7F6704A5314C33240E9121` (two runs identical); **byte-identical to the D3D12 frozen PPM** (same SHA-256; `diff_ppm` tolerance 8: 0 differing pixels, maxDelta 0) |
+| `--resize-test` log invariant | each stage logs `back buffer actual` = expected size = `viewport` = reported swap chain extent; `[resize] swap chain rebuilt:` appears for 960x540, 1600x900 and 1280x720 |
+| Regression: existing 8 Vulkan demos (`--frames 120`) | all exit 0, `[ERROR]` 0, `[WARN]` 1 (the same whitelisted swap chain message), `Rendered 120 frames in total`: `vulkan_min_triangle`, `vulkan_resource_binding`, `vulkan_depth_test`, `vulkan_texture_sampling`, `vulkan_instancing`, `vulkan_render_to_texture`, `vulkan_compute_shader`, `vulkan_blending_msaa` — unchanged when `Resize()` / `CancelCaptureRequest()` are not called |
+| Gate (`pwsh -NoLogo -File scripts/verify.ps1 -BuildTag vega2`, includes a clean rebuild) | `vulkan_resize_swapchain_rebuild` target row **PASS** (exit 0, `[ERROR]` 0, resize records ≥ 3); functional resize check **PASS** for both backends (`out/vega2/debug/verify-logs/vulkan_resize_swapchain_rebuild.resize-test.log`). On that run the gate reported 20 targets: 19 PASS / 1 FAIL and 9 pixel pairs: 8 PASS / 1 FAIL; the only failing target/pair was `vulkan_compute_buffer_readback` (a different task, T28, whose Vulkan target was still a placeholder at the time of this run) |
+
+Stage pixel counts are not deterministic between runs because `time` is the real wall-clock: the
+same scripted run inside the gate gave 164249 / 92173 / 253879 / 158245 for stages 1-4 (same
+dimensions, same PASS). Only the frozen-time run (`--freeze-time 0.723`) is bit-reproducible, and it
+matches D3D12 exactly.
 
 The pixel counts differ between stages because the cube keeps rotating with `time`: the 960x540
 stage covers roughly a quarter of the 1280x720 stage's pixel count (518,400 vs 921,600 total
@@ -452,7 +565,10 @@ same dimensions. The frozen run (`--freeze-time 0.723`) fixes the phase and ther
   depth buffer/DSV and the capture readback footprint were created for the old extent. Fix:
   `RebuildDepthTarget` resets `m_dsvHeap` and `m_depthBuffer` and recreates both at the new size;
   `Context::Resize` drops `m_captureReadback`/footprint/captured data and resets the capture command
-  list/allocator so the next capture allocates for the new size.
+  list/allocator so the next capture allocates for the new size. Vulkan identically: the demo
+  recreates its depth `VkImage`/view at the new extent, and `DestroyCaptureResources()` frees the
+  staging buffer plus the per-image `captureDone` semaphores so `EnsureCaptureResources()`
+  reallocates for the new size.
 - **Assuming a resize resets the depth buffer state** — symptom: debug-layer state promotion/barrier
   confusion if you transition a fresh depth buffer from `DEPTH_WRITE` as if it were still in a copy
   state, or expect a transition from the old depth buffer. Cause: the new depth texture is created
@@ -464,11 +580,25 @@ same dimensions. The frozen run (`--freeze-time 0.723`) fixes the phase and ther
   stage 1. Cause: both stages write `resize_1280x720.ppm`; the later stage overwrites the earlier
   one. Fix: rely on the log for stage 1's dimensions/self-test count if you need both, or copy the
   file between stages when modifying the test to keep both images.
-- **Assuming Vulkan behaves like D3D12 here** — symptom: on Vulkan, `ResizeBuffers` does not exist,
-  and a swap-chain image may not be usable as a copy/resolve destination if its `usage` flags lack
-  `VK_IMAGE_USAGE_TRANSFER_DST_BIT`; the old `VkFramebuffer`s and image views are invalid after
-  recreating the swap chain, and a render pass may bake in attachment size semantics. Cause: Vulkan
-  swap chain, image views, framebuffers and depth attachments are separate objects; presentation can
-  return `VK_ERROR_OUT_OF_DATE_KHR` / `VK_SUBOPTIMAL_KHR`. Fix: `vkDeviceWaitIdle` before release,
-  recreate swap chain + views + framebuffers + depth image, keep pipelines/pipeline layout/vertex
-  buffers, and treat the Vulkan section above as unverified until the Vulkan side lands.
+- **Assuming Vulkan behaves like D3D12 here** — `ResizeBuffers` does not exist; the swap chain is
+  recreated with `vkCreateSwapchainKHR` + `oldSwapchain` handover and the old views/framebuffers/
+  per-image semaphores must be destroyed only after the new chain exists and before the old chain is
+  destroyed (a `VkImageView` must not outlive its `VkSwapchainKHR`). `VkFramebuffer` and the depth
+  `VkImage` are extent-bound and must be rebuilt; `VkRenderPass` is format-only and is kept (measured
+  — validation silent across all four sizes), and `VkPipeline` is kept because viewport/scissor are
+  dynamic state. Presentation can return `VK_ERROR_OUT_OF_DATE_KHR` / `VK_SUBOPTIMAL_KHR`; `VkContext`
+  swallows both through the same `RebuildSwapChain` core that `Resize()` uses (bounded acquire
+  retry, deferred rebuild at the next `BeginFrame`).
+- **Requesting a Vulkan swap chain extent the Win32 window does not have** — symptom:
+  `[resize] size mismatch after rebuild: requested 960x540, swap chain reports 1280x720`; the stage
+  fails with the old 1280x720 frame. Cause: on a Windows surface `caps.maxImageExtent ==
+  caps.currentExtent` (the window client area), so the requested extent is clamped back to the
+  window size. Fix: resize the real window first (`glfwSetWindowSize(window->Native(), width, height)`
+  before `context.Resize()`); `SetWindowPos` dispatches `WM_SIZE` synchronously, so the surface
+  extent already matches when `vkCreateSwapchainKHR` runs, and the pending `ConsumeResizeRequest`
+  becomes a same-size no-op on the next frame.
+- **Forgetting that per-image Vulkan semaphores follow the image count** — `m_renderFinished` (and
+  the capture `m_captureDone`) have one semaphore per swap chain image. The new chain may report a
+  different image count after a rebuild; destroy and re-create `m_renderFinished` sized to the new
+  `m_swapchainImages.size()` and reset `m_imagesInFlight`, or the next frames submit with semaphores
+  for images that no longer exist. Measured here: every stage reported 3 images.
