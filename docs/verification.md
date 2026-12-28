@@ -1,75 +1,54 @@
-# Regression verification
+# 回归验证
 
-One command answers "is this repository still healthy?":
+一条命令回答“这个仓库现在还是健康的吗？”：
 
 ```powershell
 pwsh scripts/verify.ps1
 ```
 
-Everything below is derived from that entry point. Paths are relative to the repository
-root, no path is hard coded in the script, and the exit code carries the verdict so the
-gate can run unattended (CI style, no prompts, no UI interaction).
+下文全部以这个入口为准。路径都相对于仓库根目录，脚本里不硬编码路径，退出码承载最终判定，因此门禁可以无人值守运行（CI 风格：无提示、无 UI 交互）。
 
-## What the gate does
+## 门禁做了什么
 
-1. **Build** - runs `build.bat clean` (`debug` by default, `release` with `-Config release`),
-   so the binaries under test come from the current sources and not from a stale build
-   tree. A failing build stops the gate with a non-zero exit code (see
-   [Build script contract](#build-script-contract-t7)); after a successful build the gate
-   also checks that every executable is newer than the moment the build started, so
-   "4/4 PASS on yesterday's binaries" cannot happen. The build is skipped with
-   `-SkipBuild` when you only want to re-run the checks.
-2. **Discover targets** - enumerates every `*.exe` in `out/<config>/bin`. Nothing is
-   hard coded: a demo that gets added to `CMakeLists.txt` is picked up by the next run
-   with no edit here.
-3. **Run headless** - each executable runs with `--frames 120`, so the demos exit by
-   themselves after a fixed number of frames; no human has to close a window. A demo
-   that hangs is killed after `-TimeoutSec` (default 120 s) and reported as `FAIL`.
-4. **Collect evidence** - per target it records the exit code and parses stdout into
-   `[INFO]` / `[WARN]` / `[ERROR]` records. Untagged lines (the indented continuation
-   that the Vulkan validation layer prints under its warning) belong to the record
-   above them, so a whitelist entry can match anywhere in the whole message.
-5. **Decide** - a target is `PASS` only when the exit code is `0`, there is no
-   `[ERROR]` record, every `[WARN]` record matches `scripts/known-warnings.txt`, **and**
-   the log contains the closing `[INFO] Rendered <N> frames in total` line for the
-   requested frame count. The last condition exists because an empty or half-wired binary
-   (a target still linked against a placeholder, or a demo that bails out on an unknown
-   argument) exits `0` while printing nothing, which would otherwise be a `PASS`.
-   The script exits `0` only when all targets pass; otherwise it exits `1` and lists
-   the failing targets.
-6. **Compare the backends** - every name that exists as both `d3d12_<name>` and
-   `vulkan_<name>` is captured with `--frames <PixelFrames> --freeze-time <FreezeTime>`
-   and the two PPM files are compared pixel by pixel by `scripts/compare-ppm.ps1`.
-   A pair `PASS`es when at least `100 - PixelMaxDiffPct` percent of its pixels are within
-   `PixelTolerance` (default: 99.5% of the pixels within 8 per channel). This is the only
-   check that can see a wrong winding order, depth function or matrix convention, because
-   those mistakes keep the log perfectly clean. Skipped with `-SkipPixel`. Demos named in
-   `-FunctionalDemos` are deliberately left out of this step (see
-   [Functional check: resize_swapchain_rebuild](#functional-check-resize_swapchain_rebuild)).
-7. **Functional checks** - a demo that cannot be compared pixel by pixel (today:
-   `resize_swapchain_rebuild`, `compute_buffer_readback`) or that needs a deliberate-fault
-   run is driven through its scripted mode instead. `resize_swapchain_rebuild` runs
-   `--resize-test`: each backend must exit `0`, print no `[ERROR]` record, print
-   `-MinResizeStages` (default 4) `[resize-test] stage N/M` records and at least
-   `-MinResizeEvents` (default 3) lines mentioning `resize`, i.e. evidence that something
-   was actually rebuilt. `compute_buffer_readback` runs `--expect-failure`: it must exit
-   **non-zero** and print a `MISMATCH` record plus `negative control OK`, which is what
-   proves the readback self check can fail at all.
+1. **构建（Build）**— 运行 `build.bat clean`（默认 `debug`，`-Config release` 时用 `release`），
+   保证被测二进制来自当前源码而不是陈旧的构建树。构建失败会以非零退出码终止门禁（见
+   [构建脚本契约](#构建脚本契约t7)）；构建成功后门禁还会检查每个可执行文件的修改时间晚于构建开始时刻，所以
+   “在昨天的二进制上 4/4 PASS”不会发生。只想重跑检查时可用 `-SkipBuild` 跳过构建。
+2. **发现目标（Discover targets）**— 枚举 `out/<config>/bin` 下所有 `*.exe`。没有硬编码：新加入
+   `CMakeLists.txt` 的 demo 下一次运行会被自动纳入，无需改脚本。
+3. **无头运行（Run headless）**— 每个可执行文件以 `--frames 120` 运行，demo 在固定帧数后自行退出，
+   不需要人手动关窗口。卡死的 demo 会在 `-TimeoutSec`（默认 120 秒）后被终止并记为 `FAIL`。
+4. **收集证据（Collect evidence）**— 每个目标记录退出码，并把 stdout 解析为
+   `[INFO]` / `[WARN]` / `[ERROR]` 记录。没有标签的行（Vulkan 验证层在其警告下打印的缩进续行）
+   归属于其上方那条记录，所以白名单条目可以在整条消息任意位置匹配。
+5. **判定（Decide）**— 只有同时满足以下条件目标才为 `PASS`：退出码为 `0`、没有
+   `[ERROR]` 记录、每条 `[WARN]` 记录都匹配 `scripts/known-warnings.txt`，**并且**
+   日志包含结尾的 `[INFO] Rendered <N> frames in total` 行（帧数与请求一致）。最后一条是因为空的或
+   半接线的二进制（目标仍链接到占位符，或者 demo 遇到未知参数直接退出）会以退出码 `0` 结束却不打印任何内容，
+   否则会被判成 `PASS`。只有全部目标通过脚本才退出 `0`；否则退出 `1` 并列出失败目标。
+6. **比较后端（Compare the backends）**— 同时存在 `d3d12_<name>` 和 `vulkan_<name>` 的名字都会以
+   `--frames <PixelFrames> --freeze-time <FreezeTime>` 捕获一次，两份 PPM 由 `scripts/compare-ppm.ps1`
+   逐像素比较。至少 `100 - PixelMaxDiffPct` 百分比的像素落在 `PixelTolerance` 内（默认：99.5% 的像素每通道误差不超过 8）
+   时该对 `PASS`。这是唯一能发现错误绕序、深度函数或矩阵约定的检查，因为这些错误会让日志完全干净。
+   可用 `-SkipPixel` 跳过。`-FunctionalDemos` 中列出的 demo 会故意不进入这一步（见
+   [功能检查：resize_swapchain_rebuild](#功能检查resize_swapchain_rebuild)）。
+7. **功能检查（Functional checks）**— 无法逐像素比较的 demo（当前为
+   `resize_swapchain_rebuild`、`compute_buffer_readback`）或需要故意故障运行的 demo，改走脚本化模式。
+   `resize_swapchain_rebuild` 运行 `--resize-test`：每个后端必须退出 `0`、不打印 `[ERROR]` 记录、打印
+   `-MinResizeStages`（默认 4）条 `[resize-test] stage N/M` 记录，并且至少打印
+   `-MinResizeEvents`（默认 3）行包含 `resize` 的内容，即确实发生了重建的证据。`compute_buffer_readback` 运行
+   `--expect-failure`：必须**非零**退出并打印 `MISMATCH` 记录加 `negative control OK`，这才证明回读自检确实会失败。
 
-   Counting is **per demo, not per row**: the table prints one row per backend (for
-   diagnosis), but `resize_swapchain_rebuild` counts as one functional check and
-   `compute_buffer_readback` counts as one, so the tail says `2 functional check(s)`.
-   A demo counts as PASS only when every one of its rows passes; one red row fails the
-   demo, and one failed demo fails the gate.
-8. **Numerical verdicts** - a target whose name is listed in `-NumericDemos` (today
-   `compute_buffer_readback`) must also print `[INFO] [verify] PASS:` in the normal
-   `--frames 120` run. Frame counts and a clean log prove a picture was drawn; they do not
-   prove the GPU-to-CPU comparison still ran.
+   计数口径是**按 demo，而不是按行**：表格为诊断每个后端打印一行，但 `resize_swapchain_rebuild` 算一个功能检查，
+   `compute_buffer_readback` 算一个，因此末尾显示 `2 functional check(s)`。一个 demo 只有其所有行都通过才算 PASS；
+   一行红则该 demo 失败，一个 demo 失败则整个门禁失败。
+8. **数值判定（Numerical verdicts）**— 名字列在 `-NumericDemos` 中的目标（当前为
+   `compute_buffer_readback`）还必须在正常的 `--frames 120` 运行中打印 `[INFO] [verify] PASS:`。帧数和干净的日志只能证明画过画面，
+   不能证明 GPU 到 CPU 的比较仍然执行了。
 
-Per-target stdout/stderr is kept in `out/<config>/verify-logs/` for later inspection
-(the folder is inside the build tree, therefore ignored by Git).
+每个目标的 stdout/stderr 保存在 `out/<config>/verify-logs/` 供后续检查（该目录位于构建树内，因此被 Git 忽略）。
 
-## Commands
+## 命令
 
 ```powershell
 # Full gate: clean build, then run every demo
@@ -105,387 +84,303 @@ pwsh scripts/compare-ppm.ps1 -Reference out/debug/verify-pixels/depth_test.d3d12
                              -Candidate out/debug/verify-pixels/depth_test.vulkan.ppm
 ```
 
-Prerequisites match the normal build: Visual Studio with the x64 C++ tools, Ninja
-(found on `PATH` or shipped with VS), and the Vulkan SDK (`VULKAN_SDK` set, it provides
-`dxc`). The Debug build enables the D3D12 debug layer and the Vulkan validation layer,
-which is what the warning whitelist is about - run the gate in Debug when you want
-those diagnostics.
+前置条件与普通构建一致：带 x64 C++ 工具的 Visual Studio、Ninja（在 `PATH` 中或随 VS 提供）、
+Vulkan SDK（设置 `VULKAN_SDK`，其中提供 `dxc`）。Debug 构建启用 D3D12 调试层和 Vulkan 验证层，
+白名单针对的正是这些告警；需要这些诊断信息时请用 Debug 跑门禁。
 
-## Warning whitelist
+（说明：上面的命令示例注释保留英文原样，以便直接对照脚本帮助和 CLI 输出。）
 
-`scripts/known-warnings.txt` holds one substring per line; a `[WARN]` record passes only
-when it contains one of them. The list is deliberately short - an entry is a claim that
-"this warning is understood and not caused by the code under test".
+## 告警白名单
 
-Current entry:
+`scripts/known-warnings.txt` 每行保存一个子串；一条 `[WARN]` 记录只有包含其中一个子串才通过。
+列表故意保持很短——加入条目即声明“这条警告已被理解，且不是被测代码造成的”。
 
-| Entry | Why it is allowed |
+当前条目：
+
+| 条目 | 允许原因 |
 | --- | --- |
-| `VUID-VkSwapchainCreateInfoKHR-flags-parameter` | The Vulkan validation layer on this machine (AMD Radeon 860M + `VK_LAYER_KHRONOS_validation`) reports `VK_SWAPCHAIN_CREATE_MUTABLE_FORMAT_BIT_KHR`, although `VkSwapchainCreateInfoKHR` is zero-initialised and `flags` is never written in `VkContext::CreateSwapChain()`. Confirmed false positive; the same warning appears on the Chinese baseline branch. Documented in `docs/graphics-pipeline-notes.md` ("Known observations"). |
+| `VUID-VkSwapchainCreateInfoKHR-flags-parameter` | 本机 Vulkan 验证层（AMD Radeon 860M + `VK_LAYER_KHRONOS_validation`）报告 `VK_SWAPCHAIN_CREATE_MUTABLE_FORMAT_BIT_KHR`，尽管 `VkSwapchainCreateInfoKHR` 已零初始化，且 `VkContext::CreateSwapChain()` 从未写入 `flags`。已确认为误报；同一警告也出现在中文基线分支上。记录于 `docs/graphics-pipeline-notes.md`（“已知观察”）。 |
 
-Adding an entry requires a written reason in this file. A new warning that nobody
-explains must fail the gate - that is the point of the whitelist.
+新增条目必须在本文件写明理由。没人解释的新警告必须让门禁失败——这正是白名单的意义。
 
-## Baseline on master (648d352, historical)
+## master 上的历史基线（648d352）
 
-The first recorded baseline, kept for comparison because it is the smallest one: four targets, no
-pixel step yet. **It is not the current expectation** - the repository now builds 20 targets
-(10 demo pairs) and the gate also compares the two backends pixel by pixel; the live numbers are in
-[Cross-backend pixel gate](#cross-backend-pixel-gate) below.
+第一次记录的基线，保留用于对比，因为它是最小的一份：4 个目标，当时还没有像素比较步骤。
+**它不是当前期望** —— 现在仓库构建 20 个目标（10 对 demo），门禁还会逐像素比较两个后端；当前数字见下文
+[跨后端像素门禁](#跨后端像素门禁)。
 
-Recorded 2026-12-28, Debug build, `--frames 120`, single run of
-`pwsh scripts/verify.ps1`:
+记录于 2026-12-28，Debug 构建，`--frames 120`，单次运行 `pwsh scripts/verify.ps1`：
 
-The measurement was taken on a pristine snapshot of commit `648d352` (exported with
-`git archive`), because the shared working tree was carrying in-progress refactoring
-from another task at that moment and therefore did not compile. The script used for the
-measurement is exactly the version committed here.
+测量取自提交 `648d352` 的干净快照（用 `git archive` 导出），因为当时共享工作树带着另一个任务进行中的重构，
+无法编译。测量所用脚本与这里提交的版本完全一致。
 
-| Target | Exit code | `[ERROR]` | Non-whitelisted `[WARN]` | Result |
+| 目标 | 退出码 | `[ERROR]` | 非白名单 `[WARN]` | 结果 |
 | --- | --- | --- | --- | --- |
 | `d3d12_min_triangle` | 0 | 0 | 0 | PASS |
 | `d3d12_resource_binding` | 0 | 0 | 0 | PASS |
-| `vulkan_min_triangle` | 0 | 0 | 1 (whitelisted) | PASS |
-| `vulkan_resource_binding` | 0 | 0 | 1 (whitelisted) | PASS |
+| `vulkan_min_triangle` | 0 | 0 | 1（白名单） | PASS |
+| `vulkan_resource_binding` | 0 | 0 | 1（白名单） | PASS |
 
-Overall: 4 targets, 4 PASS, script exit code `0`. The clean build took about 11 s and each
-demo ran for 2-3 s.
+总体：4 个目标，4 PASS，脚本退出码 `0`。干净构建约 11 秒，每个 demo 运行 2–3 秒。
 
-## Negative checks (the gate must be able to fail)
+## 负向检查（门禁必须会失败）
 
-Both were run against the same build tree, and both exited `1`:
+两项都在同一构建树上运行，且都退出 `1`：
 
-| Scenario | Command | Observed |
+| 场景 | 命令 | 观察结果 |
 | --- | --- | --- |
-| A promised demo does not exist | `pwsh scripts/verify.ps1 -SkipBuild -Expect d3d12_texture` | `d3d12_texture` reported `FAIL / missing target`, other four `PASS`, overall `VERIFY FAILED` |
-| Unexplained warning appears | whitelist temporarily emptied, `pwsh scripts/verify.ps1 -SkipBuild` | both Vulkan demos `FAIL / non-whitelisted WARN`, overall `VERIFY FAILED` |
-| Build cannot link | hold `out/debug/bin/d3d12_min_triangle.exe` open, touch one source file, run `cmd /c build.bat` | exit `1`, last line `[build] FAILED (exit=-1) - scroll up to the first "error" / "FAILED:" line.` (before T7: exit `0`, last line `Build OK. Run:`) |
-| Binaries not rebuilt | gate run where the build step touched no executable (observed with an incremental `build.bat` instead of `build.bat clean`) | all five binaries (four demos + one deliberately stale copy) reported `FAIL / binary not rebuilt (mtime ... < build start ...)`, overall `VERIFY FAILED`, exit `1` |
+| 承诺存在的 demo 不存在 | `pwsh scripts/verify.ps1 -SkipBuild -Expect d3d12_texture` | `d3d12_texture` 报告 `FAIL / missing target`，其余 4 个 `PASS`，总体 `VERIFY FAILED` |
+| 出现未解释的警告 | 临时清空白名单后运行 `pwsh scripts/verify.ps1 -SkipBuild` | 两个 Vulkan demo 均 `FAIL / non-whitelisted WARN`，总体 `VERIFY FAILED` |
+| 构建无法链接 | 占用 `out/debug/bin/d3d12_min_triangle.exe`，触碰一个源文件，运行 `cmd /c build.bat` | 退出 `1`，最后一行 `[build] FAILED (exit=-1) - scroll up to the first "error" / "FAILED:" line.`（T7 之前：退出 `0`，最后一行 `Build OK. Run:`） |
+| 二进制未重建 | 构建步骤没有触碰任何可执行文件的门禁运行（用增量 `build.bat` 而非 `build.bat clean` 复现） | 全部 5 个二进制（4 个 demo + 1 个故意保留的旧副本）报告 `FAIL / binary not rebuilt (mtime ... < build start ...)`，总体 `VERIFY FAILED`，退出 `1` |
 
-## Build script contract (T7)
+## 构建脚本契约（T7）
 
-**`build.bat` never reports success for a failed build, and its exit code is the build
-verdict.** Reasons this needs to be written down:
+**`build.bat` 绝不会为失败构建报告成功，其退出码就是构建判定。** 需要把这点写下来的原因：
 
-- A failed link used to be swallowed. Measured case: keep `d3d12_min_triangle.exe` open
-  with a read/write/no-share handle, touch `source/min_triangle/d3d12/main.cpp` (mtime
-  only, content unchanged) so ninja has to relink, then run `cmd /c build.bat`. The log
-  contained `FAILED: [code=4294967295] bin/d3d12_min_triangle.exe`,
-  `LINK : fatal error LNK1104` and `ninja: build stopped: subcommand failed.`, yet the
-  script printed `Build OK. Run:` and returned exit code `0`. On the same scenario after
-  the fix it prints `[build] FAILED (exit=-1)` and returns `1`.
-- Two independent signals are checked now, because the exit code alone proved unreliable:
-  the captured exit code of `cmake --build --preset <preset>`, and a scan of the captured
-  build log for `ninja: build stopped`, `FAILED:`, `fatal error LNK` and `error C`. The
-  configure step has its own failure path (`[config] FAILED (exit=N)`).
-- The build output is redirected to `out/<config>/build-log.txt` and echoed afterwards
-  instead of being piped, so no pipeline can replace the exit code with the exit code of
-  the last pipe element.
-- The `Run:` list printed after a successful build is read from `out/<config>/bin/*.exe`
-  instead of being typed out by hand, so a new demo shows up in it (and in the gate) with
-  no edit to `build.bat`.
-- `verify.ps1` adds the second half of the guard: after a successful build it asserts that
-  every executable it is about to test has an mtime later than the build start. Otherwise
-  the gate would happily report `4/4 PASS` on binaries from a previous run - the most
-  convincing possible lie, because every number would be real. The gate builds with
-  `build.bat clean` for exactly this reason: a clean build relinks every executable, so a
-  stale mtime always means something went wrong rather than "nothing needed rebuilding".
+- 链接失败过去会被吞掉。实测案例：用读写且不共享的句柄占用 `d3d12_min_triangle.exe`，触碰
+  `source/min_triangle/d3d12/main.cpp`（只改 mtime，内容不变）使 ninja 必须重新链接，然后运行 `cmd /c build.bat`。日志包含
+  `FAILED: [code=4294967295] bin/d3d12_min_triangle.exe`、`LINK : fatal error LNK1104` 和
+  `ninja: build stopped: subcommand failed.`，脚本却打印 `Build OK. Run:` 并返回退出码 `0`。修复后同一场景打印
+  `[build] FAILED (exit=-1)` 并返回 `1`。
+- 现在检查两个独立信号，因为只靠退出码被证明不可靠：捕获的 `cmake --build --preset <preset>` 退出码，
+  以及扫描捕获的构建日志中的 `ninja: build stopped`、`FAILED:`、`fatal error LNK` 和 `error C`。
+  配置步骤有自己的失败路径（`[config] FAILED (exit=N)`）。
+- 构建输出被重定向到 `out/<config>/build-log.txt`，之后再回显而不是走管道，这样没有管道能把退出码替换成最后一级管道的退出码。
+- 成功构建后打印的 `Run:` 列表从 `out/<config>/bin/*.exe` 读取，而不是手写，所以新 demo 会自动出现在其中（以及门禁中），无需改 `build.bat`。
+- `verify.ps1` 补上另一半防线：成功构建后它断言即将测试的每个可执行文件 mtime 晚于构建开始时刻。
+  否则门禁会乐于在上一轮的二进制上报告 `4/4 PASS`——这是最有说服力的谎言，因为每个数字都是真实的。
+  门禁正是因此使用 `build.bat clean` 构建：干净构建会重新链接每个可执行文件，所以陈旧的 mtime 总意味着出了问题，而不是“没有东西需要重建”。
 
-## Baseline -> skeleton refactor comparison (T1)
+## 基线 -> 骨架重构对比（T1）
 
-The shared runner (`common/DemoRunner.h`) moved the window/device/frame-loop boilerplate
-out of the demos. Because that kind of refactor is supposed to change *nothing* visible,
-the gate was run again on the refactored tree and the raw stdout of every demo was
-compared line by line against the raw stdout captured before the refactor.
+共享 runner（`common/DemoRunner.h`）把窗口/设备/帧循环样板从 demo 中移出。因为这种重构应让可见行为
+*完全不变*，门禁在重构后的树上重新运行，并逐行比较每个 demo 的原始 stdout 与重构前的原始 stdout。
 
-Snapshot under test: `4082633` "Add shared DemoRunner skeleton, math/vertex headers,
-frame capture and migrate existing demos".
+被测快照：`4082633` "Add shared DemoRunner skeleton, math/vertex headers, frame capture and migrate existing demos"。
 
-| Target | Exit code (before -> after) | `[ERROR]` | `[WARN]` (before -> after) | Log lines (before -> after) | Log text |
+| 目标 | 退出码（前 -> 后） | `[ERROR]` | `[WARN]`（前 -> 后） | 日志行数（前 -> 后） | 日志文本 |
 | --- | --- | --- | --- | --- | --- |
-| `d3d12_min_triangle` | 0 -> 0 | 0 -> 0 | 0 -> 0 | 9 -> 9 | frame-count line reworded, see below |
-| `d3d12_resource_binding` | 0 -> 0 | 0 -> 0 | 0 -> 0 | 10 -> 10 | frame-count line reworded, see below |
-| `vulkan_min_triangle` | 0 -> 0 | 0 -> 0 | 1 -> 1 (whitelisted) | 17 -> 17 | identical |
-| `vulkan_resource_binding` | 0 -> 0 | 0 -> 0 | 1 -> 1 (whitelisted) | 18 -> 18 | identical |
+| `d3d12_min_triangle` | 0 -> 0 | 0 -> 0 | 0 -> 0 | 9 -> 9 | 帧数行改写，见下 |
+| `d3d12_resource_binding` | 0 -> 0 | 0 -> 0 | 0 -> 0 | 10 -> 10 | 帧数行改写，见下 |
+| `vulkan_min_triangle` | 0 -> 0 | 0 -> 0 | 1 -> 1（白名单） | 17 -> 17 | 完全相同 |
+| `vulkan_resource_binding` | 0 -> 0 | 0 -> 0 | 1 -> 1（白名单） | 18 -> 18 | 完全相同 |
 
-Overall: 4 targets, 4 PASS, script exit code `0`; clean build 12.8 s.
+总体：4 个目标，4 PASS，脚本退出码 `0`；干净构建 12.8 秒。
 
-At `4082633` the only text difference was the last line of the two D3D12 demos:
-`[INFO] Rendered 120 frames in total` became `[INFO] Rendered 120 frames`, i.e. the
-refactor moved D3D12 onto the wording the Vulkan demos already used. That state was
-transient and is **not** the baseline any more (see the next section).
+在 `4082633` 上唯一的文本差异是两条 D3D12 demo 的最后一行：
+`[INFO] Rendered 120 frames in total` 变成 `[INFO] Rendered 120 frames`，即重构把 D3D12 对齐到 Vulkan demo 已经使用的措辞。
+该状态是临时的，**不再是**基线（见下一节）。
 
-### Final wording baseline after the T6 unification
+### T6 统一后的最终措辞基线
 
-`449cfcd` "Unify shutdown log lines across D3D12 and Vulkan" closed the wording gap from
-the other side: both backends now print the same two closing lines, and only the backend
-name in the teardown line differs.
+`449cfcd` "Unify shutdown log lines across D3D12 and Vulkan" 从另一侧关闭了措辞差异：两个后端现在打印相同的两行收尾日志，只有拆毁行的后端名不同。
 
-| Closing line | D3D12 demos | Vulkan demos |
+| 收尾行 | D3D12 demo | Vulkan demo |
 | --- | --- | --- |
-| frame count | `[INFO] Rendered 120 frames in total` | `[INFO] Rendered 120 frames in total` |
-| teardown | `[INFO] D3D12 resources released` | `[INFO] Vulkan resources released` |
+| 帧数 | `[INFO] Rendered 120 frames in total` | `[INFO] Rendered 120 frames in total` |
+| 拆毁 | `[INFO] D3D12 resources released` | `[INFO] Vulkan resources released` |
 
-Gate re-run on `449cfcd`: 4 targets, 4 PASS, exit code `0`, clean build 14.6 s, `[ERROR]`
-0 per target, `[WARN]` 0 / 0 / 1 / 1 (the single whitelisted Vulkan VUID still appears in
-both Vulkan demos). Treat exactly these strings as expected from now on; a different
-frame-count or teardown line is a regression.
+在 `449cfcd` 上重跑门禁：4 个目标，4 PASS，退出码 `0`，干净构建 14.6 秒，每个目标 `[ERROR]` 0，
+`[WARN]` 0 / 0 / 1 / 1（唯一的白名单 Vulkan VUID 仍出现在两个 Vulkan demo 中）。从现在起把这两行字符串当作期望值；
+不同的帧数行或拆毁行就是回归。
 
-Capabilities added by the refactor, exercised during this comparison (not part of the
-gate yet):
+重构新增的能力，在这次对比中实际跑过（尚未纳入门禁）：
 
-- `--self-test`: every demo verifies that the captured frame is not just the clear colour
-  and returns a non-zero exit code when it is. `--frames 30 --self-test` -> 4/4 exit `0`,
-  `[ERROR]` 0.
-- `--screenshot <out.ppm>`: all four demos write a 1280x720 P6 image.
+- `--self-test`：每个 demo 验证捕获帧不只是清屏色，如果只是清屏色则返回非零退出码。
+  `--frames 30 --self-test` -> 4/4 退出 `0`，`[ERROR]` 0。
+- `--screenshot <out.ppm>`：四个 demo 都写出 1280x720 的 P6 图像。
 
-Pixel comparison between backends needs a static picture: with `--frames 30` the
-`resource_binding` demos animate their constants from wall-clock time, so two runs of the
-*same* backend already differ by ~4% of the pixels. `min_triangle` is static and its
-D3D12 and Vulkan captures were pixel-identical (0 differing pixels out of 921600).
+后端间像素比较需要静态画面：`--frames 30` 时 `resource_binding` 的常量随墙钟时间动画变化，所以*同一个*后端
+跑两次就已经有约 4% 的像素不同。`min_triangle` 是静态的，其 D3D12 与 Vulkan 捕获逐像素一致（921600 像素中 0 个不同）。
 
-## Cross-backend pixel comparison with `--freeze-time` (T10)
+## 带 `--freeze-time` 的跨后端像素比较（T10）
 
-`--freeze-time <seconds>` gives every frame the same `FrameInfo::time`, so an animated demo
-can be captured at an identical phase on both backends. The switch lives in
-`common/AppCommon.h` / `common/DemoRunner.h`, therefore every demo supports it without
-demo-side code.
+`--freeze-time <seconds>` 让每一帧使用相同的 `FrameInfo::time`，因此动画 demo 可以在两个后端以完全相同的相位捕获。
+开关位于 `common/AppCommon.h` / `common/DemoRunner.h`，所以每个 demo 无需自身代码就支持它。
 
-Measured on `37c6844` with `depth_test` (rotating cube, the demo that started this rule):
+在 `37c6844` 上用 `depth_test`（旋转立方体，开启这条规则的 demo）实测：
 
-| Command (both backends) | Differing pixels of 921600 |
+| 命令（两个后端） | 921600 中不同像素数 |
 | --- | --- |
 | `--frames 30 --freeze-time 0.35 --screenshot <abs.ppm>` | 0 (0.00%) |
 | `--frames 30 --freeze-time 0.723 --screenshot <abs.ppm>` | 0 (0.00%) |
 | `--frames 30 --freeze-time 1.15 --screenshot <abs.ppm>` | 0 (0.00%) |
 
-Three independent phases, bit-identical output: the D3D12 and Vulkan `depth_test` paths
-agree on geometry, winding, depth test and colour, not just "within tolerance". This is
-what pins down the contract detail `frontFace = COUNTER_CLOCKWISE` + `cullMode = BACK` (the
-reasoning chain is in `docs/depth_test.md` and in `DepthTestDemo.h`).
+三个独立相位，逐位相同的输出：D3D12 和 Vulkan 的 `depth_test` 路径在几何、绕序、深度测试和颜色上一致，
+而不只是“在容差内”。这钉住了契约细节 `frontFace = COUNTER_CLOCKWISE` + `cullMode = BACK`（推理链见
+`docs/depth_test.md` 和 `DepthTestDemo.h`）。
 
-The same comparison is now step 6 of every gate run (see above). On `37c6844`, gate run on
-a clean export of the commit:
+同一比较现在也是每次门禁运行的第 6 步（见上）。在 `37c6844` 的干净导出上运行门禁：
 
-| Pair | Pixels beyond tolerance | Max channel delta | Result |
+| 像素对 | 超出容差像素占比 | 最大通道差 | 结果 |
 | --- | --- | --- | --- |
 | `depth_test` | 0.000% | 0 | PASS |
 | `min_triangle` | 0.000% | 0 | PASS |
 | `resource_binding` | 0.000% | 0 | PASS |
 
-`resource_binding` is the interesting row: before `--freeze-time` this pair differed by
-~4-5% because its constants follow wall-clock time, and it was written off as "an animated
-demo cannot be compared". Frozen, the two backends are bit-identical, so the write-off is
-gone and any future difference there is a real regression.
+`resource_binding` 是最有意思的一行：在 `--freeze-time` 之前这对因常量跟随墙钟时间而有约 4–5% 差异，曾被当作
+“动画 demo 无法比较”而豁免。冻结之后两个后端逐位一致，这个豁免不再成立，今后这里任何差异都是真实回归。
 
-Negative evidence, both paths exercised:
+负向证据，两条路径都跑过：
 
-| Scenario | Observed |
+| 场景 | 观察结果 |
 | --- | --- |
-| Two captures of the same demo at different frozen phases (`compare-ppm.ps1` by hand) | `20.851% beyond tolerance`, `max delta 255` -> `RESULT: FAIL`, exit `1` |
-| Gate run on a tree whose `vulkan_texture_sampling` was still linked against a placeholder | regression table: `FAIL ... missing "Rendered 120 frames in total"`; pixel table: `FAIL ... vulkan no screenshot`; overall exit `1` |
+| 同一 demo 在不同冻结相位捕获两次（手工运行 `compare-ppm.ps1`） | `20.851% beyond tolerance`、`max delta 255` -> `RESULT: FAIL`，退出 `1` |
+| 树上 `vulkan_texture_sampling` 仍链接占位符时运行门禁 | 回归表：`FAIL ... missing "Rendered 120 frames in total"`；像素表：`FAIL ... vulkan no screenshot`；总体退出 `1` |
 
-Without `--freeze-time` the same comparison is meaningless: capturing `depth_test` once per
-backend at `--frames 30` gave **19.9%** differing pixels, and `max channel delta 255` -
-that number is a phase difference, not a defect, and it must never be written down as a
-regression.
+没有 `--freeze-time` 时同一比较没有意义：`depth_test` 每个后端在 `--frames 30` 下捕获一次得到 **19.9%** 不同像素和
+`max channel delta 255`——那是相位差，不是缺陷，绝不能记为回归。
 
-Capture cost, same commit (`--frames 120 --self-test --screenshot <abs.ppm>`): D3D12 2.4 s,
-Vulkan 2.9 s. Before T10 the Vulkan capture path copied the back buffer every frame and the
-same run took 61.8 s (~0.5 s/frame); the copy now happens only on the final frame, so
-screenshot runs are no longer something to avoid.
+捕获开销（同一提交，`--frames 120 --self-test --screenshot <abs.ppm>`）：D3D12 2.4 秒，Vulkan 2.9 秒。
+T10 之前 Vulkan 捕获路径每帧都拷贝后台缓冲，同样的运行要 61.8 秒（约 0.5 秒/帧）；现在只在最后一帧拷贝，截图运行不再需要回避。
 
-## Cross-backend pixel gate
+## 跨后端像素门禁
 
-Step 6 of the gate answers the question the log cannot: *do the two backends draw the same picture?*
-A wrong winding order, a flipped depth function or a transposed matrix all keep stdout perfectly
-clean, so every pair `d3d12_<name>` / `vulkan_<name>` is captured at the same frozen phase
-(`--frames 30 --freeze-time 0.723`, overridable via `-PixelFrames` / `-FreezeTime`) and the two PPM
-files are compared by `scripts/compare-ppm.ps1`.
+门禁的第 6 步回答日志回答不了的问题：*两个后端画的是同一幅画吗？*
+错误的绕序、翻转的深度函数或转置的矩阵都会让 stdout 完全干净，所以每对 `d3d12_<name>` / `vulkan_<name>`
+都在同一冻结相位捕获（`--frames 30 --freeze-time 0.723`，可用 `-PixelFrames` / `-FreezeTime` 覆盖），
+两份 PPM 由 `scripts/compare-ppm.ps1` 比较。
 
-**The verdict is the number of pixels outside the tolerance band, not equality.**
+**判定标准是超出容差带的像素数量，而不是相等。**
 
-| Rule | Value |
+| 规则 | 值 |
 | --- | --- |
-| Per-channel tolerance | `max(|dR|, |dG|, |dB|) <= 8` (8-bit channels) |
-| Pass condition | **zero** pixels outside that band, i.e. `beyond-tolerance pixels = 0%` (the script allows up to `-PixelMaxDiffPct` 0.5% by default and the committed runs report 0.000%) |
-| `maxDelta` column | informational: it may be 1 LSB without failing, as long as no pixel exceeds the tolerance |
-| Not a criterion | `SHA-256` of the two files. The D3D12 (DXIL) and Vulkan (SPIR-V) compile of the same HLSL round differently in the last bit, so equal hashes are coincidence, not proof |
+| 每通道容差 | `max(|dR|, |dG|, |dB|) <= 8`（8 位通道） |
+| 通过条件 | 该带外**零**像素，即 `beyond-tolerance pixels = 0%`（脚本默认允许到 `-PixelMaxDiffPct` 0.5%，而提交运行报告 0.000%） |
+| `maxDelta` 列 | 信息性：它可以为 1 LSB 而不失败，只要没有像素超过容差 |
+| 不是判据 | 两个文件的 `SHA-256`。同一 HLSL 的 D3D12（DXIL）和 Vulkan（SPIR-V）编译在最后一位舍入不同，所以哈希相等是巧合，不是证明 |
 
-That last row is the one that keeps getting argued about, so state it plainly: **`maxDelta = 1` on a
-handful of pixels is legal and the pair still passes; two byte-identical captures would also pass,
-but a differing hash alone says nothing.** The reason `render_to_texture` shows `maxDelta 1` (2 pixels
-off by one) is the `frac()` bright band: DXIL and SPIR-V round the fractional coordinate differently
-in the last bit. Judging by "how many pixels exceed the tolerance" makes that a non-issue while still
-catching any real difference, which shows up as thousands of pixels, not two.
+最后一行总要被争论，所以直白说明：**少数像素上 `maxDelta = 1` 合法且该对仍通过；两份逐字节相同的捕获也会通过，
+但仅哈希不同本身说明不了问题。** `render_to_texture` 出现 `maxDelta 1`（2 个像素差一）的原因是 `frac()` 亮带：
+DXIL 与 SPIR-V 对小数坐标最后一位的舍入不同。用“有多少像素超过容差”判定让这成为非问题，
+同时仍能捕捉任何真实差异——真实差异会表现为成千上万个像素，而不是两个。
 
-**Why `--freeze-time` is mandatory here.** Without it every capture happens at a wall-clock-dependent
-animation phase and the comparison is meaningless: the very first attempt compared `depth_test` once
-per backend at `--frames 30` and got **19.9% differing pixels, max delta 255**. That number was a
-phase difference, not a defect - do not record it as a regression. Frozen at any fixed phase the two
-backends are bit-identical, which is why `resource_binding` (constants driven by `sin(0.9t)` etc.) is
-no longer exempt from the comparison.
+**为什么这里必须用 `--freeze-time`。** 没有它，每次捕获都在依赖墙钟时间的动画相位，比较没有意义：
+第一次尝试让 `depth_test` 每个后端在 `--frames 30` 下捕获一次，得到 **19.9% 不同像素，max delta 255**。
+那个数字是相位差，不是缺陷——不要把它记为回归。冻结在任意固定相位时两个后端逐位一致，这正是
+`resource_binding`（常量由 `sin(0.9t)` 等驱动）不再豁免比较的原因。
 
-Measured on a clean `git archive` export of the commit that introduced this section, then re-measured
-after batch 3 landed (`pwsh scripts/verify.ps1 -BuildTag orion`, Debug, 20 targets):
+在引入本节提交的干净 `git archive` 导出上实测，然后在批次 3 落地后复测（`pwsh scripts/verify.ps1 -BuildTag orion`，Debug，20 个目标）：
 
-| Pair | Pixels beyond tolerance | Max channel delta | Result | Note |
+| 像素对 | 超出容差像素占比 | 最大通道差 | 结果 | 备注 |
 | --- | --- | --- | --- | --- |
 | `depth_test` | 0.000% | 0 | PASS | |
-| `min_triangle` | 0.000% | 0 | PASS | static demo |
-| `resource_binding` | 0.000% | 0 | PASS | bit-identical once frozen |
+| `min_triangle` | 0.000% | 0 | PASS | 静态 demo |
+| `resource_binding` | 0.000% | 0 | PASS | 冻结后逐位一致 |
 | `texture_sampling` | 0.000% | 0 | PASS | |
 | `instancing` | 0.000% | 0 | PASS | |
-| `render_to_texture` | 0.000% | 1 | PASS | 2 pixels 1 LSB apart (`frac()` rounding), still inside the tolerance |
-| `compute_shader` | 0.000% | 1 | PASS | same 1-LSB story on the plasma `frac()` band |
-| `blending_msaa` | 0.000% | 0 | PASS | bit-identical once frozen, including the 4x MSAA resolve |
-| `compute_buffer_readback` | - | - | FAIL | `vulkan_compute_buffer_readback` is a placeholder: no output, no screenshot |
+| `render_to_texture` | 0.000% | 1 | PASS | 2 个像素差 1 LSB（`frac()` 舍入），仍在容差内 |
+| `compute_shader` | 0.000% | 1 | PASS | plasma 的 `frac()` 亮带同样差 1 LSB |
+| `blending_msaa` | 0.000% | 0 | PASS | 冻结后逐位一致，包含 4x MSAA resolve |
+| `compute_buffer_readback` | 0.000% | 0 | PASS | 双端已实现；冻结帧逐字节一致（Vulkan 侧原占位行已移除） |
 
-**8 of 9 pairs pass with 0.000% beyond tolerance**: at most two pixels per pair differ and they
-differ by one unit, on the two demos that use `frac()` in a bright band. Two pairs are absent
-from the pixel logic by design or by absence of an implementation:
-`resize_swapchain_rebuild` is a functional check (see below), `compute_buffer_readback` is red
-because only the D3D12 side exists so far.
+**9 对中 9 对以 0.000% 超出容差通过**：每对最多两个像素不同且只差 1 个单位，出现在使用 `frac()` 亮带的两个 demo 上。
+`resize_swapchain_rebuild` 按设计不进入像素逻辑（它是功能检查，见下）。仅剩一个 demo 不在像素表：
+`resize_swapchain_rebuild` 由功能检查覆盖。
 
-## Functional check: resize_swapchain_rebuild
+## 功能检查：resize_swapchain_rebuild
 
-This demo exists on both backends but is **not** part of the pixel table, on purpose. It
-teaches "rebuild everything after a size change", and the two APIs get there in different
-ways and different orders:
+这个 demo 两个后端都有，但**故意**不进入像素表。它讲的是“尺寸变化后重建所有尺寸相关资源”，两个 API 的路径和顺序不同：
 
-- D3D12: `ResizeBuffers` (after releasing every back-buffer reference), recreate RTV heap and
-  views, recreate the depth resource + DSV, then a new viewport/scissor.
-- Vulkan: `vkDeviceWaitIdle`, destroy the old `VkSwapchainKHR`, create the new one, recreate
-  image views, render pass and framebuffers, and handle `VK_ERROR_OUT_OF_DATE_KHR` /
-  `VK_SUBOPTIMAL_KHR`.
+- D3D12：`ResizeBuffers`（先释放所有后台缓冲引用），重建 RTV 堆与视图，重建深度资源 + DSV，然后新的 viewport/scissor。
+- Vulkan：`vkDeviceWaitIdle`，以 `oldSwapchain` 交接调用 `vkCreateSwapchainKHR` 创建新链，再销毁旧 `VkSwapchainKHR`，重建图像视图、framebuffer 和每图像信号量，并处理 `VK_ERROR_OUT_OF_DATE_KHR` / `VK_SUBOPTIMAL_KHR`。
+  `VkRenderPass`、`VkPipeline`、管线布局和顶点/索引缓冲与尺寸无关，跨重建保留（已实测）。
 
-So the pictures are allowed to differ while a resize is in flight (different back-buffer
-counts, different intermediate sizes, different frame timing), and comparing two captures of
-"a window that is being resized" would produce failures that mean nothing. What must be
-proved instead is that the rebuild *works*: the window ends up drawing at the new size, the
-self test still sees real geometry, and nothing errors out.
+因此 resize 进行中画面允许不同（后台缓冲数量不同、中间尺寸不同、帧时序不同），比较“正在调整大小的窗口”的两次捕获
+会产生毫无意义的失败。真正需要证明的是重建*有效*：窗口最终按新尺寸绘制，自检仍能看到真实几何，且没有任何错误。
 
-The demo therefore has a scripted mode, and the gate drives it:
+因此 demo 提供脚本化模式，门禁驱动它：
 
 ```powershell
 out\orion\debug\bin\d3d12_resize_swapchain_rebuild.exe --resize-test
 out\orion\debug\bin\vulkan_resize_swapchain_rebuild.exe --resize-test
 ```
 
-Contract for `--resize-test` (what a new demo of this kind has to implement):
+`--resize-test` 契约（同类新 demo 需要实现的内容）：
 
-| Requirement | Why |
+| 要求 | 原因 |
 | --- | --- |
-| Runs a fixed script of at least three size changes without a human (today: 1280x720 -> 960x540 -> 1600x900 -> 1280x720, 10 frames each) | The rebuild path is the subject; one resize would only test the easy first case |
-| Prints one `[INFO] [resize-test] stage N/M` record per stage, plus `[INFO] [resize] ...` lines for what was rebuilt | The gate counts `stage` records (`>= -MinResizeStages`, default 4) **and** lines mentioning `resize` (`>= -MinResizeEvents`, default 3), so neither a demo that silently skips the script nor one that prints the script but rebuilds nothing can pass |
-| Exits `0` and keeps the normal `[INFO] Rendered <N> frames in total` behaviour for `--frames` | Same "the binary really ran" guard as every other target |
-| Prints no `[ERROR]` | The resize path is where stale resource references surface (RTV still alive during `ResizeBuffers`, image views still bound during swap chain recreation) |
-| Really changes the window size, not only the requested extent (Vulkan) | `vkCreateSwapchainKHR` cannot exceed the surface's `currentExtent`: with the GLFW window left at 1280x720, a request for 960x540 came back as a 1280x720 swap chain with `VK_SUBOPTIMAL_KHR` - no error, just a silent clamp, and only the demo's own `requested vs actual` comparison caught it (`[ERROR] [resize] size mismatch after rebuild`). D3D12 `ResizeBuffers(960,540)` has no such coupling to the HWND |
+| 无人值守运行至少三次尺寸变化的固定脚本（当前：1280x720 -> 960x540 -> 1600x900 -> 1280x720，每个尺寸 10 帧） | 重建路径才是主题；只 resize 一次只能测最简单的首例 |
+| 每个阶段打印一条 `[INFO] [resize-test] stage N/M` 记录，并为重建内容打印 `[INFO] [resize] ...` 行 | 门禁统计 `stage` 记录（`>= -MinResizeStages`，默认 4）**以及**包含 `resize` 的行（`>= -MinResizeEvents`，默认 3），所以静默跳过脚本的 demo 和只打印脚本却什么都没重建的 demo 都不能通过 |
+| 退出 `0`，并在 `--frames` 下保持正常的 `[INFO] Rendered <N> frames in total` 行为 | 与其他目标相同的“二进制确实运行了”保护 |
+| 不打印 `[ERROR]` | resize 路径正是陈旧资源引用暴露的地方（`ResizeBuffers` 时 RTV 仍存活、交换链重建时图像视图仍绑定） |
+| Vulkan 侧真正改变窗口尺寸，而不只是请求 extent | `vkCreateSwapchainKHR` 不能超过表面的 `currentExtent`：GLFW 窗口留在 1280x720 时，请求 960x540 会拿回 1280x720 交换链并返回 `VK_SUBOPTIMAL_KHR`——不报错、静默夹取，只有 demo 自己的 `requested vs actual` 比较会抓到（`[ERROR] [resize] size mismatch after rebuild`）。D3D12 的 `ResizeBuffers(960,540)` 与 HWND 没有这种耦合 |
 
-A functional check `FAIL`s with a note that names the reason (`only N stage record(s), need
->= 4 (does the demo support --resize-test?)`, `only N resize record(s), need >= 3 (nothing
-was rebuilt?)`, `exit N`, `[ERROR] present`, `killed after N s`), so a placeholder target is
-reported as "the demo does not implement `--resize-test`" rather than as a mysterious pixel
-failure. Current state (`20` targets, batch 3): both backends `PASS` -
-`d3d12` 4 stages / 26 resize records, `vulkan` 4 stages / 25 resize records (three
-`[resize] swap chain rebuilt` lines, 960x540, 1600x900 and 1280x720, each handing the old
-swap chain over through `oldSwapchain`).
+功能检查 `FAIL` 时会带一条注明原因的信息（`only N stage record(s), need >= 4 (does the demo support --resize-test?)`、
+`only N resize record(s), need >= 3 (nothing was rebuilt?)`、`exit N`、`[ERROR] present`、`killed after N s`），
+所以占位目标会被报告为“demo 没有实现 `--resize-test`”，而不是神秘的像素失败。当前状态（`20` 个目标，批次 3）：
+两个后端都 `PASS` —— `d3d12` 4 stages / 26 resize records，`vulkan` 4 stages / 25 resize records（三条
+`[resize] swap chain rebuilt` 行，960x540、1600x900、1280x720，每次通过 `oldSwapchain` 交接旧交换链）。
 
-## Negative control gate
+## Negative control gate（负向对照门禁）
 
-`compute_buffer_readback` copies a compute shader's output buffer back to the CPU and compares it
-element by element against `common::ComputeReadbackExpected()`. A check like that has one obvious
-failure mode: it can be written so that it always passes (wrong buffer compared, early return,
-tolerance so wide that anything matches). This is how a gate quietly rots into decoration - it
-prints `PASS`, everybody nods, and nothing is actually verified. So the gate does not trust its own
-self checks: every run also drives the deliberate-fault mode, on both backends.
+`compute_buffer_readback` 把计算着色器的输出缓冲拷回 CPU，并逐元素与 `common::ComputeReadbackExpected()` 比较。
+这种检查有一个显而易见的失效模式：它可能被写成永远通过（比较错误缓冲、提前返回、容差宽到什么都匹配）。
+门禁就会这样悄悄腐化成装饰——打印 `PASS`，大家点头，实际什么都没验证。所以门禁不信任自己的自检：
+每次运行还会在两个后端驱动故意故障模式。
 
 ```powershell
 out\orion\debug\bin\d3d12_compute_buffer_readback.exe --expect-failure
 ```
 
-The demo then tells the shader to drop the `+1` on the last element's `X` channel, and the process
-must end with:
+demo 于是让着色器去掉最后一个元素 `X` 通道上的 `+1`，进程必须以如下结果结束：
 
-| Signal | Expected |
+| 信号 | 期望 |
 | --- | --- |
-| Exit code | **non-zero** (the gate FAILs an exit of `0`: "the self check cannot fail") |
-| Log | `[ERROR] [verify] MISMATCH element 1023 channel 0: expected -1.500000, got -2.500000` |
-| Log | `[INFO] [verify] --expect-failure negative control OK: caught the deliberate last-element fault` |
+| 退出码 | **非零**（退出 `0` 时门禁判 `FAIL`："the self check cannot fail"） |
+| 日志 | `[ERROR] [verify] MISMATCH element 1023 channel 0: expected -1.500000, got -2.500000` |
+| 日志 | `[INFO] [verify] --expect-failure negative control OK: caught the deliberate last-element fault` |
 
-The normal run has its own guard: the target must print `[INFO] [verify] PASS: 1024/1024 elements
-(4096/4096 channels) match the CPU reference exactly`, otherwise it FAILs with
-`missing "[verify] PASS:"`. Together the two runs mean "the numbers were compared" and "a wrong
-number is noticed", which is exactly what a picture cannot prove.
+正常运行也有自己的保护：目标必须打印 `[INFO] [verify] PASS: 1024/1024 elements
+(4096/4096 channels) match the CPU reference exactly`，否则以 `missing "[verify] PASS:"` 判 `FAIL`。
+两次运行合起来意味着“数字被比较了”和“错误数字会被发现”，这正是画面无法证明的。
 
-Why `--expect-failure` counts as a function of the gate and not as a separate demo test: it is not
-testing the demo's feature, it is testing the demo's *test*. A self check that can only ever pass
-has zero information content, so the gate treats "the negative control caught the fault" as a
-precondition for believing the `PASS:` line at all. `-NegativeControlDemos` (default
-`compute_buffer_readback`) drives it; the rows land in the same functional table as the resize
-check, one row per backend, and the demo counts as one functional check.
+为什么 `--expect-failure` 算门禁的一项功能而不是单独的 demo 测试：它测的不是 demo 的特性，而是 demo 的*测试*。
+只能通过的自检信息量为零，所以门禁把“负向对照抓到了故障”当作相信 `PASS:` 行的前提。
+`-NegativeControlDemos`（默认 `compute_buffer_readback`）驱动它；这些行落在与 resize 检查相同的功能表里，
+每个后端一行，该 demo 按一个功能检查计数。
 
-Failure notes: `the negative control exited 0 - the self check cannot fail` (the dangerous case:
-exit code was `0`, so the demo never noticed the injected fault), `missing MISMATCH ...`,
-`missing "negative control OK"`, `exit N` and `killed after N s`. A placeholder target that just
-returns `0` therefore shows up as a red negative control row, not as a green one.
+失败信息：`the negative control exited 0 - the self check cannot fail`（危险情况：退出码是 `0`，demo 根本没注意到注入的故障）、
+`missing MISMATCH ...`、`missing "negative control OK"`、`exit N` 和 `killed after N s`。
+只返回 `0` 的占位目标因此会显示为红色负向对照行，而不是绿色行。
 
-## Isolated build directories (`build.bat <tag>`)
+## 隔离构建目录（`build.bat <tag>`）
 
-`out/<config>` is a shared tree: two people running `build.bat clean` at the same time
-delete each other's binaries, and the gate then reports a mixture of real failures and
-"binary disappeared" rows. Both failure modes were observed on this repository, so the
-build script accepts an optional tag:
+`out/<config>` 是共享树：两个人同时运行 `build.bat clean` 会互相删掉二进制，门禁随后就会报告真实失败与
+“binary disappeared”行混杂。两种失败模式都在本仓库观察到过，所以构建脚本接受一个可选 tag：
 
-| Command | Output directory |
+| 命令 | 输出目录 |
 | --- | --- |
-| `build.bat`, `build.bat clean` | `out/debug` |
+| `build.bat`、`build.bat clean` | `out/debug` |
 | `build.bat release` | `out/release` |
 | `build.bat clean orion` | `out/orion/debug` |
 | `build.bat release orion` | `out/orion/release` |
 
-`pwsh scripts/verify.ps1 -BuildTag orion` passes the tag through and looks for the demos
-in `out/orion/debug/bin`, so one person can keep a private build tree and run the gate
-while others rebuild the default one. Two related rules make that safe:
+`pwsh scripts/verify.ps1 -BuildTag orion` 把 tag 传下去并在 `out/orion/debug/bin` 查找 demo，所以一个人可以保留私有构建树并运行门禁，
+其他人同时重建默认树。两条相关规则保证安全：
 
-- `clean` removes **only** the configuration being built (`out/debug` or
-  `out/<tag>/<config>`), never all of `out/`; wiping everything also wiped every tagged
-  tree, which is exactly how a private build folder used to disappear mid-run.
-- A successful build must have produced at least one executable. An empty
-  `out/<config>/bin` makes `build.bat` print `[build] FAILED (no executable produced)`
-  and return non-zero instead of `Build OK`.
+- `clean` 只删除**正在构建的配置**（`out/debug` 或 `out/<tag>/<config>`），绝不删除整个 `out/`；全删还会清掉每个带 tag 的树，
+  这正是私有构建目录过去运行中途消失的原因。
+- 成功构建必须至少产出一个可执行文件。空的 `out/<config>/bin` 会让 `build.bat` 打印 `[build] FAILED (no executable produced)` 并返回非零，而不是 `Build OK`。
 
-Known limitation: every configuration still copies `compile_commands.json` to the
-repository root (the copy is a CMake target, not part of `build.bat`), so parallel
-configurations overwrite each other's copy. It only affects `clice`/`clangd`, not the
-build or the gate.
+已知限制：每个配置仍会把 `compile_commands.json` 拷到仓库根目录（该拷贝是 CMake 目标，不属于 `build.bat`），
+所以并行配置会互相覆盖这份副本。它只影响 `clice`/`clangd`，不影响构建或门禁。
 
-## Extending the gate
+## 扩展门禁
 
-- New demo: add the target to `CMakeLists.txt` and make it accept `--frames <N>` (the
-  shared runner does this for you). The next `verify.ps1` run includes it automatically:
-  discovery, the per-target run and the pixel pair are all name-driven
-  (`d3d12_<name>` / `vulkan_<name>`).
-- New demo whose two backends are not expected to produce the same pixels (a resize or a
-  timing demo): pass its name to `-FunctionalDemos` and give it a `--resize-test`-style
-  scripted mode that prints at least `-MinResizeStages` stage records and `-MinResizeEvents`
-  rebuild records. Do not add it to the pixel table and do not paper over it with a high
-  `-PixelMaxDiffPct`.
-- New self check inside a demo (a CPU-vs-GPU comparison of any kind): also give it an
-  `--expect-failure` mode and add its name to `-NegativeControlDemos`, otherwise the check
-  is never proven to be able to fail.
-- The last line is the machine-readable verdict, so a log can be scraped without parsing
-  the tables. Counts are: `target(s)` = every executable the gate runs (10 demos x 2
-  backends = 20), `pair(s)` = demos compared cross-backend by pixels (9, i.e. every demo
-  except the functional ones), `functional check(s)` = functional demos, one per demo and
-  not one per backend row (2: `resize_swapchain_rebuild` + the `compute_buffer_readback`
-  negative control):
+- 新 demo：把目标加入 `CMakeLists.txt` 并让它接受 `--frames <N>`（共享 runner 已为你完成）。下一次运行 `verify.ps1` 自动包含它：
+  发现、逐目标运行和像素对全部由名字驱动（`d3d12_<name>` / `vulkan_<name>`）。
+- 两个后端不预期产生相同像素的新 demo（resize 或时序 demo）：把名字传给 `-FunctionalDemos`，并给它 `--resize-test` 风格的脚本化模式，
+  至少打印 `-MinResizeStages` 条 stage 记录和 `-MinResizeEvents` 条重建记录。不要把它加入像素表，也不要用高 `-PixelMaxDiffPct` 掩盖它。
+- demo 内新增自检（任何 CPU-vs-GPU 比较）：同时给它 `--expect-failure` 模式并加入 `-NegativeControlDemos`，否则永远无法证明该检查会失败。
+- 最后一行是机器可读判定，因此日志无需解析表格即可抓取。计数口径：`target(s)` = 门禁运行的每个可执行文件（10 个 demo x 2 后端 = 20），
+  `pair(s)` = 跨后端像素比较的 demo 数（9，即除功能检查外的所有 demo），`functional check(s)` = 功能 demo 数，按 demo 而非按后端行计
+  （2：`resize_swapchain_rebuild` + `compute_buffer_readback` 负向对照）：
 
   ```
   VERIFY OK, 20 target(s) 20 PASS, 9 pair(s) 9 PASS, 2 functional check(s) 2 PASS
   VERIFY FAILED: vulkan_compute_buffer_readback | compute_buffer_readback (pixels) | compute_buffer_readback vulkan (functional)
   ```
-- New deliberate warning: append the substring to `scripts/known-warnings.txt` **and**
-  document the reason there and in this file.
-- If a demo needs more than the default time budget, raise `-TimeoutSec` rather than
-  removing the timeout.
+- 新的有意警告：把子串追加到 `scripts/known-warnings.txt`，**并且**在此文件和该文件中记录原因。
+- 如果某个 demo 需要超过默认时间预算，调高 `-TimeoutSec`，而不是移除超时。
