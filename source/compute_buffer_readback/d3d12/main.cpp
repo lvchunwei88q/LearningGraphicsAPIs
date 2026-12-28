@@ -1,11 +1,11 @@
-// D3D12 compute_buffer_readback entry point.
-// Shared scaffolding (command line, window, context, frame loop, --screenshot/--self-test) lives in
-// common/DemoRunner.h; this example's code is next to this file:
-//   ComputeBufferReadbackResources.h — buffers (UPLOAD input / DEFAULT UAV output / READBACK result),
-//                                      descriptor heap, root signatures, PSOs, one-shot compute + copy
-//                                      + fence + Map + numeric verification against the CPU reference
-//   ComputeBufferReadbackDemo.h      — runs the validation once on the first frame, then presents
-//                                      the validated output buffer as 32x32 colour blocks.
+// D3D12 compute_buffer_readback 入口。
+// 共享脚手架（命令行、窗口、context、帧循环、--screenshot/--self-test）位于
+// common/DemoRunner.h；本示例的代码与文件同目录：
+//   ComputeBufferReadbackResources.h —— 缓冲（UPLOAD 输入 / DEFAULT UAV 输出 / READBACK 结果）、
+//                                      描述符堆、root signature、PSO、一次性计算 + 拷贝
+//                                      + fence + Map + 对 CPU 参考的数值验证
+//   ComputeBufferReadbackDemo.h      —— 第一帧运行一次验证，然后把已验证的输出缓冲
+//                                      呈现为 32x32 色块。
 #include "ComputeBufferReadbackDemo.h"
 
 #include "DemoRunner.h"

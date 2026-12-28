@@ -1,72 +1,72 @@
 // ---------------------------------------------------------------------------
-// [Compute Buffer Readback] D3D12 resources — buffers, descriptors, PSOs, one-shot validation
+// [Compute Buffer Readback] D3D12 资源 —— 缓冲、描述符、PSO、一次性验证
 //
-// This demo is about the GPU -> CPU round trip, not the picture:
-//   1. CPU fills a deterministic StructuredBuffer<float4> input (1024 elements, 16 bytes each,
-//      16384 bytes total) in an UPLOAD heap.
-//   2. Compute shader compute_readback.hlsl (cs_6_0, [numthreads(64,1,1)], Dispatch(2,1,1)):
-//      every thread processes 8 elements; out = in * 2.0 + float4(1, 2, 3, 4).
-//      The result goes to an RWStructuredBuffer<float4> living in a DEFAULT-heap UAV buffer.
-//   3. The UAV buffer is copied into a READBACK-heap buffer with CopyBufferRegion, a fence is
-//      signaled and waited on, and only then does the CPU Map() / memcpy / Unmap() it.
-//   4. Every one of the 1024 elements is compared against the CPU reference from
-//      common::ComputeReadbackExpected() with tolerance 0.
-//   5. Every frame, a tiny fullscreen-triangle PSO (compute_readback_present.hlsl) reads the SAME
-//      output buffer through a second, SRV descriptor and draws 32x32 colour blocks, so
-//      --screenshot / --self-test have real pixels. The validation never reads the swap chain; it
-//      reads the compute output bytes only.
+// 本 demo 关注 GPU -> CPU 往返，而不是画面：
+//   1. CPU 在 UPLOAD 堆中填充一个确定性的 StructuredBuffer<float4> 输入（1024 个元素，每个 16 字节，
+//      共 16384 字节）。
+//   2. 计算着色器 compute_readback.hlsl（cs_6_0，[numthreads(64,1,1)]，Dispatch(2,1,1)）：
+//      每个线程处理 8 个元素；out = in * 2.0 + float4(1, 2, 3, 4)。
+//      结果写入位于 DEFAULT 堆 UAV 缓冲中的 RWStructuredBuffer<float4>。
+//   3. 用 CopyBufferRegion 把 UAV 缓冲拷贝进 READBACK 堆缓冲，fence 发信号并等待，
+//      之后 CPU 才 Map() / memcpy / Unmap() 它。
+//   4. 1024 个元素逐一与 common::ComputeReadbackExpected() 的 CPU 参考比较，容差 0。
+//   5. 每帧一个很小的全屏三角形 PSO（compute_readback_present.hlsl）通过第二个 SRV 描述符
+//      读取同一个输出缓冲，画出 32x32 色块，使 --screenshot / --self-test 有真实像素。
+//      数值验证从不读取 swap chain；它只读计算输出的字节。
 //
-// Heap choices (the part beginners get wrong):
-//   * DEFAULT heap (VRAM): fast GPU UAV access (output buffer), but the CPU CANNOT Map() it.
-//     ID3D12Resource::Map works only for UPLOAD and READBACK heaps.
-//   * UPLOAD heap (system memory, CPU-write/GPU-read): input buffer. Created in
-//     D3D12_RESOURCE_STATE_GENERIC_READ so it can be read as an SRV immediately.
-//   * READBACK heap (system memory, GPU-write/CPU-read): copy destination. Created in
-//     D3D12_RESOURCE_STATE_COPY_DEST; the GPU copy writes into it and the CPU only reads it.
+// 堆的选择（初学者容易做错的部分）：
+//   * DEFAULT 堆（VRAM）：GPU 访问 UAV 快（输出缓冲），但 CPU 不能 Map() 它。
+//     ID3D12Resource::Map 只对 UPLOAD 和 READBACK 堆有效。
+//   * UPLOAD 堆（系统内存，CPU 写/GPU 读）：输入缓冲。以
+//     D3D12_RESOURCE_STATE_GENERIC_READ 创建，可立即作为 SRV 读取。
+//   * READBACK 堆（系统内存，GPU 写/CPU 读）：拷贝目标。以
+//     D3D12_RESOURCE_STATE_COPY_DEST 创建；GPU 拷贝写入它，CPU 只读取它。
 //
-// Buffer descriptors (one shared CBV_SRV_UAV heap, 3 entries):
-//   [0] input  SRV (t0)  — structure stride 16, 1024 elements
-//   [1] output UAV (u0)  — structure stride 16, 1024 elements
-//   [2] output SRV (t0)  — same output buffer again, read-only for the present PS
+// 缓冲描述符（一个共享 CBV_SRV_UAV 堆，3 个条目）：
+//   [0] input  SRV (t0)  —— 结构步长 16，1024 个元素
+//   [1] output UAV (u0)  —— 结构步长 16，1024 个元素
+//   [2] output SRV (t0)  —— 同一个输出缓冲，供 present PS 只读
 //
-// Root signatures:
-//   COMPUTE:
-//     param 0: b0 root constants, 4 DWORDs = 16 bytes (ReadbackParams: elementCount,
-//              elementsPerThread, breakLastElement, padding)
-//     param 1: descriptor table, one SRV (t0) -> input buffer
-//     param 2: descriptor table, one UAV (u0) -> output buffer
-//     flags: NONE (compute does not use the input assembler, no samplers)
-//   PRESENT:
-//     param 0: descriptor table, one SRV (t0) -> output buffer (entry [2])
-//     flags: ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT (no vertex buffer, but the PSO is a graphics PSO);
-//            no static sampler (StructuredBuffer reads need no sampler)
+// Root signature：
+//   COMPUTE：
+//     param 0：b0 root constants，4 个 DWORD = 16 字节（ReadbackParams：elementCount、
+//              elementsPerThread、breakLastElement、padding）
+//     param 1：描述符表，一个 SRV (t0) -> 输入缓冲
+//     param 2：描述符表，一个 UAV (u0) -> 输出缓冲
+//     flags：NONE（compute 不使用输入装配器，也没有采样器）
+//   PRESENT：
+//     param 0：描述符表，一个 SRV (t0) -> 输出缓冲（条目 [2]）
+//     flags：ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT（没有顶点缓冲，但 PSO 是图形 PSO）；
+//            无静态采样器（StructuredBuffer 读取不需要采样器）
 //
-// One-shot validation command order (RunValidation):
-//   Dispatch(2,1,1) writes output UAV
-//     -> (before Dispatch: explicit transition output COMMON -> UNORDERED_ACCESS; a buffer's
-//        initial state in CreateCommittedResource is ignored and buffers are effectively COMMON,
-//        so the debug layer warns if you pass UNORDERED_ACCESS as the creation state)
-//     -> UAV barrier on output (D3D12_RESOURCE_BARRIER_TYPE_UAV): orders the UAV writes so they
-//        are visible to subsequent readers/copies before any other barrier or copy is issued
-//     -> transition output: UNORDERED_ACCESS -> COPY_SOURCE
+// 一次性验证命令顺序（RunValidation）：
+//   Dispatch(2,1,1) 写入输出 UAV
+//     -> （Dispatch 之前：显式转换输出 COMMON -> UNORDERED_ACCESS；缓冲在
+//        CreateCommittedResource 中的初始状态会被忽略，缓冲实际上处于 COMMON，
+//        所以如果创建时传 UNORDERED_ACCESS 调试层会警告）
+//     -> 对输出加 UAV barrier（D3D12_RESOURCE_BARRIER_TYPE_UAV）：在任何其他屏障或拷贝
+//        发出之前，使 UAV 写入对后续读取者/拷贝可见
+//     -> 转换输出：UNORDERED_ACCESS -> COPY_SOURCE
 //     -> CopyBufferRegion(readback, 0, output, 0, 16384)
-//     -> transition output: COPY_SOURCE -> PIXEL_SHADER_RESOURCE (ready for the present SRV;
-//        it stays in this state for the rest of the demo, since the compute pass runs only once)
-//     -> Close + ExecuteCommandLists; queue Signal(fence, value)
-//     -> CPU waits on fence event before Map() (NOT before the copy is enqueued: waiting must
-//        happen on the GPU-completion signal, otherwise Map() could read stale bytes)
-//     -> Map(readRange=[0, 16384]) / memcpy / Unmap(writtenRange=[0, 0]) (CPU only reads)
-//     -> compare 1024 x 4 floats against the CPU reference.
+//     -> 转换输出：COPY_SOURCE -> PIXEL_SHADER_RESOURCE（为 present SRV 准备好；
+//        由于计算 pass 只运行一次，它在剩余 demo 中保持该状态）
+//     -> Close + ExecuteCommandLists；队列 Signal(fence, value)
+//     -> CPU 在 Map() 之前等待 fence 事件（不是在拷贝入队之前等待：等待必须
+//        发生在 GPU 完成信号上，否则 Map() 可能读到陈旧字节）
+//     -> Map(readRange=[0, 16384]) / memcpy / Unmap(writtenRange=[0, 0])（CPU 只读）
+//     -> 比较 1024 x 4 个 float 与 CPU 参考。
 //
-// D3D12 <-> Vulkan mapping (Vulkan implementation pending; same shader layout):
-//   STRUCTURED_BUFFER input SRV (t0)             <-> storage buffer (read-only), set 0 binding 0
-//   STRUCTURED_BUFFER output UAV (u0)            <-> storage buffer (read-write), set 0 binding 1
-//   b0 root constants 16 B                        <-> vkCmdPushConstants(16 B, COMPUTE)
-//   Dispatch(2, 1, 1) with [numthreads(64,1,1)]   <-> vkCmdDispatch(2, 1, 1)
-//   UAV barrier + UNORDERED_ACCESS->COPY_SOURCE   <-> COMPUTE_SHADER|TRANSFER shader-write/read
-//                                                    memory barrier + buffer usage/queue sync
-//   CopyBufferRegion to READBACK heap             <-> vkCmdCopyBuffer to host-visible/coherent buffer
-//   fence waited before Map()                     <-> vkWaitForFences (or queue idle) before mapping
+// D3D12 <-> Vulkan 映射（Vulkan 实现待定；相同着色器布局）：
+//   STRUCTURED_BUFFER 输入 SRV (t0)              <-> 存储缓冲（只读），set 0 binding 0
+//   STRUCTURED_BUFFER 输出 UAV (u0)              <-> 存储缓冲（读写），set 0 binding 1
+//   b0 root constants 16 B                       <-> vkCmdPushConstants(16 B, COMPUTE)
+//   Dispatch(2, 1, 1) 配合 [numthreads(64,1,1)]  <-> vkCmdDispatch(2, 1, 1)
+//   UAV barrier + UNORDERED_ACCESS->COPY_SOURCE  <-> COMPUTE_SHADER|TRANSFER 着色器写入/读取
+//                                                    内存屏障 + 缓冲 usage/队列同步
+//   CopyBufferRegion 到 READBACK 堆              <-> vkCmdCopyBuffer 到 host-visible/coherent 缓冲
+//   Map() 前等待 fence                           <-> 映射前 vkWaitForFences（或队列空闲）
+//   present PS 中的输出 SRV (t0)                 <-> fragment 阶段中的存储缓冲（只读）
+// ---------------------------------------------------------------------------
 //   output SRV (t0) in present PS                 <-> storage buffer (read-only) in fragment stage
 // ---------------------------------------------------------------------------
 #pragma once
@@ -96,17 +96,17 @@ using Microsoft::WRL::ComPtr;
 
 class ComputeBufferReadbackResources {
 public:
-    // Must match shaders/compute_readback.hlsl and common/DemoAssets.h.
+    // 必须与 shaders/compute_readback.hlsl 和 common/DemoAssets.h 一致。
     static constexpr UINT kElementCount = common::kComputeReadbackElementCount;         // 1024
     static constexpr UINT kElementsPerThread = common::kComputeReadbackElementsPerThread; // 8
     static constexpr UINT kThreadGroupSize = common::kComputeReadbackThreadGroupSize;   // 64
     static constexpr UINT kElementStride = common::kComputeReadbackElementStride;       // 16 bytes
     static constexpr UINT kBufferBytes = kElementCount * kElementStride;                // 16384 bytes
-    // ceil(1024 / (64 * 8)) = 2 groups; the shader guards index < elementCount for other sizes.
+    // ceil(1024 / (64 * 8)) = 2 组；着色器对其他尺寸用 index < elementCount 保护。
     static constexpr UINT kDispatchGroups = (kElementCount + kThreadGroupSize * kElementsPerThread - 1) /
                                             (kThreadGroupSize * kElementsPerThread);
 
-    // Must match ReadbackParams in shaders/compute_readback.hlsl: 4 DWORDs = 16 bytes (b0 root constants).
+    // 必须与 shaders/compute_readback.hlsl 中的 ReadbackParams 一致：4 个 DWORD = 16 字节（b0 root constants）。
     struct ReadbackParams {
         UINT elementCount;       // 1024
         UINT elementsPerThread;  // 8
@@ -125,10 +125,10 @@ public:
         CreateSyncObjects();
     }
 
-    // Runs the compute pass ONCE, copies the output buffer into the READBACK buffer, waits for
-    // the copy to finish on the GPU, maps the readback memory, compares every float against the
-    // CPU reference (tolerance 0), and logs the result. expectFailure injects the shader's
-    // deliberate last-element fault and expects the comparison to catch it (the process then exits
+    // 只运行一次计算 pass，把输出缓冲拷贝进 READBACK 缓冲，等待 GPU 上拷贝完成，
+    // 映射回读内存，把每个 float 与 CPU 参考比较（容差 0），并记录结果。
+    // expectFailure 注入着色器故意设置的最后一个元素错误，并期望比较捕获它
+    // （进程随后以非零退出：负向对照绝不能看起来像 PASS）。
     // non-zero: the negative control must NOT look like a PASS).
     void RunValidation(bool expectFailure) {
         if (m_validated) {
@@ -144,7 +144,7 @@ public:
         HR(device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, allocator.Get(), nullptr,
                                      IID_PPV_ARGS(&cmdList)));
 
-        // ---- record the one-shot compute + copy command list ----
+        // ---- 录制一次性计算 + 拷贝命令列表 ----
         ID3D12DescriptorHeap* heaps[] = {m_descriptorHeap.Get()};
         cmdList->SetDescriptorHeaps(1, heaps);
 
@@ -156,17 +156,17 @@ public:
 
         cmdList->SetComputeRootSignature(m_computeRootSignature.Get());
         cmdList->SetPipelineState(m_computePipelineState.Get());
-        // b0: 4 DWORDs = 16 bytes (elementCount, elementsPerThread, breakLastElement, padding).
+        // b0：4 个 DWORD = 16 字节（elementCount、elementsPerThread、breakLastElement、padding）。
         cmdList->SetComputeRoot32BitConstants(0, 4, &params, 0);
-        // Root parameter 1: input SRV descriptor table (t0) -> descriptor heap entry [0].
+        // Root 参数 1：输入 SRV 描述符表（t0）-> 描述符堆条目 [0]。
         cmdList->SetComputeRootDescriptorTable(1, m_inputSrvGpu);
-        // Root parameter 2: output UAV descriptor table (u0) -> descriptor heap entry [1].
+        // Root 参数 2：输出 UAV 描述符表（u0）-> 描述符堆条目 [1]。
         cmdList->SetComputeRootDescriptorTable(2, m_outputUavGpu);
 
-        // The output buffer was created in COMMON (see CreateBuffersAndViews: D3D12 ignores the
-        // InitialState of BUFFER resources and the debug layer warns if UNORDERED_ACCESS is passed
-        // at creation time). Declare the transition to UNORDERED_ACCESS explicitly before the
-        // Dispatch writes it through the UAV; the matching transition to COPY_SOURCE follows the
+        // 输出缓冲以 COMMON 创建（见 CreateBuffersAndViews：D3D12 忽略 BUFFER 资源的
+        // InitialState，创建时传 UNORDERED_ACCESS 调试层会警告）。在 Dispatch 通过 UAV
+        // 写入它之前，显式声明转换到 UNORDERED_ACCESS；匹配的转换到 COPY_SOURCE 在下方
+        // UAV barrier 之后执行，因此状态序列是 COMMON -> UNORDERED_ACCESS -> COPY_SOURCE。
         // UAV barrier below, so the state sequence is COMMON -> UNORDERED_ACCESS -> COPY_SOURCE.
         D3D12_RESOURCE_BARRIER outputToUav{};
         outputToUav.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
@@ -177,18 +177,18 @@ public:
         outputToUav.Transition.StateAfter = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
         cmdList->ResourceBarrier(1, &outputToUav);
 
-        // 64x1x1 threads/group, 8 elements per thread -> 2 groups x 64 threads x 8 = 1024.
+        // 每组 64x1x1 线程，每线程 8 个元素 -> 2 组 x 64 线程 x 8 = 1024。
         cmdList->Dispatch(kDispatchGroups, 1, 1);
 
         LOG_INFO("[ComputeReadback] Dispatch(%u, 1, 1) with [numthreads(%u, 1, 1)] x %u elements/thread = %u elements; breakLastElement=%u",
                  kDispatchGroups, kThreadGroupSize, kElementsPerThread,
                  kDispatchGroups * kThreadGroupSize * kElementsPerThread, params.breakLastElement);
 
-        // UAV barrier: the compute shader just wrote m_output through its UAV. Before another
-        // unit (here the copy engine reading it in COPY_SOURCE state) consumes those writes, a UAV
-        // barrier orders the unordered-access writes and makes them visible. Without it, the
-        // copy could observe partially written / stale data (and the debug layer can flag the
-        // hazard). This is separate from the state transition below: the barrier orders the UAV
+        // UAV barrier：计算着色器刚通过 UAV 写入 m_output。在其他单元（这里是拷贝引擎
+        // 以 COPY_SOURCE 状态读取它）消费这些写入之前，UAV barrier 会排序无序访问写入并使它们
+        // 可见。没有它，拷贝可能观察到部分写入/陈旧数据（调试层也可以标记该冒险）。
+        // 这与下方的状态转换不同：barrier 排序 UAV 写入，转换改变资源状态使
+        // CopyBufferRegion 合法。
         // writes, the transition changes the resource state so CopyBufferRegion is legal.
         D3D12_RESOURCE_BARRIER uavBarrier{};
         uavBarrier.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
@@ -196,8 +196,8 @@ public:
         uavBarrier.UAV.pResource = m_output.Get();
         cmdList->ResourceBarrier(1, &uavBarrier);
 
-        // CopyBufferRegion requires the source buffer to be in COPY_SOURCE state (it is currently
-        // UNORDERED_ACCESS after the dispatch). The destination READBACK buffer was created in
+        // CopyBufferRegion 要求源缓冲处于 COPY_SOURCE 状态（dispatch 之后它当前是
+        // UNORDERED_ACCESS）。目标 READBACK 缓冲以 COPY_DEST 创建，且从不离开该状态。
         // COPY_DEST and never leaves that state.
         D3D12_RESOURCE_BARRIER toCopySource{};
         toCopySource.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
@@ -208,13 +208,13 @@ public:
         toCopySource.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_SOURCE;
         cmdList->ResourceBarrier(1, &toCopySource);
 
-        // GPU-side copy of the whole 16384-byte result into the READBACK heap. No CPU involvement,
-        // no Map yet: this only records the copy on the command list.
+        // GPU 侧把整个 16384 字节结果拷贝进 READBACK 堆。没有 CPU 参与，
+        // 也没有 Map：这里只在命令列表上记录拷贝。
         cmdList->CopyBufferRegion(m_readback.Get(), 0, m_output.Get(), 0, kBufferBytes);
 
-        // The compute pass runs once; afterwards the same output buffer is read every frame by the
-        // present pixel shader through an SRV, which requires PIXEL_SHADER_RESOURCE state. Leave it
-        // there permanently (the next validation run would need to transition back if re-run).
+        // 计算 pass 只运行一次；之后同一个输出缓冲每帧被 present 像素着色器通过 SRV 读取，
+        // 这要求 PIXEL_SHADER_RESOURCE 状态。让它永久留在该状态（如果下次重跑验证需要
+        // 再转换回去）。
         D3D12_RESOURCE_BARRIER toPresentSrv{};
         toPresentSrv.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
         toPresentSrv.Flags = D3D12_RESOURCE_BARRIER_FLAG_NONE;
@@ -228,16 +228,16 @@ public:
         ID3D12CommandList* lists[] = {cmdList.Get()};
         m_context->Queue()->ExecuteCommandLists(1, lists);
 
-        // Fence: Signal(value) is queued AFTER the command list, so the fence reaches 'value' only
-        // after Dispatch + UAV barrier + CopyBufferRegion have completed on the GPU. The CPU must
-        // wait for that signal before Map(); mapping earlier would race with the GPU copy and read
-        // whatever happened to be in system memory (usually zeros or stale bytes).
+        // Fence：Signal(value) 在命令列表之后入队，因此只有 Dispatch + UAV barrier +
+        // CopyBufferRegion 在 GPU 上完成后，fence 才达到 value。CPU 必须在 Map() 之前
+        // 等待该信号；更早映射会与 GPU 拷贝竞争，读到系统内存里碰巧存在的内容
+        // （通常是零或陈旧字节）。
         const UINT64 fenceValue = ++m_fenceValue;
         HR(m_context->Queue()->Signal(m_fence.Get(), fenceValue));
         if (m_fence->GetCompletedValue() < fenceValue) {
-            // Register the wait BEFORE checking/completing via SetEventOnCompletion; with an
-            // auto-reset event a signal between the check and the wait is remembered by the kernel
-            // and wakes WaitForSingleObject immediately.
+            // 在检查/完成之前通过 SetEventOnCompletion 注册等待；对于
+            // 自动重置事件，检查与等待之间的信号会被内核记住，
+            // 并立即唤醒 WaitForSingleObject。
             HR(m_fence->SetEventOnCompletion(fenceValue, m_fenceEvent));
             const DWORD waitResult = WaitForSingleObject(m_fenceEvent, INFINITE);
             if (waitResult != WAIT_OBJECT_0) {
@@ -247,15 +247,15 @@ public:
         LOG_INFO("[ComputeReadback] GPU copy finished (fence %llu waited); mapping READBACK buffer of %u B",
                  static_cast<unsigned long long>(fenceValue), kBufferBytes);
 
-        // Map/Unmap semantics on a READBACK buffer:
-        //   * READBACK heap is system memory that the GPU writes (via CopyBufferRegion) and the CPU
-        //     reads. Map() returns a CPU pointer valid until Unmap(); it is only legal now that the
-        //     fence has completed, so the copy has definitely finished.
-        //   * pReadRange says which bytes the CPU intends to READ (the whole 16384-byte buffer).
-        //     This is a hint to the runtime for readback caching/validation; it does not copy data.
-        //   * Unmap's pWrittenRange tells the runtime which bytes the CPU WROTE. It is empty
-        //     ({0, 0}) because this CPU only reads; declaring writes would be wrong (and on an
-        //     UPLOAD buffer the written range is what gets flushed to the GPU, but READBACK is
+        // READBACK 缓冲上的 Map/Unmap 语义：
+        //   * READBACK 堆是 GPU 写入（通过 CopyBufferRegion）、CPU 读取的系统内存。
+        //     Map() 返回在 Unmap() 之前有效的 CPU 指针；只有 fence 完成后才合法，
+        //     因为此时拷贝肯定完成了。
+        //   * pReadRange 说明 CPU 打算读取哪些字节（整个 16384 字节缓冲）。
+        //     这是给运行时用于回读缓存/验证的提示；它不拷贝数据。
+        //   * Unmap 的 pWrittenRange 告诉运行时 CPU 写了哪些字节。这里为空
+        //     （{0, 0}），因为 CPU 只读；声明写入是错误的（在 UPLOAD 缓冲上
+        //     写入范围才是刷到 GPU 的内容，但 READBACK 只是 GPU->CPU）。
         //     GPU->CPU only).
         std::vector<common::ReadbackElement> gpuResult(kElementCount);
         void* mapped = nullptr;
@@ -267,12 +267,12 @@ public:
 
         CompareAgainstReference(gpuResult, expectFailure);
 
-        // Local command list/allocator can be released now: the fence wait above proved the GPU is
-        // done with them. (m_cmdList remains for per-frame present.)
+        // 局部命令列表/分配器现在可以释放：上述 fence 等待已证明 GPU 不再使用它们。
+        // （m_cmdList 保留用于每帧 present。）
     }
 
-    // Resets the demo command list for this frame slot. A reset command list forgets descriptor
-    // heaps, root signature and PSO, so RenderPresent binds them again each frame.
+    // 为当前帧 slot 重置 demo 命令列表。重置后的命令列表会忘记描述符堆、
+    // root signature 和 PSO，因此 RenderPresent 每帧重新绑定它们。
     ID3D12GraphicsCommandList* BeginRecording(UINT slot) {
         HR(m_cmdList->Reset(m_context->AllocatorOf(slot), nullptr));
         return m_cmdList.Get();
@@ -327,14 +327,14 @@ private:
     }
 
     // =======================================================================
-    // 1. Three buffers + one descriptor heap with three views
+    // 1. 三个缓冲 + 一个包含三个视图的描述符堆
     // =======================================================================
     void CreateBuffersAndViews() {
         ID3D12Device* device = m_context->Device();
 
-        // ---- input: UPLOAD heap, CPU writes once, GPU reads as StructuredBuffer (t0) ----
-        // UPLOAD heap is CPU-writable system memory; the resource is created in GENERIC_READ so
-        // the compute shader's SRV can read it without any state transition.
+        // ---- 输入：UPLOAD 堆，CPU 写一次，GPU 作为 StructuredBuffer (t0) 读取 ----
+        // UPLOAD 堆是 CPU 可写系统内存；资源以 GENERIC_READ 创建，因此
+        // 计算着色器的 SRV 无需任何状态转换即可读取它。
         D3D12_HEAP_PROPERTIES uploadHeap{};
         uploadHeap.Type = D3D12_HEAP_TYPE_UPLOAD;
         const D3D12_RESOURCE_DESC inputDesc = BufferDesc(kBufferBytes, D3D12_RESOURCE_FLAG_NONE);
@@ -342,11 +342,11 @@ private:
             &uploadHeap, D3D12_HEAP_FLAG_NONE, &inputDesc,
             D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, IID_PPV_ARGS(&m_input)));
 
-        // Map the UPLOAD buffer, copy the deterministic input in, Unmap with the written range.
-        // pReadRange = {0, 0}: the CPU does not need to read this WRITE_COMBINED memory (reading
-        // could be slow); pWrittenRange = {0, kBufferBytes}: Unmap flushes the CPU writes so the
-        // GPU sees them. (A persistent Map would also work; mapping around the upload is simpler
-        // to reason about for a one-shot input buffer.)
+        // 映射 UPLOAD 缓冲，拷入确定性输入，以写入范围 Unmap。
+        // pReadRange = {0, 0}：CPU 不需要读这块 WRITE_COMBINED 内存（读取
+        // 可能很慢）；pWrittenRange = {0, kBufferBytes}：Unmap 刷新 CPU 写入，
+        // 使 GPU 看到它们。（持久映射也可以；对一次性输入缓冲，在上传前后映射
+        // 更易于推理。）
         void* mappedInput = nullptr;
         const D3D12_RANGE noCpuReads{0, 0};
         HR(m_input->Map(0, &noCpuReads, &mappedInput));
@@ -354,14 +354,14 @@ private:
         const D3D12_RANGE cpuWroteAll{0, static_cast<SIZE_T>(kBufferBytes)};
         m_input->Unmap(0, &cpuWroteAll);
 
-        // ---- output: DEFAULT heap (VRAM), UAV write target, ALLOW_UNORDERED_ACCESS ----
-        // Created in COMMON, not UNORDERED_ACCESS: D3D12 treats buffer resources as COMMON at
-        // creation and the debug layer emits "Ignoring InitialState D3D12_RESOURCE_STATE_UNORDERED_ACCESS
-        // ... Buffers are effectively created in state COMMON" if you ask for UAV as the creation
-        // state. RunValidation therefore records an explicit COMMON -> UNORDERED_ACCESS transition
-        // before the Dispatch; this is also the correct state declaration for a buffer UAV write.
-        // This buffer is the one that will be copied to the READBACK buffer; it cannot be mapped
-        // by the CPU because Map() is only legal on UPLOAD/READBACK heaps.
+        // ---- 输出：DEFAULT 堆（VRAM），UAV 写入目标，ALLOW_UNORDERED_ACCESS ----
+        // 以 COMMON 创建，而不是 UNORDERED_ACCESS：D3D12 把缓冲资源视为创建时处于
+        // COMMON，若你请求 UAV 作为创建状态，调试层会发出 "Ignoring InitialState
+        // D3D12_RESOURCE_STATE_UNORDERED_ACCESS ... Buffers are effectively created in state
+        // COMMON"。因此 RunValidation 在 Dispatch 之前录制显式
+        // COMMON -> UNORDERED_ACCESS 转换；对于缓冲 UAV 写入这也是正确的状态声明。
+        // 这个缓冲就是要拷贝到 READBACK 缓冲的缓冲；CPU 不能映射它，
+        // 因为 Map() 只对 UPLOAD/READBACK 堆合法。
         D3D12_HEAP_PROPERTIES defaultHeap{};
         defaultHeap.Type = D3D12_HEAP_TYPE_DEFAULT;
         const D3D12_RESOURCE_DESC outputDesc =
@@ -370,9 +370,9 @@ private:
             &defaultHeap, D3D12_HEAP_FLAG_NONE, &outputDesc,
             D3D12_RESOURCE_STATE_COMMON, nullptr, IID_PPV_ARGS(&m_output)));
 
-        // ---- readback: READBACK heap (CPU-readable system memory) ----
-        // A READBACK buffer is GPU-write -> CPU-read only; it is created in COPY_DEST, which is
-        // where CopyBufferRegion writes. It has no UAV/render flags and cannot be a compute target.
+        // ---- 回读：READBACK 堆（CPU 可读系统内存）----
+        // READBACK 缓冲只用于 GPU 写 -> CPU 读；它以 COPY_DEST 创建，
+        // 即 CopyBufferRegion 写入的位置。它没有 UAV/渲染标志，不能作为计算目标。
         D3D12_HEAP_PROPERTIES readbackHeap{};
         readbackHeap.Type = D3D12_HEAP_TYPE_READBACK;
         const D3D12_RESOURCE_DESC readbackDesc = BufferDesc(kBufferBytes, D3D12_RESOURCE_FLAG_NONE);
@@ -380,7 +380,7 @@ private:
             &readbackHeap, D3D12_HEAP_FLAG_NONE, &readbackDesc,
             D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&m_readback)));
 
-        // ---- one shader-visible CBV_SRV_UAV heap: [0] input SRV, [1] output UAV, [2] output SRV ----
+        // ---- 一个 shader 可见的 CBV_SRV_UAV 堆：[0] 输入 SRV、[1] 输出 UAV、[2] 输出 SRV ----
         D3D12_DESCRIPTOR_HEAP_DESC heapDesc{};
         heapDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
         heapDesc.NumDescriptors = 3;
@@ -406,9 +406,9 @@ private:
         m_outputSrvGpu = gpuStart;
         m_outputSrvGpu.ptr += 2 * increment;
 
-        // Structured buffer SRV: Format = UNKNOWN, StructureByteStride = 16 (sizeof float4),
-        // NumElements = 1024. The same descriptor description is used for the input buffer and
-        // for the output buffer viewed read-only by the present pixel shader.
+        // 结构化缓冲 SRV：Format = UNKNOWN，StructureByteStride = 16（sizeof float4），
+        // NumElements = 1024。输入缓冲和 present 像素着色器只读查看的输出缓冲
+        // 使用相同的描述符描述。
         D3D12_SHADER_RESOURCE_VIEW_DESC srvDesc{};
         srvDesc.Format = DXGI_FORMAT_UNKNOWN;
         srvDesc.ViewDimension = D3D12_SRV_DIMENSION_BUFFER;
@@ -420,7 +420,7 @@ private:
         device->CreateShaderResourceView(m_input.Get(), &srvDesc, inputSrvCpu);
         device->CreateShaderResourceView(m_output.Get(), &srvDesc, outputSrvCpu);
 
-        // Structured buffer UAV: RWStructuredBuffer<float4> -> UNKNOWN format + 16-byte stride.
+        // 结构化缓冲 UAV：RWStructuredBuffer<float4> -> UNKNOWN 格式 + 16 字节步长。
         D3D12_UNORDERED_ACCESS_VIEW_DESC uavDesc{};
         uavDesc.Format = DXGI_FORMAT_UNKNOWN;
         uavDesc.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
@@ -436,12 +436,12 @@ private:
     }
 
     // =======================================================================
-    // 2. Root signatures
+    // 2. Root signature
     // =======================================================================
     void CreateRootSignatures() {
         ID3D12Device* device = m_context->Device();
 
-        // ---- compute root signature: b0 constants + t0 input SRV + u0 output UAV ----
+        // ---- 计算 root signature：b0 常量 + t0 输入 SRV + u0 输出 UAV ----
         {
             D3D12_DESCRIPTOR_RANGE srvRange{};
             srvRange.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
@@ -489,7 +489,7 @@ private:
                 IID_PPV_ARGS(&m_computeRootSignature)));
         }
 
-        // ---- present root signature: one SRV table (t0) in the PIXEL stage, no sampler/constants ----
+        // ---- present root signature：PIXEL 阶段一个 SRV 表（t0），无采样器/常量 ----
         {
             D3D12_DESCRIPTOR_RANGE srvRange{};
             srvRange.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
@@ -521,14 +521,14 @@ private:
     }
 
     // =======================================================================
-    // 3. Compute PSO (compute_readback.cs.cso) + present PSO (fullscreen triangle)
+    // 3. 计算 PSO（compute_readback.cs.cso）+ present PSO（全屏三角形）
     // =======================================================================
     void CreatePipelineStates() {
         m_csBytecode = common::LoadBinaryFile(SHADER_DIR "/compute_readback.cs.cso");
         m_vsPresentBytecode = common::LoadBinaryFile(SHADER_DIR "/compute_readback_present.vs.cso");
         m_psPresentBytecode = common::LoadBinaryFile(SHADER_DIR "/compute_readback_present.ps.cso");
 
-        // -------- compute PSO --------
+        // -------- 计算 PSO --------
         {
             D3D12_COMPUTE_PIPELINE_STATE_DESC desc{};
             desc.pRootSignature = m_computeRootSignature.Get();
@@ -539,12 +539,12 @@ private:
             HR(m_context->Device()->CreateComputePipelineState(&desc, IID_PPV_ARGS(&m_computePipelineState)));
         }
 
-        // -------- present PSO: fullscreen triangle reading the output StructuredBuffer as SRV --------
+        // -------- present PSO：全屏三角形，通过 SRV 读取输出 StructuredBuffer --------
         {
             D3D12_GRAPHICS_PIPELINE_STATE_DESC desc{};
             desc.VS = {m_vsPresentBytecode.data(), m_vsPresentBytecode.size()};
             desc.PS = {m_psPresentBytecode.data(), m_psPresentBytecode.size()};
-            // Empty input layout: VSMain builds the fullscreen triangle from SV_VertexID 0..2.
+            // 空输入布局：VSMain 由 SV_VertexID 0..2 构建全屏三角形。
             desc.InputLayout = {nullptr, 0};
             desc.IBStripCutValue = D3D12_INDEX_BUFFER_STRIP_CUT_VALUE_DISABLED;
 
@@ -574,7 +574,7 @@ private:
             rt.LogicOp = D3D12_LOGIC_OP_NOOP;
             rt.RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
 
-            // No depth attachment: the fullscreen triangle covers every pixel once.
+            // 无深度附件：全屏三角形每个像素覆盖一次。
             desc.DepthStencilState.DepthEnable = FALSE;
             desc.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
             desc.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_ALWAYS;
@@ -613,9 +613,9 @@ private:
     }
 
     void CreateSyncObjects() {
-        // Dedicated fence + auto-reset Win32 event for the one-shot compute/readback pass. The
-        // demo does not use the context's per-frame fence here: this fence gates CPU Map() of the
-        // READBACK buffer on the exact command list that recorded Dispatch + CopyBufferRegion.
+        // 用于一次性计算/回读 pass 的专用 fence + 自动重置 Win32 事件。
+        // 这里 demo 不使用 context 的每帧 fence：该 fence 把 READBACK 缓冲的 CPU Map()
+        // 精确地门控在录制了 Dispatch + CopyBufferRegion 的命令列表上。
         HR(m_context->Device()->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&m_fence)));
         m_fenceValue = 0;
         m_fenceEvent = CreateEventExW(nullptr, nullptr, 0, EVENT_ALL_ACCESS);
@@ -625,7 +625,7 @@ private:
     }
 
     // =======================================================================
-    // 4. Compare 1024 x 4 floats against the CPU reference (tolerance 0)
+    // 4. 比较 1024 x 4 个 float 与 CPU 参考（容差 0）
     // =======================================================================
     void CompareAgainstReference(const std::vector<common::ReadbackElement>& gpuResult,
                                  bool expectFailure) {
@@ -641,9 +641,9 @@ private:
             for (UINT channel = 0; channel < 4; ++channel) {
                 const float want = expected.value[channel];
                 const float got = gpuResult[i].value[channel];
-                // The generator makes every value an exact binary fraction and the operation is
-                // exact arithmetic, so the comparison is exact (tolerance 0.0f). A real failure
-                // (wrong index, stale readback, missing barrier, shader bug) shows up as a
+                // 生成器使每个值都是精确二进制分数，运算是精确算术，因此比较是精确的
+                // （容差 0.0f）。真实失败（索引错误、陈旧回读、缺少屏障、着色器 bug）
+                // 会表现为非零 float 差；使用小 epsilon 有隐藏它的风险。
                 // non-zero float difference; using a small epsilon would risk hiding it.
                 if (std::fabs(got - want) > 0.0f) {
                     ++mismatchedValues;
@@ -667,7 +667,7 @@ private:
 
         const std::size_t matchedElements = kElementCount - mismatchedElements;
         if (mismatchedValues == 0) {
-            // Exact phrasing required by the task/acceptance check: N/N elements match (tolerance 0).
+            // 任务/验收检查要求的精确措辞：N/N 个元素匹配（容差 0）。
             LOG_INFO("[verify] %u/%u elements match (tolerance 0)", kElementCount, kElementCount);
         } else {
             LOG_ERROR("[verify] %zu/%u elements match (tolerance 0); %zu value mismatch(es) in %zu element(s)",
@@ -675,10 +675,10 @@ private:
         }
 
         if (expectFailure) {
-            // Negative control: --expect-failure is supposed to make the shader wrong at exactly
-            // one place (last element, channel X: minus 1.0), so the check MUST notice it and the
-            // process MUST exit non-zero. If the check still says 1024/1024 match, the negative
-            // control failed and that is a real error in the test or in the fault-injection path.
+            // 负向对照：--expect-failure 应使着色器恰好在一处（最后一个元素，
+            // X 通道：减 1.0）出错，因此检查必须注意到它，进程必须以非零
+            // 退出。如果检查仍说 1024/1024 匹配，则负向对照失败，这是测试或
+            // 故障注入路径的真实错误。
             const bool exactExpectedFault =
                 mismatchedValues == 1 && firstMismatchElement == static_cast<int>(kElementCount - 1) &&
                 firstMismatchChannel == 0;
