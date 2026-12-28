@@ -1,11 +1,11 @@
-// D3D12 resize_swapchain_rebuild entry point.
-// Shared scaffolding (command line, window, context, frame loop, timing, --screenshot/--self-test)
-// lives in common/DemoRunner.h; this example's code lives next to this file:
-//   ResizeSwapchainResources.h — root signature, depth_test PSO (shader reused, not copied), cube
-//                                VB/IB, command list, and the size-dependent depth buffer + DSV
-//                                (RebuildDepthTarget on resize)
-//   ResizeSwapchainDemo.h      — per-frame cube recording, Resize(width,height) path, WM_SIZE
-//                                handling hookup (via DemoRunner + Window), --resize-test script
+// D3D12 resize_swapchain_rebuild 入口。
+// 共享脚手架（命令行、窗口、context、帧循环、计时、--screenshot/--self-test）
+// 位于 common/DemoRunner.h；本示例的代码与文件同目录：
+//   ResizeSwapchainResources.h —— root signature、depth_test PSO（着色器复用，不复制）、立方体
+//                                VB/IB、命令列表，以及与尺寸相关的深度缓冲 + DSV
+//                                （resize 时 RebuildDepthTarget）
+//   ResizeSwapchainDemo.h      —— 每帧立方体录制、Resize(width,height) 路径、WM_SIZE
+//                                事件接入（经 DemoRunner + Window）、--resize-test 脚本
 #include "ResizeSwapchainDemo.h"
 
 #include "DemoRunner.h"

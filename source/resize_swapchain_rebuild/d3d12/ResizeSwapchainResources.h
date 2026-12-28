@@ -1,33 +1,33 @@
 // ---------------------------------------------------------------------------
-// [Resize + Swap Chain Rebuild] D3D12 resources — creation and one-time setup
+// [Resize + Swap Chain Rebuild] D3D12 资源 —— 创建与一次性初始化
 //
-// The scene is intentionally the depth_test rotating cube: this example is about window resize
-// and swap-chain recreation, not about new rendering features. The shared shader
-// shaders/depth_test.hlsl is reused UNCHANGED (no copy): the demo loads the already compiled
-// SHADER_DIR/depth_test.vs.cso and depth_test.ps.cso, which the depth_test shader set builds.
+// 场景特意使用 depth_test 的旋转立方体：本示例关注窗口 resize 与 swap chain 重建，
+// 而不是新的渲染特性。共享着色器 shaders/depth_test.hlsl 原样复用（不复制）：demo
+// 直接加载已编译好的 SHADER_DIR/depth_test.vs.cso 与 depth_test.ps.cso，它们由
+// depth_test 着色器集构建。
 //
-// What lives here (created once, independent of the client size):
-//   * root signature : b0 root constants 16 DWORDs (64-byte mvp), VERTEX visibility, ALLOW_IA
-//   * PSO            : depth_test PSO verbatim (VertexPC layout, cull BACK + CCW, LESS depth test
-//                      + write ALL, blend OFF, D32_FLOAT depth, RGBA8_UNORM RTV)
-//   * cube VB/IB     : VertexPC 8 vertices + 36 uint16 indices (same cube as depth_test)
-//   * command list   : direct command list reset per frame with the slot's allocator
+// 这里的内容（只创建一次，与客户区尺寸无关）：
+//   * root signature ：b0 root constants 16 个 DWORD（64 字节 mvp），VERTEX 可见性，ALLOW_IA
+//   * PSO            ：与 depth_test 完全一致的 PSO（VertexPC 布局、cull BACK + CCW、LESS 深度测试
+//                      + 写 ALL、混合 OFF、D32_FLOAT 深度、RGBA8_UNORM RTV）
+//   * cube VB/IB     ：VertexPC 8 个顶点 + 36 个 uint16 索引（与 depth_test 相同的立方体）
+//   * command list   ：直接命令列表，每帧用当前 slot 的 allocator 重置
 //
-// What is SIZE-DEPENDENT and therefore rebuilt in RebuildDepthTarget() after every swap chain
-// resize:
-//   * the D32_FLOAT depth buffer (its Width/Height are fixed at creation)
-//   * its DSV descriptor heap/descriptor
+// 与尺寸相关、因此在每次 swap chain resize 后都要在 RebuildDepthTarget() 中重建的内容：
+//   * D32_FLOAT 深度缓冲（其 Width/Height 在创建时固定）
+//   * 它的 DSV 描述符堆/描述符
 //
-// Why the PSO does NOT need to be rebuilt on resize:
-//   A graphics PSO captures formats, states, shaders and sample count, but NOT the render target
-//   or depth buffer pixel dimensions. Viewport and scissor rectangle are dynamic state set per
-//   command list (RSSetViewports/RSSetScissorRects), and the projection matrix is a per-frame
-//   constant, so the same PSO keeps working after ResizeBuffers. What DOES have to change:
-//   swap-chain back buffers + RTVs (see d3d12::Context::Resize), the depth buffer + DSV
-//   (below), and the viewport/scissor/projection (ResizeSwapchainDemo.h).
+// 为什么 resize 时 PSO 不需要重建：
+//   图形 PSO 捕获的是格式、状态、着色器和采样数，而不是渲染目标或深度缓冲的像素尺寸。
+//   Viewport 和 scissor 矩形是每帧通过命令列表设置的动态状态（RSSetViewports/RSSetScissorRects），
+//   投影矩阵是每帧常量，因此同一个 PSO 在 ResizeBuffers 之后继续可用。真正必须变化的是：
+//   swap-chain 后台缓冲 + RTV（见 d3d12::Context::Resize）、深度缓冲 + DSV
+//   （见下文），以及 viewport/scissor/投影（见 ResizeSwapchainDemo.h）。
 //
-// Release ordering on resize:
-//   d3d12::Context::Resize() calls WaitForGpu() BEFORE releasing the old back buffers. Only after
+// resize 时的释放顺序：
+//   d3d12::Context::Resize() 在释放旧后台缓冲之前先调用 WaitForGpu()。只有等它返回后，
+//   这里才释放旧深度缓冲和 DSV 堆，因此此时 GPU 已空闲，不会有命令列表仍在引用它们。
+// ---------------------------------------------------------------------------
 //   it returns do we release the old depth buffer and DSV heap here, so the GPU is already idle
 //   and no command list can still reference them.
 // ---------------------------------------------------------------------------
@@ -65,22 +65,22 @@ public:
         CreateBuffers();
         CreatePipelineState();
         CreateCommandList();
-        // Initial depth target for the startup size (context.Init already created the swap chain).
+        // 启动尺寸的初始深度目标（context.Init 已经创建了 swap chain）。
         RebuildDepthTarget(context.Device(), context.Width(), context.Height());
     }
 
-    // Resets the per-frame command list for this slot (reset forgets PSO/root/IA bindings).
+    // 为当前 slot 重置每帧命令列表（Reset 会清除 PSO/root/IA 绑定）。
     ID3D12GraphicsCommandList* BeginRecording(UINT slot) {
         HR(m_cmdList->Reset(m_context->AllocatorOf(slot), nullptr));
         return m_cmdList.Get();
     }
 
-    // Recreates the depth buffer + DSV for a new size. The caller guarantees the GPU is idle
-    // (d3d12::Context::Resize called WaitForGpu() before releasing the old back buffers) and has
-    // already updated context.Width()/Height().
+    // 为新尺寸重建深度缓冲 + DSV。调用方保证 GPU 已空闲
+    // （d3d12::Context::Resize 在释放旧后台缓冲前调用了 WaitForGpu()），并且已经
+    // 更新 context.Width()/Height()。
     void RebuildDepthTarget(ID3D12Device* device, UINT width, UINT height) {
-        // Drop the old size-dependent views and texture first. Releasing the DSV heap removes the
-        // descriptor that references the old depth texture; the depth texture itself is then
+        // 先丢弃旧的大小相关视图和纹理。释放 DSV 堆会移除引用旧深度纹理的
+        // 描述符；随后在创建替代资源之前释放深度纹理本身。
         // released before the replacement is created.
         m_dsvHeap.Reset();
         m_depthBuffer.Reset();
@@ -146,7 +146,7 @@ public:
     ID3D12Resource* DepthBuffer() const { return m_depthBuffer.Get(); }
 
 private:
-    // The depth_test cube geometry, unchanged (VertexPC 24 bytes: position float3 + color float3).
+    // 与 depth_test 相同的立方体几何（VertexPC 24 字节：position float3 + color float3）。
     static constexpr common::VertexPC kCubeVertices[8] = {
         {{-1.0f, -1.0f, -1.0f}, {0.25f, 0.25f, 0.25f}}, // 0: back-bottom-left
         {{ 1.0f, -1.0f, -1.0f}, {1.00f, 0.25f, 0.25f}}, // 1: back-bottom-right
@@ -158,7 +158,7 @@ private:
         {{-1.0f,  1.0f,  1.0f}, {0.25f, 1.00f, 1.00f}}, // 7: front-top-left
     };
 
-    // 36 uint16 indices, CCW from outside (matches FrontCounterClockwise = TRUE in the PSO).
+    // 36 个 uint16 索引，从外侧看为 CCW（匹配 PSO 中的 FrontCounterClockwise = TRUE）。
     static constexpr std::uint16_t kCubeIndices[36] = {
         4, 5, 6, 4, 6, 7, // +Z face
         1, 0, 3, 1, 3, 2, // -Z face
@@ -187,7 +187,7 @@ private:
             IID_PPV_ARGS(outResource)));
     }
 
-    // Root signature identical to depth_test: one b0 root-constant block, 16 DWORDs = 64-byte mvp.
+    // 与 depth_test 相同的 root signature：一个 b0 root-constant 块，16 个 DWORD = 64 字节 mvp。
     void CreateRootSignature() {
         D3D12_ROOT_PARAMETER param{};
         param.ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
@@ -234,11 +234,11 @@ private:
         m_indexBufferView.Format = DXGI_FORMAT_R16_UINT; // one uint16 index = 2 bytes
     }
 
-    // PSO identical to depth_test. It is created ONCE and survives ResizeBuffers: formats, culling,
-    // depth state and shaders do not depend on the render target pixel dimensions; viewport and
-    // scissor are dynamic command-list state, and mvp is a per-frame root constant.
+    // 与 depth_test 相同的 PSO。它只创建一次并在 ResizeBuffers 后继续存活：格式、剔除、
+    // 深度状态和着色器都不依赖渲染目标的像素尺寸；viewport 和 scissor 是命令列表动态状态，
+    // mvp 是每帧 root constant。
     void CreatePipelineState() {
-        // Reuse the depth_test shader outputs — never a copy of depth_test.hlsl.
+        // 复用 depth_test 的着色器输出 —— 绝不复制 depth_test.hlsl。
         m_vsBytecode = common::LoadBinaryFile(SHADER_DIR "/depth_test.vs.cso");
         m_psBytecode = common::LoadBinaryFile(SHADER_DIR "/depth_test.ps.cso");
 

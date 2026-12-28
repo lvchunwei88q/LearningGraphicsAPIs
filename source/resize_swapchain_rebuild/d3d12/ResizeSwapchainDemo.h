@@ -1,76 +1,76 @@
 // ---------------------------------------------------------------------------
-// [Resize + Swap Chain Rebuild] D3D12 example — frame recording, Resize path, --resize-test
+// [Resize + Swap Chain Rebuild] D3D12 示例 —— 每帧录制、Resize 路径、--resize-test
 //
-// Scene: the depth_test rotating cube (shared shaders/depth_test.hlsl reused unchanged, no copy).
-// The point of this example is what happens when the window client area changes size.
+// 场景：depth_test 旋转立方体（共享 shaders/depth_test.hlsl 原样复用，不复制）。
+// 本示例的重点是窗口客户区尺寸变化时会发生什么。
 //
 // ===========================================================================
-// 1. The Resize(width, height) path (one code path for manual drag and --resize-test)
+// 1. Resize(width, height) 路径（手动拖拽与 --resize-test 共用同一条代码路径）
 // ===========================================================================
-//   Manual window drag:
-//     Window installs a Win32 subclass on the resizable GLFW window. While the user drags the
-//     border, Windows sends WM_SIZE continuously; the subclass only records the pending size
-//     (m_pendingWidth/Height). WM_EXITSIZEMOVE (mouse released) commits that size once into a
-//     resize request; a non-drag WM_SIZE (maximize/restore) commits immediately. WM_SIZE with
-//     SIZE_MINIMIZED (0x0) is ignored. DemoRunner then calls
+//   手动拖拽窗口：
+//     Window 在可调整大小的 GLFW 窗口上安装 Win32 子类过程。用户拖拽边框期间，
+//     Windows 会持续发送 WM_SIZE；子类过程只记录待处理尺寸（m_pendingWidth/Height）。
+//     WM_EXITSIZEMOVE（松开鼠标）把该尺寸提交一次作为 resize 请求；非拖拽的
+//     WM_SIZE（最大化/还原）立即提交。带 SIZE_MINIMIZED（0x0）的 WM_SIZE 被忽略。
+//     随后 DemoRunner 以提交的尺寸调用
 //         demo.Resize(context, width, height)
-//     with the committed size. Dragging therefore never rebuilds the swap chain every frame;
-//     during the drag Windows simply stretches the last presented image, and a single rebuild
-//     happens when the drag ends — what production engines do.
-//   Automated script (--resize-test):
-//     ConfigureResizeTest() turns on a scripted sequence (sizes below, 10 frames each) that calls
-//     the same Resize(context, width, height) method directly — it does NOT bypass it.
+//     因此拖拽过程中不会每帧重建 swap chain；拖拽期间 Windows 只是拉伸最后一帧已呈现的
+//     图像，拖拽结束时才执行一次重建 —— 这正是生产引擎的做法。
+//   自动化脚本（--resize-test）：
+//     ConfigureResizeTest() 开启脚本化序列（下方尺寸，每个 10 帧），它直接调用同一个
+//     Resize(context, width, height) 方法 —— 不会绕过它。
 //
-//   What Resize does, in order:
-//     1. width <= 0 || height <= 0 (minimized): log, remember pending size, return — NOTHING is
-//        released or rebuilt; the last valid swap chain and depth buffer stay alive.
-//     2. context.Resize(width, height):
-//          a. WaitForGpu() — the GPU must be idle before any old back buffer is released;
-//             in-flight command lists still reference them, ResizeBuffers would fail with
-//             DXGI_ERROR_INVALID_CALL, and releasing under the GPU is a use-after-free;
-//          b. release capture resources, RTV heap and old back buffer references;
-//          c. ResizeBuffers(0, width, height, DXGI_FORMAT_UNKNOWN, 0) — 0 = keep buffer count,
-//             UNKNOWN = keep format, flags 0 = keep creation flags (must match the swap chain's
-//             creation flags, which are none);
-//          d. GetBuffer() the new back buffers, recreate the RTV heap/descriptors, update
-//             context.Width()/Height(); HRESULT failure is logged and thrown (non-zero exit),
-//             never ignored.
-//     3. resources.RebuildDepthTarget(device, width, height) — the D32_FLOAT depth buffer and
-//        its DSV are size-dependent, so they are released and recreated at the new size. Safe
-//        to release here because context.Resize() already waited for the GPU.
-//     4. Next frames compute viewport and scissor from context.Width()/Height(), and the
-//        projection matrix's aspect from the same values — so no stale 1280x720 viewport can
-//        survive a resize.
+//   Resize 按顺序执行：
+//     1. width <= 0 || height <= 0（最小化）：记录日志、保存待处理尺寸并返回 —— 不释放
+//        也不重建任何东西；最后一个有效 swap chain 与深度缓冲保持存活。
+//     2. context.Resize(width, height)：
+//          a. WaitForGpu() —— 释放任何旧后台缓冲前 GPU 必须空闲；
+//             在途命令列表仍引用它们，ResizeBuffers 会以
+//             DXGI_ERROR_INVALID_CALL 失败，且在 GPU 使用期间释放属于释放后使用；
+//          b. 释放捕获资源、RTV 堆和旧后台缓冲引用；
+//          c. ResizeBuffers(0, width, height, DXGI_FORMAT_UNKNOWN, 0) —— 0 表示保持缓冲数量，
+//             UNKNOWN 表示保持格式，flags 0 表示保持创建标志（必须匹配 swap chain 的
+//             创建标志，这里为无）；
+//          d. GetBuffer() 获取新后台缓冲，重建 RTV 堆/描述符，更新
+//             context.Width()/Height()；HRESULT 失败会记录日志并抛出（非零退出），
+//             绝不忽略。
+//     3. resources.RebuildDepthTarget(device, width, height) —— D32_FLOAT 深度缓冲及其
+//        DSV 与尺寸相关，因此按新尺寸释放并重建。此处可以安全释放，因为
+//        context.Resize() 已经等待过 GPU。
+//     4. 后续帧从 context.Width()/Height() 计算 viewport 和 scissor，
+//        并从同样的值计算投影矩阵的宽高比 —— 因此不会有陈旧的 1280x720 viewport
+//        在 resize 后残留。
 //
-//   Why resizing only the viewport is wrong:
-//     The back buffers still have the old pixel dimensions. Present scales the old image to the
-//     new window (blurry/stretched), the depth buffer's dimensions still match the old size
-//     (depth bounds mismatch against the new render target), and the debug layer reports that
-//     the viewport/scissor or depth buffer do not match the render target. The swap-chain back
-//     buffers themselves must be recreated by ResizeBuffers; the viewport is only one of the
-//     pieces that follow the new size.
+//   为什么只调整 viewport 是错的：
+//     后台缓冲仍是旧的像素尺寸。Present 会把旧图像缩放到新窗口（模糊/拉伸），
+//     深度缓冲尺寸仍匹配旧尺寸（深度范围与新的渲染目标不匹配），
+//     调试层会报告 viewport/scissor 或深度缓冲与渲染目标不匹配。
+//     swap-chain 后台缓冲本身必须通过 ResizeBuffers 重建；viewport 只是跟随新尺寸的
+//     其中一块。
 //
-//   What is NOT rebuilt:
-//     * The PSO (formats/shaders/states do not depend on pixel dimensions; viewport and scissor
-//       are dynamic state, mvp is a per-frame constant).
-//     * The vertex/index buffers and the root signature (size-independent).
-//     * The depth STAYS in DEPTH_WRITE for its whole life; the new depth buffer starts in
-//       DEPTH_WRITE and is cleared to 1.0 every frame.
+//   不重建的内容：
+//     * PSO（格式/着色器/状态不依赖像素尺寸；viewport 和 scissor 是动态状态，
+//       mvp 是每帧常量）。
+//     * 顶点/索引缓冲和 root signature（与尺寸无关）。
+//     * 深度在其整个生命周期保持在 DEPTH_WRITE；新深度缓冲以 DEPTH_WRITE 创建，
+//       并每帧清为 1.0。
 //
 // ===========================================================================
-// 2. --resize-test (automated verification, no human dragging)
+// 2. --resize-test（自动化验证，无需人工拖拽）
 // ===========================================================================
-//   Script: initial 1280x720 -> 10 frames -> resize(960,540) -> 10 frames ->
-//           resize(1600,900) -> 10 frames -> resize(1280,720) -> 10 frames -> exit 0.
-//   On the 10th frame of each size the demo requests a one-shot back-buffer capture (the same
-//   path --screenshot uses, inside Context::EndFrame, BEFORE Present), checks that the captured
-//   image really has the new dimensions and is not blank (self-test pixel count) and writes a
-//   PPM resize_<W>x<H>.ppm (to --resize-out-dir, or the --screenshot directory, or cwd). The
-//   log prints the actual back-buffer size and the viewport for each of the 4 sizes. Any failed
-//   stage turns ExitOk() false -> DemoRunner exits with code 1.
+//   脚本：初始 1280x720 -> 10 帧 -> resize(960,540) -> 10 帧 ->
+//         resize(1600,900) -> 10 帧 -> resize(1280,720) -> 10 帧 -> exit 0。
+//   每个尺寸的第 10 帧，demo 请求一次性的后台缓冲捕获（与 --screenshot 相同路径，
+//   在 Context::EndFrame 中、Present 之前），检查捕获图像确实具有新尺寸且非空
+//   （self-test 像素计数），并写出 PPM resize_<W>x<H>.ppm
+//   （写到 --resize-out-dir，或 --screenshot 所在目录，或当前工作目录）。日志会为 4 个
+//   尺寸分别打印实际后台缓冲尺寸与 viewport。任何阶段失败都会把 ExitOk() 置 false
+//   -> DemoRunner 以退出码 1 结束。
 //
-//   Note: --resize-test calls Resize(context, ...) directly instead of going through the Win32
-//   message loop, but it enters the identical Resize method that WM_SIZE/WM_EXITSIZEMOVE
+//   注意：--resize-test 直接调用 Resize(context, ...) 而不是走 Win32 消息循环，
+//   但它进入的是 WM_SIZE/WM_EXITSIZEMOVE 触发的同一个 Resize 方法；因此两条路径
+//   都由同一份重建代码覆盖。
+// ---------------------------------------------------------------------------
 //   triggers; both paths are therefore exercised by the same rebuild code.
 // ---------------------------------------------------------------------------
 #pragma once
@@ -100,12 +100,12 @@ namespace demo {
 
 class ResizeSwapchainDemo {
 public:
-    // Tells DemoRunner to create a resizable GLFW window (only this demo opts in).
+    // 告诉 DemoRunner 创建可调整大小的 GLFW 窗口（只有本 demo 选择启用）。
     static constexpr bool kResizableWindow = true;
 
     static constexpr int kResizeTestStageCount = 4;
     static constexpr int kResizeTestFramesPerStage = 10;
-    // Scripted sizes: initial 1280x720, 960x540, 1600x900, back to 1280x720.
+    // 脚本化尺寸：初始 1280x720、960x540、1600x900，最后回到 1280x720。
     static constexpr int kResizeTestSizes[kResizeTestStageCount][2] = {
         {1280, 720}, {960, 540}, {1600, 900}, {1280, 720},
     };
@@ -117,7 +117,7 @@ public:
                  context.Height(), context.Width(), context.Height());
     }
 
-    // Optional DemoRunner hook: receives the parsed command line options.
+    // 可选的 DemoRunner 钩子：接收解析后的命令行选项。
     void ConfigureResizeTest(bool enabled, const std::string& outDir,
                              const std::string& screenshotPath) {
         m_resizeTestEnabled = enabled;
@@ -136,12 +136,12 @@ public:
         }
     }
 
-    // The one Resize entry point: DemoRunner calls it for committed WM_SIZE/WM_EXITSIZEMOVE
-    // requests, and the --resize-test script calls it for its internal size switches.
+    // 唯一的 Resize 入口：DemoRunner 对提交的 WM_SIZE/WM_EXITSIZEMOVE 请求调用它，
+    // --resize-test 脚本对它内部的尺寸切换也调用它。
     void Resize(d3d12::Context& context, int width, int height) {
         if (width <= 0 || height <= 0) {
-            // Minimized / zero client area: never touch the swap chain, back buffers or depth
-            // target. Remember the pending size and wait for the next valid resize.
+            // 最小化 / 零客户区：绝不触碰 swap chain、后台缓冲或深度目标。
+            // 记住待处理尺寸，等待下一次有效 resize。
             m_pendingWidth = width;
             m_pendingHeight = height;
             LOG_INFO("[resize] request %dx%d (minimized/zero size): deferred, keeping swap chain %ux%u and depth %ux%u",
@@ -152,14 +152,14 @@ public:
         m_pendingWidth = 0;
         m_pendingHeight = 0;
 
-        // 1) Context: WaitForGpu + release RTV/back buffers + ResizeBuffers + new back buffers/RTVs.
+        // 1) Context：WaitForGpu + 释放 RTV/后台缓冲 + ResizeBuffers + 新后台缓冲/RTV。
         const bool rebuilt = context.Resize(static_cast<UINT>(width), static_cast<UINT>(height));
         if (!rebuilt) {
             return; // same size (or context refused): nothing depends on a rebuild
         }
 
-        // 2) Demo-owned size-dependent resources: depth buffer + DSV. Safe now: WaitForGpu()
-        //    inside context.Resize() guaranteed no in-flight GPU work touches the old depth.
+        // 2) demo 拥有的尺寸相关资源：深度缓冲 + DSV。此时安全：context.Resize()
+        //    内部的 WaitForGpu() 已保证没有在途 GPU 工作会触碰旧深度。
         m_resources.RebuildDepthTarget(context.Device(), context.Width(), context.Height());
 
         if (context.Width() != static_cast<UINT>(width) ||
@@ -181,27 +181,27 @@ public:
         RenderFrame(info.time);
     }
 
-    // Called by DemoRunner after WaitForGpu() on exit.
+    // 退出时由 DemoRunner 在 WaitForGpu() 之后调用。
     void Shutdown(d3d12::Context&) {
         m_resources.Shutdown();
         m_context = nullptr;
     }
 
-    // Optional DemoRunner hooks used by --resize-test.
+    // --resize-test 使用的可选 DemoRunner 钩子。
     bool IsFinished() const { return m_resizeTestEnabled && m_resizeTestDone; }
     bool ExitOk() const { return !m_resizeTestFailed; }
 
 private:
     // =======================================================================
-    // --resize-test state machine: 10 frames per size, capture + verify + PPM on the 10th frame,
-    // then call Resize() to move to the next scripted size.
+    // --resize-test 状态机：每个尺寸 10 帧，第 10 帧捕获 + 验证 + 写 PPM，
+    // 然后调用 Resize() 切到下一个脚本尺寸。
     // =======================================================================
     void StepResizeTest(d3d12::Context& context, const common::FrameInfo& info) {
         ++m_frameInStage;
         const bool lastFrameOfStage = (m_frameInStage >= kResizeTestFramesPerStage);
         if (lastFrameOfStage) {
-            // Arm a one-shot capture for THIS frame: EndFrame reads the back buffer after the
-            // command list finishes and before Present, at the current (resized) dimensions.
+            // 为这一帧准备一次性捕获：EndFrame 在命令列表执行完、Present 之前，
+            // 以当前（已 resize 的）尺寸读取后台缓冲。
             context.RequestCapture();
         }
         RenderFrame(info.time);
@@ -220,8 +220,8 @@ private:
             rgba.size() != static_cast<std::size_t>(width) * height * 4) {
             return 0;
         }
-        // Same criterion as common::DemoRunner's self-test: corner pixel is the clear color,
-        // count pixels whose summed channel difference exceeds the UNORM rounding threshold.
+        // 与 common::DemoRunner 的 self-test 相同标准：角落像素为清屏色，
+        // 统计通道差之和超过 UNORM 舍入阈值的像素。
         const int backgroundR = rgba[0];
         const int backgroundG = rgba[1];
         const int backgroundB = rgba[2];
@@ -275,8 +275,8 @@ private:
         std::filesystem::path directory = m_resizeOutDir.empty()
                                               ? std::filesystem::path(".")
                                               : std::filesystem::path(m_resizeOutDir);
-        // If no explicit out dir was given but --screenshot points somewhere, place the per-size
-        // PPMs next to that screenshot instead of the working directory.
+        // 没有显式 out dir 但 --screenshot 指向某处时，把各尺寸 PPM 放到
+        // 该截图旁边，而不是工作目录。
         if (m_resizeOutDir.empty() && !m_screenshotPath.empty()) {
             const std::filesystem::path parent =
                 std::filesystem::path(m_screenshotPath).parent_path();
@@ -336,9 +336,9 @@ private:
     }
 
     // =======================================================================
-    // Normal per-frame recording: depth_test cube into the current back buffer.
-    // Viewport, scissor and projection aspect are derived from context.Width()/Height() every
-    // frame, so after a resize the very next frame automatically uses the new dimensions.
+    // 正常的每帧录制：把 depth_test 立方体画进当前后台缓冲。
+    // Viewport、scissor 和投影宽高比每帧都从 context.Width()/Height() 推导，
+    // 因此 resize 之后下一帧自动使用新尺寸。
     // =======================================================================
     void RenderFrame(float time) {
         const UINT width = m_context->Width();
@@ -355,17 +355,17 @@ private:
         toRenderTarget.Transition.StateAfter = D3D12_RESOURCE_STATE_RENDER_TARGET;
         cmdList->ResourceBarrier(1, &toRenderTarget);
 
-        // RTV(slot) comes from the context (recreated by ResizeBuffers); DSV comes from the demo's
-        // rebuilt depth target. Both now describe the same new width x height.
+        // RTV(slot) 来自 context（由 ResizeBuffers 重建）；DSV 来自 demo 重建后的
+        // 深度目标。现在两者描述的宽度 x 高度一致。
         const D3D12_CPU_DESCRIPTOR_HANDLE rtv = m_context->RTV(slot);
         const D3D12_CPU_DESCRIPTOR_HANDLE dsv = m_resources.DsvHandle();
         cmdList->OMSetRenderTargets(1, &rtv, FALSE, &dsv);
         cmdList->ClearRenderTargetView(rtv, common::kClearColor, 0, nullptr);
         cmdList->ClearDepthStencilView(dsv, D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, 0, nullptr);
 
-        // Dynamic viewport + scissor: ALWAYS the current back-buffer size. A resize without this
-        // update would keep rendering with the old 1280x720 rectangle (debug layer: viewport or
-        // scissor outside render target / depth bounds).
+        // 动态 viewport + scissor：始终使用当前后台缓冲尺寸。resize 后若不更新，
+        // 就会继续用旧的 1280x720 矩形渲染（调试层：viewport 或
+        // scissor 超出渲染目标 / 深度范围）。
         const D3D12_VIEWPORT viewport{0.0f, 0.0f, static_cast<float>(width),
                                       static_cast<float>(height), 0.0f, 1.0f};
         const D3D12_RECT scissor{0, 0, static_cast<LONG>(width), static_cast<LONG>(height)};
@@ -375,7 +375,7 @@ private:
         cmdList->SetGraphicsRootSignature(m_resources.RootSignature());
         cmdList->SetPipelineState(m_resources.PipelineState());
 
-        // Same animation/camera as depth_test; only the aspect ratio follows the current size.
+        // 与 depth_test 相同的动画/相机；只有宽高比跟随当前尺寸。
         const float angle = time * 0.8f;
         const common::float4x4 world = common::Multiply(common::RotateY(angle),
                                                         common::RotateX(angle * 0.6f));
@@ -404,11 +404,11 @@ private:
     d3d12::Context* m_context = nullptr; // owned by DemoRunner
     ResizeSwapchainResources m_resources;
 
-    // Deferred (minimized) size, if any; the swap chain is left untouched while 0x0.
+    // 延迟（最小化）尺寸，如果有的话；为 0x0 期间 swap chain 保持不动。
     int m_pendingWidth = 0;
     int m_pendingHeight = 0;
 
-    // --resize-test state.
+    // --resize-test 状态。
     bool m_resizeTestEnabled = false;
     bool m_resizeTestDone = false;
     bool m_resizeTestFailed = false;
