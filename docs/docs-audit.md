@@ -1,31 +1,22 @@
-# Docs audit — Vulkan columns vs. source (T32)
+# 文档审计 —— Vulkan 列与源码核对（T32）
 
-This page records a line-by-line audit of the Vulkan claims in the eight
-`docs/<demo>.md` pages against the current `master` source tree
-(`source/<demo>/vulkan/*.h|*.cpp`, `shaders/*.hlsl`, `source/common/vulkan/VkContext.*`).
-Only documentation under `docs/*.md` was changed; no source, CMake, script or
-verification number was touched.
+本页记录对八篇 `docs/<demo>.md` 中 Vulkan 相关声明与当前 `master` 源码树
+（`source/<demo>/vulkan/*.h|*.cpp`、`shaders/*.hlsl`、`source/common/vulkan/VkContext.*`）
+的逐条核对。只修改了 `docs/*.md` 下的文档；没有触碰任何源码、CMake、脚本或验证数字。
 
-## Method
+## 方法
 
-1. For every demo page, extracted the claimed `Vk*` API names, descriptor bindings
-   (`set` / `binding` / `VK_DESCRIPTOR_TYPE_*` / stage), `VK_FORMAT_*`, image usages,
-   `VK_IMAGE_LAYOUT_*`, sample counts, pipeline state (cull / front face / depth /
-   blend / push constants / set layout count / render pass) and shader `[[vk::...]]`
-   decorations from the page.
-2. Grepped the same tokens out of `source/<demo>/vulkan/*.h|*.cpp` and
-   `shaders/*.hlsl` (`Select-String` on `VK_|binding|push_constant|numthreads|vkCmd|...`)
-   and compared them item by item; where a page described shared context behaviour
-   (`vk::Context`, swap-chain rebuild, surface caps) the audit checked
-   `source/common/vulkan/VkContext.h` / `.cpp`, `source/common/DemoRunner.h`,
-   `source/common/Window.h` and `source/common/Vertex.h`.
-3. Each row below is either **OK** (document text matches the code as written) or
-   **FIXED** (page text contradicted the code and was corrected in the same commit).
-   Verification numbers/measurements are recorded as historical facts and were
-   deliberately left unchanged per the task rule (discrepancies with the current
-   gate total are noted at the bottom instead of being edited into the pages).
-
-## Audit table
+1. 对每篇 demo 页面，提取其中声称的 `Vk*` API 名、描述符绑定
+   （`set` / `binding` / `VK_DESCRIPTOR_TYPE_*` / stage）、`VK_FORMAT_*`、图像用途、
+   `VK_IMAGE_LAYOUT_*`、采样数、管线状态（cull / front face / depth /
+   blend / push constants / set layout count / render pass）以及着色器 `[[vk::...]]` 装饰。
+2. 从 `source/<demo>/vulkan/*.h|*.cpp` 和 `shaders/*.hlsl` 中 grep 出相同 token
+   （对 `VK_|binding|push_constant|numthreads|vkCmd|...` 执行 `Select-String`），逐项比较；
+   页面描述共享 context 行为（`vk::Context`、交换链重建、surface caps）时，审计检查
+   `source/common/vulkan/VkContext.h` / `.cpp`、`source/common/DemoRunner.h`、
+   `source/common/Window.h` 和 `source/common/Vertex.h`。
+3. 下表每一行要么是 **OK**（文档文本与所写代码一致），要么是 **FIXED**（页面文本与代码矛盾，已在同一提交中修正）。
+   验证数字/测量结果作为历史事实记录，并按任务规则刻意保持不变（与当前门禁总数的差异在文末说明，而不是改回页面）。
 
 | demo | 文档声称 | 代码实际 | 结论(OK/FIXED) |
 | --- | --- | --- | --- |
@@ -82,27 +73,24 @@ verification number was touched.
 | blending_msaa #9 | render pass deps / barriers 4 条闭环 / `vkCmdResolveImage` region（color aspect, mip0 layer0 layerCount1, full extent）/ present pass context render pass + `vkCmdDraw(3,1,0,0)` | `BlendingMsaaDemo.h` `RenderFrame` 与 `BlendingMsaaResources.h` barriers/resolve/present 完全对应 | OK |
 | blending_msaa #10 | 两 MSAA pipeline（opaque blend off depth write on cull BACK；transparent SRC_ALPHA/ONE_MINUS_SRC_ALPHA + ADD color&alpha depth write off cull NONE；均 4x；VRAM 28B `VertexPCAAttributes` loc0 pos loc1 color4；push 64B VERTEX；layout 0 sets）；present pipeline samples 1 在 context pass；状态表 draw 数 `vkCmdDrawIndexed(36)` / `vkCmdDraw(30)`；swapchain format B8G8R8A8_UNORM；verification 数字（self-test 157839、SHA、maxDelta 0、旧门禁 18/17 PASS/1 FAIL、8 pair 8 PASS） | `CreatePipelines` / `CreateSamplerAndDescriptor`: states match; `kCubeIndexCount = 36`, `kQuadVertexCount = 30`, `kSampleCount = 4`; `VkContext.cpp` prefers `VK_FORMAT_B8G8R8A8_UNORM`; verification numbers left untouched as historical measurement | OK |
 
-## Result summary
+## 结果汇总
 
-- Audited pages: **8 / 8** (`texture_sampling`, `instancing`, `render_to_texture`, `compute_shader`, `compute_buffer_readback`, `blending_msaa`, `resize_swapchain_rebuild`, `depth_test`).
-- Table rows: **52** — **45 OK**, **7 FIXED**.
-- FIXED items (all in `docs/blending_msaa.md`, which had drifted from shared `vk::Context` changes landed in T29):
-  1. line 51 — 仅 4x color 图像做一次 `UNDEFINED→COLOR_ATTACHMENT_OPTIMAL`；4x depth 不做 one-shot barrier、保持 `UNDEFINED` 交给 render pass。
-  2. line 63 — 更正 "exposes only ..." 访问器列表（现还暴露 `Device()`/`PhysicalDevice()`/`GraphicsQueueFamily()`/`Window()`/`Resize()` 等）。
-  3. line 64 — 更正 "does not expose the images"：`SwapChain()` 暴露且可用 `vkGetSwapchainImagesKHR` 取图，真正障碍是 swapchain 无 `TRANSFER_DST` usage + color views 私有。
-  4. line 66 — 更正 "`vk::Context` has no swap-chain rebuild path / `BeginFrame()` returns cmd NULL"：T29 后已有 `Resize` + OUT_OF_DATE/SUBOPTIMAL 重建；本 demo 只是不可缩放且 demo 自有 MSAA 目标仅 Init 创建。
-  5. line 84 — Resize 对比表 Vulkan 行同步更正。
-  6. line 143 — Pitfall "MSAA targets are not rebuilt on resize" 同步更正。
+- 审计页面：**8 / 8**（`texture_sampling`、`instancing`、`render_to_texture`、`compute_shader`、`compute_buffer_readback`、`blending_msaa`、`resize_swapchain_rebuild`、`depth_test`）。
+- 表格行数：**52** —— **45 OK**、**7 FIXED**。
+- FIXED 条目（全部位于 `docs/blending_msaa.md`，该页与 T29 落地的共享 `vk::Context` 变化发生了漂移）：
+  1. 第 51 行 —— 仅 4x color 图像做一次 `UNDEFINED→COLOR_ATTACHMENT_OPTIMAL`；4x depth 不做 one-shot barrier、保持 `UNDEFINED` 交给 render pass。
+  2. 第 63 行 —— 更正 "exposes only ..." 访问器列表（现还暴露 `Device()`/`PhysicalDevice()`/`GraphicsQueueFamily()`/`Window()`/`Resize()` 等）。
+  3. 第 64 行 —— 更正 "does not expose the images"：`SwapChain()` 暴露且可用 `vkGetSwapchainImagesKHR` 取图，真正障碍是 swapchain 无 `TRANSFER_DST` usage + color views 私有。
+  4. 第 66 行 —— 更正 "`vk::Context` has no swap-chain rebuild path / `BeginFrame()` returns cmd NULL"：T29 后已有 `Resize` + OUT_OF_DATE/SUBOPTIMAL 重建；本 demo 只是不可缩放且 demo 自有 MSAA 目标仅 Init 创建。
+  5. 第 84 行 —— Resize 对比表 Vulkan 行同步更正。
+  6. 第 143 行 —— Pitfall "MSAA targets are not rebuilt on resize" 同步更正。
   7. Pitfalls 新增"半透明必须在不透明之后 + 固定远→近（kQuads 5.2/3.0/2.6/2.2/1.8）"真实坑条目。
-- Pitfalls / Things that bite coverage verified for the required real pitfalls on every page (8/8): texture_sampling (UV 不翻 + top-first 行上传), instancing (xorshift32 seed 逐位一致), render_to_texture (POINT+CLAMP 全屏三角形 + 两套布局语义), compute_shader (storage image 仅 GENERAL + 两套 DSL/set), compute_buffer_readback (DEFAULT 不能 Map + fence 之后 Map + tolerance 0 依赖 2 的幂分数), blending_msaa (MSAA color 带 TRANSFER_SRC + resolve 中间单采样再 present + 半透明顺序，本次已补齐顺序坑), resize_swapchain_rebuild (Win32 maxImageExtent==currentExtent==客户区 + SetWindowPos + oldSwapchain 握手 + render pass/pipeline 不重建), depth_test (frontFace/CCW 与负高度视口 + depth attachment/framebuffer 顺序)。
+- 已核对每页真实坑条目的 Pitfalls / Things that bite 覆盖（8/8）：texture_sampling（UV 不翻 + top-first 行上传）、instancing（xorshift32 seed 逐位一致）、render_to_texture（POINT+CLAMP 全屏三角形 + 两套布局语义）、compute_shader（storage image 仅 GENERAL + 两套 DSL/set）、compute_buffer_readback（DEFAULT 不能 Map + fence 之后 Map + tolerance 0 依赖 2 的幂分数）、blending_msaa（MSAA color 带 TRANSFER_SRC + resolve 中间单采样再 present + 半透明顺序，本次已补齐顺序坑）、resize_swapchain_rebuild（Win32 maxImageExtent==currentExtent==客户区 + SetWindowPos + oldSwapchain 握手 + render pass/pipeline 不重建）、depth_test（frontFace/CCW 与负高度视口 + depth attachment/framebuffer 顺序）。
 
-## Notes on verification numbers (not edited)
+## 关于验证数字的说明（未改动）
 
-Per task rule, no acceptance numbers were changed. The gate counts quoted in
-older pages (`10 / 12 / 14 / 18 target(s)`, `5 / 6 / 7 / 8 pair(s)`, and
-`blending_msaa.md`'s historical "18 target(s): 17 PASS, 1 FAIL — only
-`vulkan_resize_swapchain_rebuild` placeholder; 8 pair(s): 8 PASS") are snapshots
-from those earlier runs and are kept verbatim. The current gate on `master`
-reports 20 targets / 9 pairs / 2 functional checks, all PASS (see
-`docs/verification.md`, maintained by ORION). Flagged to the manager in the T32
-report rather than silently rewritten here.
+按任务规则，没有改动任何验收数字。旧页面中引用的门禁计数（`10 / 12 / 14 / 18 target(s)`、`5 / 6 / 7 / 8 pair(s)`，以及
+`blending_msaa.md` 的历史记录 "18 target(s): 17 PASS, 1 FAIL — only
+`vulkan_resize_swapchain_rebuild` placeholder; 8 pair(s): 8 PASS"）是那些早期运行的快照，保持原文不变。
+当前 `master` 上的门禁报告 20 个目标 / 9 对 / 2 个功能检查，全部 PASS（见由 ORION 维护的 `docs/verification.md`）。
+这些差异在 T32 报告中上报给经理，而不是在这里悄悄改写。
