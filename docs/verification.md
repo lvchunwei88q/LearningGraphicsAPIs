@@ -339,13 +339,12 @@ after batch 3 landed (`pwsh scripts/verify.ps1 -BuildTag orion`, Debug, 20 targe
 | `render_to_texture` | 0.000% | 1 | PASS | 2 pixels 1 LSB apart (`frac()` rounding), still inside the tolerance |
 | `compute_shader` | 0.000% | 1 | PASS | same 1-LSB story on the plasma `frac()` band |
 | `blending_msaa` | 0.000% | 0 | PASS | bit-identical once frozen, including the 4x MSAA resolve |
-| `compute_buffer_readback` | - | - | FAIL | `vulkan_compute_buffer_readback` is a placeholder: no output, no screenshot |
+| `compute_buffer_readback` | 0.000% | 0 | PASS | bit-identical, so the readback itself agrees across backends, not just each backend with its CPU reference |
 
-**8 of 9 pairs pass with 0.000% beyond tolerance**: at most two pixels per pair differ and they
-differ by one unit, on the two demos that use `frac()` in a bright band. Two pairs are absent
-from the pixel logic by design or by absence of an implementation:
-`resize_swapchain_rebuild` is a functional check (see below), `compute_buffer_readback` is red
-because only the D3D12 side exists so far.
+**9 of 9 pairs pass with 0.000% beyond tolerance**: at most two pixels per pair differ and they
+differ by one unit, on the two demos that use `frac()` in a bright band. Only
+`resize_swapchain_rebuild` is absent from the pixel table, by design: it is a functional check
+(see below) because two captures taken while a window is being resized are not comparable.
 
 ## Functional check: resize_swapchain_rebuild
 
@@ -386,7 +385,7 @@ A functional check `FAIL`s with a note that names the reason (`only N stage reco
 >= 4 (does the demo support --resize-test?)`, `only N resize record(s), need >= 3 (nothing
 was rebuilt?)`, `exit N`, `[ERROR] present`, `killed after N s`), so a placeholder target is
 reported as "the demo does not implement `--resize-test`" rather than as a mysterious pixel
-failure. Current state (`20` targets, batch 3): both backends `PASS` -
+failure. Current state (`20` targets, batch 3 complete): both backends `PASS` -
 `d3d12` 4 stages / 26 resize records, `vulkan` 4 stages / 25 resize records (three
 `[resize] swap chain rebuilt` lines, 960x540, 1600x900 and 1280x720, each handing the old
 swap chain over through `oldSwapchain`).
@@ -483,8 +482,10 @@ build or the gate.
 
   ```
   VERIFY OK, 20 target(s) 20 PASS, 9 pair(s) 9 PASS, 2 functional check(s) 2 PASS
-  VERIFY FAILED: vulkan_compute_buffer_readback | compute_buffer_readback (pixels) | compute_buffer_readback vulkan (functional)
   ```
+  and when something is red, the same line turns into `VERIFY FAILED:` followed by the
+  failed rows (`vulkan_<demo>`, `<demo> (pixels)`, `<demo> vulkan (functional)`), so a
+  scraper never has to parse the tables.
 - New deliberate warning: append the substring to `scripts/known-warnings.txt` **and**
   document the reason there and in this file.
 - If a demo needs more than the default time budget, raise `-TimeoutSec` rather than
