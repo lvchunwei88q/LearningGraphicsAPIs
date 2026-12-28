@@ -92,6 +92,8 @@ out/<tag>/debug/bin/...                        # 带 tag 的构建，见下文
 
 `<demo>` 是「目录」表中的每个 demo —— 当前共 20 个可执行文件（10 对）。带 tag 的构建保留独立构建树（`build.bat clean orion` -> `out/orion/debug`），因此两个人可以同时构建而不会删除对方的二进制文件；`pwsh scripts/verify.ps1 -BuildTag orion` 使用同一构建树。默认的 `out/debug` 保持不变。
 
+当前验证状态：10 个示例的 D3D12 与 Vulkan 双端均已实现；`pwsh scripts/verify.ps1` 在 zh 分支输出 `VERIFY OK, 20 target(s) 20 PASS, 9 pair(s) 9 PASS, 2 functional check(s) 2 PASS`。详见 [docs/verification.md](docs/verification.md)。
+
 ## 运行
 
 ```powershell

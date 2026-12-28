@@ -123,6 +123,8 @@
 
 只有标记为 **done** 的 demo 在 `docs/` 下有自己的页面；`min_triangle` 和 `resource_binding` 早于「每 demo 一页」的约定，因此由 [graphics-pipeline-notes.md](graphics-pipeline-notes.md) 覆盖。每行的当前门禁数字见 [verification.md](verification.md)。
 
+**当前状态**：10 个示例（20 个目标，D3D12 + Vulkan）全部为 **done**；zh 分支上 `pwsh scripts/verify.ps1 -BuildTag zhmgr` 输出 `VERIFY OK, 20 target(s) 20 PASS, 9 pair(s) 9 PASS, 2 functional check(s) 2 PASS`（功能检查为 `resize_swapchain_rebuild` 与 `compute_buffer_readback` 负向对照）。`shadow_map`、`gpu_timing` 仍为可选的 **planned** 项，尚未实现。
+
 ## 所有 demo 遵循的约定
 
 - **两个分支，一份内容。** `master` 是英文主线（先更新）；`zh` 是中文副线，跟随 `master`。两个分支只允许在注释、文档和日志文本上不同——代码和行为绝不能不同。
