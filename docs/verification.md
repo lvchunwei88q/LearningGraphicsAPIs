@@ -102,6 +102,50 @@ Both were run against the same build tree, and both exited `1`:
 | A promised demo does not exist | `pwsh scripts/verify.ps1 -SkipBuild -Expect d3d12_texture` | `d3d12_texture` reported `FAIL / missing target`, other four `PASS`, overall `VERIFY FAILED` |
 | Unexplained warning appears | whitelist temporarily emptied, `pwsh scripts/verify.ps1 -SkipBuild` | both Vulkan demos `FAIL / non-whitelisted WARN`, overall `VERIFY FAILED` |
 
+## Baseline -> skeleton refactor comparison (T1)
+
+The shared runner (`common/DemoRunner.h`) moved the window/device/frame-loop boilerplate
+out of the demos. Because that kind of refactor is supposed to change *nothing* visible,
+the gate was run again on the refactored tree and the raw stdout of every demo was
+compared line by line against the raw stdout captured before the refactor.
+
+Snapshot under test: `4082633` "Add shared DemoRunner skeleton, math/vertex headers,
+frame capture and migrate existing demos".
+
+| Target | Exit code (before -> after) | `[ERROR]` | `[WARN]` (before -> after) | Log lines (before -> after) | Log text |
+| --- | --- | --- | --- | --- | --- |
+| `d3d12_min_triangle` | 0 -> 0 | 0 -> 0 | 0 -> 0 | 9 -> 9 | one line changed (see below) |
+| `d3d12_resource_binding` | 0 -> 0 | 0 -> 0 | 0 -> 0 | 10 -> 10 | one line changed (see below) |
+| `vulkan_min_triangle` | 0 -> 0 | 0 -> 0 | 1 -> 1 (whitelisted) | 17 -> 17 | identical |
+| `vulkan_resource_binding` | 0 -> 0 | 0 -> 0 | 1 -> 1 (whitelisted) | 18 -> 18 | identical |
+
+Overall: 4 targets, 4 PASS, script exit code `0`; clean build 12.8 s.
+
+The single text difference is the last line of the two D3D12 demos:
+
+| Target | Before the refactor | After the refactor |
+| --- | --- | --- |
+| `d3d12_min_triangle`, `d3d12_resource_binding` | `[INFO] Rendered 120 frames in total` | `[INFO] Rendered 120 frames` |
+
+That is a wording change only - frame count, exit path and every other line match, and the
+new text is what the Vulkan demos printed all along. Recorded here so the next comparison
+run treats it as the expected wording rather than as a new regression.
+
+Capabilities added by the refactor, exercised during this comparison (not part of the
+gate yet):
+
+- `--self-test`: every demo verifies that the captured frame is not just the clear colour
+  and returns a non-zero exit code when it is. `--frames 30 --self-test` -> 4/4 exit `0`,
+  `[ERROR]` 0.
+- `--screenshot <out.ppm>`: all four demos write a 1280x720 P6 image.
+
+Pixel comparison between backends needs a static picture: with `--frames 30` the
+`resource_binding` demos animate their constants from wall-clock time, so two runs of the
+*same* backend already differ by ~4% of the pixels. `min_triangle` is static and its
+D3D12 and Vulkan captures were pixel-identical (0 differing pixels out of 921600). Any
+demo meant to be compared pixel by pixel must freeze its animation (fixed time step or a
+`--freeze` style switch); do not judge an animated demo by a screenshot diff.
+
 ## Extending the gate
 
 - New demo: add the target to `CMakeLists.txt` and make it accept `--frames <N>` (the
