@@ -1,24 +1,24 @@
 // ---------------------------------------------------------------------------
-// [Texture Sampling] D3D12 example — per-frame recording
+// [纹理采样] D3D12 示例 —— 逐帧录制
 //
-// TextureSamplingResources.h creates everything once (root signature, PSO, depth target, vertex/
-// index buffers, the 64x64 procedural texture, staging upload and SRV); this file only does the
-// work that repeats every frame: compute the MVP, bind the root constants + SRV descriptor table,
-// bind the cube buffers and issue the indexed draw.
+// TextureSamplingResources.h 一次性创建所有内容（根签名、PSO、深度目标、顶点/
+// 索引缓冲、64x64 程序纹理、staging 上传和 SRV）；本文件只做每帧重复的工作：
+// 计算 MVP、绑定根常量 + SRV 描述符表、绑定立方体缓冲并发起索引绘制。
 //
-// Per-frame binding order (D3D12 <-> Vulkan):
-//   SetGraphicsRootSignature                      <-> vkCmdBindPipeline + layout (once per command buffer)
-//   SetPipelineState                              <-> vkCmdBindPipeline
-//   SetGraphicsRoot32BitConstants(0, 16, mvp)     <-> vkCmdPushConstants(64 bytes, VERTEX, offset 0)
+// 逐帧绑定顺序（D3D12 <-> Vulkan）：
+//   SetGraphicsRootSignature                     <-> vkCmdBindPipeline + layout（每个命令缓冲一次）
+//   SetPipelineState                             <-> vkCmdBindPipeline
+//   SetGraphicsRoot32BitConstants(0, 16, mvp)    <-> vkCmdPushConstants（64 字节，VERTEX，偏移 0）
 //   SetDescriptorHeaps + SetGraphicsRootDescriptorTable(1, srv) <-> vkCmdBindDescriptorSets(set 0)
-//   IASetVertexBuffers / IASetIndexBuffer         <-> vkCmdBindVertexBuffers / vkCmdBindIndexBuffer
-//   DrawIndexedInstanced(36, 1, 0, 0, 0)          <-> vkCmdDrawIndexed(36, 1, 0, 0, 0)
-// The sampler s0 is static in the D3D12 root signature, so it has no bind call here; Vulkan writes
-// its VkSampler into descriptor set 0 binding 1 when the descriptor set is updated.
+//   IASetVertexBuffers / IASetIndexBuffer        <-> vkCmdBindVertexBuffers / vkCmdBindIndexBuffer
+//   DrawIndexedInstanced(36, 1, 0, 0, 0)         <-> vkCmdDrawIndexed(36, 1, 0, 0, 0)
+// 采样器 s0 在 D3D12 中是根签名里的静态采样器，因此这里没有绑定调用；Vulkan 在更新
+// descriptor set 时把 VkSampler 写入 descriptor set 0 binding 1。
 //
-// Animation and camera match depth_test (world = RotateY(time * 0.8) * RotateX(time * 0.48),
-// LookAt({2.6, 2.0, 3.4}) and Perspective(0.9 rad, aspect, 0.1, 100)), so with --freeze-time the
-// two examples show the same cube at the same orientation — the only difference is color vs texture.
+// 动画与相机与 depth_test 一致（world = RotateY(time * 0.8) * RotateX(time * 0.48)，
+// LookAt({2.6, 2.0, 3.4}) 和 Perspective(0.9 rad, aspect, 0.1, 100)），因此使用 --freeze-time 时
+// 两个示例显示同一姿态的同一立方体 —— 唯一区别是顶点色与纹理。
+// ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 #pragma once
 
@@ -46,12 +46,12 @@ public:
         m_resources.Init(context);
     }
 
-    // info.time drives the cube rotation (frozen to a fixed value by --freeze-time for screenshots).
+    // info.time 驱动立方体旋转（截图时由 --freeze-time 固定为某个值）。
     void DrawFrame(d3d12::Context&, const common::FrameInfo& info) {
         RenderFrame(info.time);
     }
 
-    // Called by DemoRunner after WaitForGpu(); only the demo-owned resources are released here.
+    // 由 DemoRunner 在 WaitForGpu() 之后调用；这里只释放 demo 自己的资源。
     void Shutdown(d3d12::Context&) {
         m_resources.Shutdown();
         m_context = nullptr;
@@ -84,13 +84,13 @@ private:
         cmdList->RSSetViewports(1, &viewport);
         cmdList->RSSetScissorRects(1, &scissor);
 
-        // A reset command list forgets its root signature and PSO; bind both every frame.
-        // The static sampler s0 lives inside the root signature, so no sampler binding is needed.
+        // 重置后的命令列表会忘记根签名和 PSO；每帧都要重新绑定两者。
+        // 静态采样器 s0 位于根签名内部，因此不需要采样器绑定。
         cmdList->SetGraphicsRootSignature(m_resources.RootSignature());
         cmdList->SetPipelineState(m_resources.PipelineState());
 
-        // Same MVP assembly as depth_test: column-vector order P * (V * W), uploaded as 64 raw bytes.
-        // HLSL reads them transposed via its default column-major layout and uses mul(pos, mvp).
+        // 与 depth_test 相同的 MVP 组装方式：列向量顺序 P * (V * W)，作为 64 个原始字节上传。
+        // HLSL 默认列主序布局会转置读取，并配合 mul(pos, mvp) 使用。
         const float angle = time * 0.8f;
         const common::float4x4 world = common::Multiply(common::RotateY(angle),
                                                         common::RotateX(angle * 0.6f));
@@ -101,11 +101,11 @@ private:
         const common::float4x4 projection = common::Perspective(0.9f, aspect, 0.1f, 100.0f);
         const common::float4x4 mvp = common::Multiply(projection, common::Multiply(view, world));
 
-        // Root constants b0 (root parameter 0), 16 DWORDs = 64 bytes; updated every frame.
+        // 根常量 b0（根参数 0），16 个 DWORD = 64 字节；每帧更新。
         cmdList->SetGraphicsRoot32BitConstants(0, 16, &mvp, 0);
 
-        // SRV descriptor table (root parameter 1): the heap must be set on the command list BEFORE
-        // the table is bound, otherwise the debug layer reports an invalid descriptor handle.
+        // SRV 描述符表（根参数 1）：必须先在命令列表上设置描述符堆，再绑定描述符表，
+        // 否则 debug layer 会报无效的描述符句柄。
         ID3D12DescriptorHeap* heaps[] = {m_resources.SrvHeap()};
         cmdList->SetDescriptorHeaps(1, heaps);
         cmdList->SetGraphicsRootDescriptorTable(1, m_resources.SrvTableHandle());

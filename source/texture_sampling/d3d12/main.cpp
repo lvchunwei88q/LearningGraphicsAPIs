@@ -1,8 +1,8 @@
-// D3D12 texture_sampling entry point.
-// Shared scaffolding (command line, window, context, frame loop, timing, --screenshot/--self-test)
-// lives in common/DemoRunner.h; this example's code is next to this file:
-//   TextureSamplingResources.h — one-time creation (root signature, PSO, buffers, texture upload, SRV)
-//   TextureSamplingDemo.h      — per-frame MVP update and command recording
+// D3D12 texture_sampling 入口点。
+// 公共骨架（命令行、窗口、context、帧循环、计时、--screenshot/--self-test）
+// 位于 common/DemoRunner.h；示例代码位于同目录：
+//   TextureSamplingResources.h —— 一次性创建（根签名、PSO、缓冲、纹理上传、SRV）
+//   TextureSamplingDemo.h      —— 逐帧 MVP 更新与命令录制
 #include "TextureSamplingDemo.h"
 
 #include "DemoRunner.h"

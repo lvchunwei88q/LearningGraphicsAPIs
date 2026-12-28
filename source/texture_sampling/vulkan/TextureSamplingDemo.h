@@ -1,51 +1,51 @@
 // ---------------------------------------------------------------------------
-// [Texture sampling] Vulkan example: a rotating textured cube (64x64 procedural RGBA8 texture,
-// staging upload + vkCmdCopyBufferToImage, a sampled-image + sampler descriptor set, LINEAR+WRAP
-// sampler) drawn with an MVP transform and a D32_FLOAT depth buffer.
+// [纹理采样] Vulkan 示例：旋转的带纹理立方体（64x64 程序生成 RGBA8 纹理、
+// staging 上传 + vkCmdCopyBufferToImage、sampled-image + sampler 描述符集、LINEAR+WRAP 采样器），
+// 使用 MVP 变换和 D32_FLOAT 深度缓冲绘制。
 //
-// What is new compared with depth_test:
-//   1. A 2D texture: VkImage (R8G8B8A8_UNORM, 64x64, one mip) + VkImageView, filled from a HOST_VISIBLE
-//      staging buffer through vkCmdCopyBufferToImage on a one-shot command buffer, with the two
-//      layout transitions the copy needs:
-//          UNDEFINED -> TRANSFER_DST_OPTIMAL  (before the copy: layout + write-after-read hazard)
-//          TRANSFER_DST_OPTIMAL -> SHADER_READ_ONLY_OPTIMAL  (after the copy: makes the writes visible to the sampler)
-//      D3D12 counterpart: DEFAULT texture + GetCopyableFootprints + UPLOAD staging + CopyTextureRegion
-//      + one ResourceBarrier COPY_DEST -> PIXEL_SHADER_RESOURCE.
-//   2. A descriptor set (set 0) with TWO separate bindings, matching the SPIR-V dxc emits for
-//      shaders/texture_sampling.hlsl (verified with spirv-dis):
-//          binding 0: VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE  (gTexture, t0)   stage FRAGMENT
-//          binding 1: VK_DESCRIPTOR_TYPE_SAMPLER        (gSampler, s0)   stage FRAGMENT
-//      It is NOT a combined image sampler: the HLSL declares Texture2D and SamplerState as two
-//      separate objects, so the SPIR-V has an OpTypeImage and an OpTypeSampler variable, and each
-//      descriptor type must match its variable.
-//      D3D12 counterpart: t0 = SRV in a shader-visible CBV_SRV_UAV heap bound through a descriptor
-//      table; s0 = static sampler baked into the root signature (no heap slot, no bind call).
-//   3. A VkSampler object: LINEAR min/mag, LINEAR mipmap, WRAP (REPEAT) on U/V/W, anisotropy off,
-//      no comparison, LOD bias 0 / maxLod unlimited — the same filtering D3D12's static sampler
-//      expresses as D3D12_FILTER_MIN_MAG_MIP_LINEAR + WRAP.
+// 相比 depth_test 新增：
+//   1. 2D 纹理：VkImage（R8G8B8A8_UNORM，64x64，1 个 mip）+ VkImageView，由 HOST_VISIBLE
+//      staging 缓冲经一次性命令缓冲中的 vkCmdCopyBufferToImage 填充，并伴随拷贝所需的两次
+//      布局转换：
+//          UNDEFINED -> TRANSFER_DST_OPTIMAL（拷贝前：布局 + 读后写冒险）
+//          TRANSFER_DST_OPTIMAL -> SHADER_READ_ONLY_OPTIMAL（拷贝后：让写入对采样器可见）
+//      D3D12 对应：DEFAULT 纹理 + GetCopyableFootprints + UPLOAD staging + CopyTextureRegion
+//      + 一次 ResourceBarrier COPY_DEST -> PIXEL_SHADER_RESOURCE。
+//   2. 描述符集（set 0）包含两个独立绑定，匹配 dxc 为 shaders/texture_sampling.hlsl 生成的
+//      SPIR-V（已用 spirv-dis 验证）：
+//          binding 0：VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE（gTexture，t0） 阶段 FRAGMENT
+//          binding 1：VK_DESCRIPTOR_TYPE_SAMPLER       （gSampler，s0） 阶段 FRAGMENT
+//      它不是 combined image sampler：HLSL 把 Texture2D 和 SamplerState 声明为两个独立对象，
+//      因此 SPIR-V 中有一个 OpTypeImage 变量和一个 OpTypeSampler 变量，每种描述符类型都必须
+//      与对应变量匹配。
+//      D3D12 对应：t0 = 通过描述符表绑定的 shader-visible CBV_SRV_UAV 堆中的 SRV；
+//      s0 = 烘焙进根签名的静态采样器（无描述符堆槽位，无绑定调用）。
+//   3. VkSampler 对象：LINEAR min/mag、LINEAR mipmap、U/V/W 为 WRAP（REPEAT）、关闭各向异性、
+//      不比较、LOD bias 0 / maxLod 无限制 —— 与 D3D12 静态采样器的
+//      D3D12_FILTER_MIN_MAG_MIP_LINEAR + WRAP 表达相同的过滤方式。
 //
-// What is unchanged from depth_test (and must stay bit-identical so --freeze-time screenshots
-// of the two examples show the same cube):
-//   - the cube geometry (24 vertices, 4 per face, 36 uint16 indices, CCW from outside),
-//   - the MVP assembly (RotateY(time*0.8) * RotateX(time*0.48), LookAt({2.6,2.0,3.4}),
-//     Perspective(0.9 rad, aspect, 0.1, 100)),
-//   - the depth attachment (D32_FLOAT, cleared to 1.0, LESS, depth writes on),
-//   - back-face culling with frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE + cullMode = BACK
-//     (measured for depth_test; the negative-height viewport does not flip which side is front),
-//   - the 64-byte push constant block (TransformData { float4x4 mvp }, VERTEX, offset 0).
+// 与 depth_test 保持一致（必须逐位一致，使两个示例的 --freeze-time 截图显示同一个立方体）的部分：
+//   - 立方体几何（24 个顶点，每面 4 个，36 个 uint16 索引，从外侧看 CCW），
+//   - MVP 组装（RotateY(time*0.8) * RotateX(time*0.48)、LookAt({2.6,2.0,3.4})、
+//     Perspective(0.9 rad, aspect, 0.1, 100)），
+//   - 深度附件（D32_FLOAT，清为 1.0，LESS，开启深度写入），
+//   - 背面剔除：frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE + cullMode = BACK
+//     （在 depth_test 上实测；负高度视口不会翻转正面的判断），
+//   - 64 字节 push constant 块（TransformData { float4x4 mvp }，VERTEX，偏移 0）。
 //
-// UV convention (frozen contract, shared with D3D12): origin top-left, v grows downward.
-//   The Vulkan side copies the vertex UVs VERBATIM and uploads the texel rows top-first:
-//   common::GenerateCheckerTexture (common/DemoAssets.h, shared with D3D12) writes row y = 0
-//   first and vkCmdCopyBufferToImage places buffer row 0
-//   into image row 0 (texel y = 0); Vulkan samples texel (0, 0) at uv = (0, 0), which is exactly
-//   D3D12's top-left texel. The negative-height viewport keeps the on-screen geometry orientation
-//   the same as D3D12, so neither the UVs nor the image have to be flipped. (A flip would move the
-//   red/green corner markers in the screenshot and the cross-backend pixel diff would explode.)
+// UV 约定（冻结契约，与 D3D12 共享）：原点在左上角，v 向下增长。
+//   Vulkan 侧逐字复制顶点 UV，并按从上到下顺序上传纹素行：
+//   common::GenerateCheckerTexture（common/DemoAssets.h，与 D3D12 共享）先写第 y = 0 行，
+//   vkCmdCopyBufferToImage 把缓冲第 0 行放入图像第 0 行（纹素 y = 0）；Vulkan 在 uv = (0, 0) 处
+//   采样纹素 (0, 0)，这正是 D3D12 的左上角纹素。负高度视口保持屏幕几何方向与 D3D12
+//   一致，因此 UV 和图像都不需要翻转。（翻转会把截图中的红/绿角标上下颠倒，
+//   使跨后端像素差急剧变大。）
 //
-// Why this demo builds its own render pass / framebuffers / depth image / swap chain views instead
-// of asking vk::Context: see depth_test/vulkan/DepthTestDemo.h — VkContext's render pass has only
-// the color attachment, and a render pass is per-pass state, so each textured + depth example
+// 为什么本示例自行构建 render pass / framebuffer / 深度图像 / swap chain 视图而不直接使用 vk::Context：
+// 见 depth_test/vulkan/DepthTestDemo.h —— VkContext 的 render pass 只有颜色附件，
+// 而 render pass 是逐 pass 状态，因此每个带纹理 + 深度的示例都基于同一批 swap chain 图像
+// 携带自己的双附件 pass（颜色 + 深度）。
+// ---------------------------------------------------------------------------
 // carries its own two-attachment pass (color + depth) built from the same swap chain images.
 // ---------------------------------------------------------------------------
 #pragma once
@@ -73,22 +73,22 @@
 
 namespace demo {
 
-// Push constant block: must match `ConstantBuffer<TransformData> Transform : register(b0)` in
-// shaders/texture_sampling.hlsl, 64 bytes. D3D12 passes the same 64 bytes as root constants.
+// Push constant 块：必须与 shaders/texture_sampling.hlsl 中的
+// `ConstantBuffer<TransformData> Transform : register(b0)` 匹配，共 64 字节。D3D12 以根常量传入同样 64 字节。
 struct TransformData {
     common::float4x4 mvp;
 };
 static_assert(sizeof(TransformData) == 64, "TransformData must stay 64 bytes (matches HLSL float4x4 mvp)");
 
-// Demo contract expected by common::RunDemo: Init(context) / DrawFrame(context, info) / Shutdown(context).
+// common::RunDemo 约定的 Demo 接口：Init(context) / DrawFrame(context, info) / Shutdown(context)。
 class TextureSamplingDemo {
 public:
     void Init(vk::Context& context) {
         m_context = &context;
 
-        // The order follows the resource dependencies:
-        //   render pass -> (swap chain views + depth view) -> framebuffers -> geometry
-        //   -> texture (upload completes before the first frame) -> sampler -> descriptor set -> pipeline.
+        // 顺序遵循资源依赖关系：
+        //   render pass ->（swap chain 视图 + 深度视图）-> framebuffer -> 几何
+        //   -> 纹理（上传在第一帧前完成）-> 采样器 -> 描述符集 -> 管线。
         CreateRenderPass();
         CreateColorImageViews();
         CreateDepthResources();
@@ -100,21 +100,21 @@ public:
         CreatePipeline();
     }
 
-    // info.time drives the cube rotation (frozen to a fixed value by --freeze-time for screenshots).
+    // info.time 驱动立方体旋转（截图时由 --freeze-time 固定为某个值）。
     void DrawFrame(vk::Context&, const common::FrameInfo& info) {
         RenderFrame(info.time);
     }
 
-    // Called by DemoRunner after WaitIdle(); the context itself is shut down afterwards by the runner.
+    // 由 DemoRunner 在 WaitIdle() 之后调用；随后 runner 会关闭 context 本身。
     void Shutdown(vk::Context&) {
         VkDevice device = m_context->Device();
         if (device == VK_NULL_HANDLE) {
             return;
         }
 
-        // Destruction is the exact reverse of creation: the pipeline references the pipeline layout and
-        // the render pass; the pipeline layout references the descriptor set layout; the descriptor
-        // pool owns the descriptor set; framebuffers reference the image views; buffers/images free
+        // 销毁顺序与创建顺序严格相反：管线引用管线布局和
+        // render pass；管线布局引用描述符集布局；描述符池
+        // 拥有描述符集；framebuffer 引用图像视图；缓冲/图像释放各自内存。
         // their memory.
         if (m_pipeline) vkDestroyPipeline(device, m_pipeline, nullptr);
         if (m_pipelineLayout) vkDestroyPipelineLayout(device, m_pipelineLayout, nullptr);
@@ -136,7 +136,7 @@ public:
         if (m_depthView) vkDestroyImageView(device, m_depthView, nullptr);
         if (m_depthImage) vkDestroyImage(device, m_depthImage, nullptr);
         if (m_depthMemory) vkFreeMemory(device, m_depthMemory, nullptr);
-        // Our swap chain image views must die before the swap chain they wrap (Context::Shutdown).
+        // 我们创建的 swap chain 图像视图必须先于它们包装的 swap chain 销毁（Context::Shutdown）。
         for (VkImageView view : m_colorViews) {
             if (view) vkDestroyImageView(device, view, nullptr);
         }
@@ -165,14 +165,14 @@ public:
 
 private:
     // =======================================================================
-    // 1. Render pass with TWO attachments: color (swap chain) + depth (D32_FLOAT).
-    //    Identical to depth_test: the texture is sampled by the pixel shader, which does not add a
-    //    render-pass attachment (a sampled image is not written by the pass).
+    // 1. 有两个附件的 render pass：颜色（swap chain）+ 深度（D32_FLOAT）。
+    //    与 depth_test 相同：纹理由 pixel shader 采样，不会增加 render-pass 附件
+    //    （被采样的图像不是由该 pass 写入的）。
     // =======================================================================
     void CreateRenderPass() {
         VkDevice device = m_context->Device();
 
-        // Attachment 0: the swap chain image the result is presented from (same as VkContext's pass).
+        // 附件 0：用于呈现结果的 swap chain 图像（与 VkContext 的 pass 相同）。
         VkAttachmentDescription color{};
         color.format = m_context->SwapChainFormat();
         color.samples = VK_SAMPLE_COUNT_1_BIT;
@@ -183,11 +183,11 @@ private:
         color.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
         color.finalLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
 
-        // Attachment 1: the depth buffer.
-        //   loadOp = CLEAR          -> writes the clear value 1.0 (farthest) into every texel first.
-        //   storeOp = DONT_CARE     -> depth is only read/written inside this pass, never afterwards.
-        //   initialLayout UNDEFINED -> contents from the previous frame are irrelevant (they are cleared).
-        //   finalLayout DEPTH_STENCIL_ATTACHMENT_OPTIMAL -> the layout the image ends the pass in.
+        // 附件 1：深度缓冲。
+        //   loadOp = CLEAR          -> 先把清屏值 1.0（最远）写入每个纹素。
+        //   storeOp = DONT_CARE     -> 深度只在本 pass 内读写，之后不再使用。
+        //   initialLayout UNDEFINED -> 上一帧内容无关紧要（会被清掉）。
+        //   finalLayout DEPTH_STENCIL_ATTACHMENT_OPTIMAL -> pass 结束时图像保持的布局。
         VkAttachmentDescription depth{};
         depth.format = kDepthFormat;
         depth.samples = VK_SAMPLE_COUNT_1_BIT;
@@ -198,7 +198,7 @@ private:
         depth.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
         depth.finalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
 
-        // Where the attachments are expected to be while the subpass runs.
+        // 子 pass 运行期间各附件应处的布局。
         VkAttachmentReference colorRef{};
         colorRef.attachment = 0;
         colorRef.layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
@@ -207,16 +207,16 @@ private:
         depthRef.attachment = 1;
         depthRef.layout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
 
-        // The subpass: one color target plus the depth-stencil attachment. Without
-        // pDepthStencilAttachment the pass would silently ignore attachment 1.
+        // 子 pass：一个颜色目标加上深度模板附件。若不设置
+        // pDepthStencilAttachment，pass 会静默忽略附件 1。
         VkSubpassDescription subpass{};
         subpass.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
         subpass.colorAttachmentCount = 1;
         subpass.pColorAttachments = &colorRef;
         subpass.pDepthStencilAttachment = &depthRef;
 
-        // "external -> subpass 0" dependency covering color writes and depth tests; D3D12 expresses the
-        // same ordering with a ResourceBarrier before the draw.
+        // 「external -> subpass 0」依赖覆盖颜色写入和深度测试；D3D12 用绘制前的
+        // ResourceBarrier 表达相同的顺序约束。
         VkSubpassDependency dependency{};
         dependency.srcSubpass = VK_SUBPASS_EXTERNAL;
         dependency.dstSubpass = 0;
@@ -242,7 +242,7 @@ private:
     }
 
     // =======================================================================
-    // 2. Color image views: one per swap chain image (see depth_test for why the demo makes its own).
+    // 2. 颜色图像视图：每张 swap chain 图像一个（为什么 demo 自行创建见 depth_test）。
     // =======================================================================
     void CreateColorImageViews() {
         VkDevice device = m_context->Device();
@@ -268,8 +268,8 @@ private:
     }
 
     // =======================================================================
-    // 3. Depth buffer: VkImage (D32_FLOAT, DEVICE_LOCAL) + VkImageView (aspect = DEPTH).
-    //    Same setup as depth_test.
+    // 3. 深度缓冲：VkImage（D32_FLOAT，DEVICE_LOCAL）+ VkImageView（aspect = DEPTH）。
+    //    与 depth_test 相同。
     // =======================================================================
     void CreateDepthResources() {
         VkDevice device = m_context->Device();
@@ -314,8 +314,8 @@ private:
     }
 
     // =======================================================================
-    // 4. Framebuffers: one per swap chain image, each binding {color view, depth view}.
-    //    The attachment order MUST match the render pass attachment indices (0 = color, 1 = depth).
+    // 4. Framebuffer：每张 swap chain 图像一个，各自绑定 {颜色视图, 深度视图}。
+    //    附件顺序必须与 render pass 附件索引一致（0 = 颜色，1 = 深度）。
     // =======================================================================
     void CreateFramebuffers() {
         VkDevice device = m_context->Device();
@@ -337,8 +337,8 @@ private:
     }
 
     // =======================================================================
-    // 5. Geometry buffers: 24 vertices (20 bytes each = common::VertexPT) + 36 uint16 indices.
-    //    Host-visible + coherent: the CPU writes once and the GPU reads them directly (D3D12: upload heap).
+    // 5. 几何缓冲：24 个顶点（每个 20 字节 = common::VertexPT）+ 36 个 uint16 索引。
+    //    Host-visible + coherent：CPU 写一次，GPU 直接读取（D3D12：upload 堆）。
     // =======================================================================
     void CreateGeometryBuffers() {
         VkDevice device = m_context->Device();
@@ -358,27 +358,27 @@ private:
     }
 
     // =======================================================================
-    // 6. Texture: VkImage (64x64 R8G8B8A8_UNORM) + staging upload + VkImageView.
-    //    D3D12 counterpart (TextureSamplingResources.h):
+    // 6. 纹理：VkImage（64x64 R8G8B8A8_UNORM）+ staging 上传 + VkImageView。
+    //    D3D12 对应（TextureSamplingResources.h）：
     //      CreateCommittedResource(DEFAULT, COPY_DEST) + GetCopyableFootprints + UPLOAD staging
-    //      + CopyTextureRegion + ResourceBarrier(COPY_DEST -> PIXEL_SHADER_RESOURCE) + SRV.
-    //    Differences from D3D12 that matter here:
-    //      * Vulkan has no implicit state tracking: every layout change is an explicit
-    //        VkImageMemoryBarrier, and the barrier also carries the memory visibility
-    //        (srcAccessMask / dstAccessMask). The texture needs TWO barriers around the copy.
-    //      * No 256-byte row pitch padding: vkCmdCopyBufferToImage with bufferRowLength = 0 means
-    //        "rows are tightly packed", so the 64 * 4 = 256-byte rows are copied straight across.
+    //      + CopyTextureRegion + ResourceBarrier(COPY_DEST -> PIXEL_SHADER_RESOURCE) + SRV。
+    //    这里需要注意的与 D3D12 的差异：
+    //      * Vulkan 没有隐式状态跟踪：每次布局变化都是显式的 VkImageMemoryBarrier，
+    //        并且 barrier 还携带内存可见性（srcAccessMask / dstAccessMask）。
+    //        纹理在拷贝前后需要两个 barrier。
+    //      * 没有 256 字节行步长补齐：bufferRowLength = 0 的 vkCmdCopyBufferToImage 表示
+    //        「各行紧密排列」，因此 64 * 4 = 256 字节的行直接连续拷贝。
     // =======================================================================
     void CreateTextureResources() {
         VkDevice device = m_context->Device();
         VkPhysicalDevice physical = m_context->PhysicalDevice();
 
-        // The pixels come from the single shared generator in common/DemoAssets.h, so both backends
+        // 像素来自 common/DemoAssets.h 中的唯一共享生成器，因此两个后端上传逐位相同的纹素。
         // upload bit-identical texels.
         std::vector<std::uint8_t> pixels = common::GenerateCheckerTexture(kTextureWidth, kTextureHeight);
 
-        // (a) The GPU-local texture image. TRANSFER_DST_BIT for the upload, SAMPLED_BIT because the
-        //     pixel shader samples it through a sampled-image descriptor.
+        // (a) GPU 本地纹理图像。上传需要 TRANSFER_DST_BIT，pixel shader 通过 sampled-image
+        //     描述符采样它，因此需要 SAMPLED_BIT。
         VkImageCreateInfo imageInfo{};
         imageInfo.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
         imageInfo.imageType = VK_IMAGE_TYPE_2D;
@@ -403,9 +403,9 @@ private:
         VK_CHECK(vkAllocateMemory(device, &allocInfo, nullptr, &m_textureMemory));
         VK_CHECK(vkBindImageMemory(device, m_textureImage, m_textureMemory, 0));
 
-        // (b) Staging buffer: host-visible + coherent, usage TRANSFER_SRC_BIT. The CPU writes the
-        //     tightly packed pixels (row 0 = top row = first bytes), then unmaps. Because the memory is
-        //     coherent the writes are visible to the GPU without vkFlushMappedMemoryRanges.
+        // (b) staging 缓冲：host-visible + coherent，usage 为 TRANSFER_SRC_BIT。CPU 写入
+        //     紧密排列的像素（第 0 行 = 顶部行 = 起始字节），然后解除映射。由于内存是
+        //     coherent 的，写入对 GPU 可见，无需 vkFlushMappedMemoryRanges。
         const VkDeviceSize stagingSize = static_cast<VkDeviceSize>(pixels.size());
         VkBuffer stagingBuffer = VK_NULL_HANDLE;
         VkDeviceMemory stagingMemory = VK_NULL_HANDLE;
@@ -415,9 +415,9 @@ private:
         std::memcpy(stagingMapped, pixels.data(), pixels.size());
         vkUnmapMemory(device, stagingMemory);
 
-        // (c) One-shot command buffer (own transient command pool): record the copy, submit it to the
-        //     graphics queue and wait for the queue to go idle before releasing the staging buffer.
-        //     D3D12 does the same with a temporary command allocator/list + ExecuteCommandLists + WaitForGpu().
+        // (c) 一次性命令缓冲（使用私有的 transient 命令池）：录制拷贝，提交到图形队列，
+        //     并等待队列空闲后再释放 staging 缓冲。
+        //     D3D12 用临时命令分配器/列表 + ExecuteCommandLists + WaitForGpu() 完成同样的事。
         VkCommandPoolCreateInfo poolInfo{};
         poolInfo.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
         poolInfo.flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT;
@@ -438,22 +438,22 @@ private:
         begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
         VK_CHECK(vkBeginCommandBuffer(uploadCmd, &begin));
 
-        // Barrier 1: UNDEFINED -> TRANSFER_DST_OPTIMAL.
-        //   * Layout part: the image starts in UNDEFINED (its previous contents may be discarded), the
-        //     copy engine writes in TRANSFER_DST_OPTIMAL. Naming UNDEFINED as oldLayout also tells the
-        //     driver it does not have to preserve anything.
-        //   * Execution/memory part: srcStage = TOP_OF_PIPE (the "start" of the queue) and
-        //     dstStage = TRANSFER with TRANSFER_WRITE access: nothing in the copy may run before this
-        //     barrier, and the copy's writes are ordered after it. Without the dstAccess flag the write
+        // Barrier 1：UNDEFINED -> TRANSFER_DST_OPTIMAL。
+        //   * 布局部分：图像起始于 UNDEFINED（旧内容可丢弃），拷贝引擎在
+        //     TRANSFER_DST_OPTIMAL 下写入。把 oldLayout 写为 UNDEFINED 也告诉驱动无需保留内容。
+        //   * 执行/内存部分：srcStage = TOP_OF_PIPE（队列的「开始」），
+        //     dstStage = TRANSFER 且 TRANSFER_WRITE 访问：拷贝中的任何操作都不能在此 barrier
+        //     之前运行，且拷贝写入排在其后。缺少 dstAccess 标志的话，写入不保证对
+        //     vkCmdCopyBufferToImage 可见。
         //     is not guaranteed to be visible to vkCmdCopyBufferToImage.
         RecordImageBarrier(uploadCmd, m_textureImage,
                            VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                            VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, 0,
                            VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
 
-        // The copy itself: one region, one mip level, one layer, the full 64x64 image.
-        //   bufferOffset 0, bufferRowLength 0 = tightly packed rows (64 * 4 = 256 bytes per row),
-        //   bufferImageHeight 0 = tightly packed slices (irrelevant for a 2D single-slice image).
+        // 拷贝本身：一个区域、一个 mip 层级、一个 layer、完整 64x64 图像。
+        //   bufferOffset 0，bufferRowLength 0 = 各行紧密排列（每行 64 * 4 = 256 字节），
+        //   bufferImageHeight 0 = 切片紧密排列（对 2D 单切片图像无影响）。
         VkBufferImageCopy region{};
         region.bufferOffset = 0;
         region.bufferRowLength = 0;
@@ -467,13 +467,13 @@ private:
         vkCmdCopyBufferToImage(uploadCmd, stagingBuffer, m_textureImage,
                                VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
 
-        // Barrier 2: TRANSFER_DST_OPTIMAL -> SHADER_READ_ONLY_OPTIMAL.
-        //   * Layout part: the pixel shader must read the image in SHADER_READ_ONLY_OPTIMAL, and that
-        //     layout is also what the descriptor's imageLayout field promises.
-        //   * Memory part: srcStage = TRANSFER + TRANSFER_WRITE (wait for the copy to finish),
-        //     dstStage = FRAGMENT_SHADER + SHADER_READ (make the texels visible to texture sampling).
-        //     The render pass cannot do this conversion for us: the sampled image is not one of its
-        //     attachments, so only an explicit barrier orders the upload before the first draw.
+        // Barrier 2：TRANSFER_DST_OPTIMAL -> SHADER_READ_ONLY_OPTIMAL。
+        //   * 布局部分：pixel shader 必须在 SHADER_READ_ONLY_OPTIMAL 下读取图像，
+        //     描述符的 imageLayout 字段也承诺使用该布局。
+        //   * 内存部分：srcStage = TRANSFER + TRANSFER_WRITE（等待拷贝完成），
+        //     dstStage = FRAGMENT_SHADER + SHADER_READ（让纹素对纹理采样可见）。
+        //     render pass 无法替我们完成这次转换：被采样图像不是它的附件，
+        //     因此只能用显式 barrier 把上传排在第一次绘制之前。
         RecordImageBarrier(uploadCmd, m_textureImage,
                            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                            VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
@@ -494,7 +494,7 @@ private:
         vkDestroyBuffer(device, stagingBuffer, nullptr);
         vkFreeMemory(device, stagingMemory, nullptr);
 
-        // (d) The view the descriptor points to: color aspect, same R8G8B8A8_UNORM format, level 0 only.
+        // (d) 描述符指向的视图：颜色 aspect、同样的 R8G8B8A8_UNORM 格式，仅 level 0。
         VkImageViewCreateInfo viewInfo{};
         viewInfo.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
         viewInfo.image = m_textureImage;
@@ -513,10 +513,10 @@ private:
     }
 
     // =======================================================================
-    // 7. Sampler: LINEAR min/mag, LINEAR mipmap, REPEAT on U/V/W.
-    //    D3D12 bakes the same thing into its root signature as a static sampler
-    //    (MIN_MAG_MIP_LINEAR, WRAP, MaxAnisotropy 1, COMPARISON_FUNC_NEVER, LOD bias 0, MaxLOD = max).
-    //    Vulkan has no static samplers: a VkSampler object must exist and be written into the descriptor.
+    // 7. 采样器：LINEAR min/mag、LINEAR mipmap、U/V/W 为 REPEAT。
+    //    D3D12 把同样的内容作为静态采样器烘焙进根签名
+    //    （MIN_MAG_MIP_LINEAR、WRAP、MaxAnisotropy 1、COMPARISON_FUNC_NEVER、LOD bias 0、MaxLOD = max）。
+    //    Vulkan 没有静态采样器：必须存在 VkSampler 对象并写入描述符。
     // =======================================================================
     void CreateSampler() {
         VkDevice device = m_context->Device();
@@ -525,7 +525,7 @@ private:
         info.magFilter = VK_FILTER_LINEAR;               // D3D12: D3D12_FILTER_MIN_MAG_MIP_LINEAR
         info.minFilter = VK_FILTER_LINEAR;               //   blends the four nearest texels (smooth cell borders)
         info.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR; // matches the mip part of MIN_MAG_MIP_LINEAR;
-                                                         //   the texture has one mip level, so LOD is always 0
+                                                         //   纹理只有 1 个 mip 层级，因此 LOD 始终为 0
         info.addressModeU = VK_SAMPLER_ADDRESS_MODE_REPEAT; // D3D12: D3D12_TEXTURE_ADDRESS_MODE_WRAP
         info.addressModeV = VK_SAMPLER_ADDRESS_MODE_REPEAT;
         info.addressModeW = VK_SAMPLER_ADDRESS_MODE_REPEAT;
@@ -542,16 +542,16 @@ private:
     }
 
     // =======================================================================
-    // 8. Descriptor set layout + pool + set: binding 0 = SAMPLED_IMAGE, binding 1 = SAMPLER.
-    //    Why two bindings of different types instead of one COMBINED_IMAGE_SAMPLER:
-    //      shaders/texture_sampling.hlsl declares Texture2D gTexture (t0) and SamplerState gSampler (s0)
-    //      as two separate objects. dxc's SPIR-V pass emits them as two separate variables
-    //      (OpTypeImage with sampled=1 at set 0 binding 0, OpTypeSampler at set 0 binding 1 — mirrored
-    //      by [[vk::binding(0, 0)]] / [[vk::binding(1, 0)]]), so the pipeline's descriptor types must
-    //      match those variable types exactly. Binding a COMBINED_IMAGE_SAMPLER there would be a
-    //      validation error and the shader would read garbage.
-    //    D3D12 counterpart: t0 = SRV descriptor in a CBV_SRV_UAV heap (bound via descriptor table);
-    //    s0 = static sampler in the root signature (no descriptor, no bind call).
+    // 8. 描述符集布局 + 池 + 集：binding 0 = SAMPLED_IMAGE，binding 1 = SAMPLER。
+    //    为什么用两个不同类型的绑定而不是一个 COMBINED_IMAGE_SAMPLER：
+    //      shaders/texture_sampling.hlsl 把 Texture2D gTexture (t0) 和 SamplerState gSampler (s0)
+    //      声明为两个独立对象。dxc 的 SPIR-V 编译把它们生成两个独立变量
+    //      （set 0 binding 0 是 sampled=1 的 OpTypeImage，set 0 binding 1 是 OpTypeSampler —— 与
+    //      [[vk::binding(0, 0)]] / [[vk::binding(1, 0)]] 对应），因此管线的描述符类型必须
+    //      与这些变量类型精确匹配。绑定 COMBINED_IMAGE_SAMPLER 会触发 validation 错误，
+    //      着色器也会读到垃圾数据。
+    //    D3D12 对应：t0 = CBV_SRV_UAV 堆中的 SRV 描述符（通过描述符表绑定）；
+    //    s0 = 根签名中的静态采样器（无描述符，无绑定调用）。
     // =======================================================================
     void CreateDescriptorResources() {
         VkDevice device = m_context->Device();
@@ -571,8 +571,8 @@ private:
         layoutInfo.pBindings = bindings;
         VK_CHECK(vkCreateDescriptorSetLayout(device, &layoutInfo, nullptr, &m_descriptorSetLayout));
 
-        // Pool sized for exactly what we need: one sampled-image descriptor + one sampler descriptor,
-        // one set. (D3D12 equivalent: the shader-visible CBV_SRV_UAV heap holding the SRV.)
+        // 描述符池按所需精确大小配置：1 个 sampled-image 描述符 + 1 个 sampler 描述符，
+        // 1 个 descriptor set。（D3D12 对应：保存 SRV 的 shader-visible CBV_SRV_UAV 堆。）
         VkDescriptorPoolSize poolSizes[2]{};
         poolSizes[0].type = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
         poolSizes[0].descriptorCount = 1;
@@ -592,9 +592,9 @@ private:
         setAlloc.pSetLayouts = &m_descriptorSetLayout;
         VK_CHECK(vkAllocateDescriptorSets(device, &setAlloc, &m_descriptorSet));
 
-        // Write both descriptors once. The texture and sampler never change, so the set is written in
-        // Init and only bound (vkCmdBindDescriptorSets) every frame — like D3D12 creates the SRV once
-        // and binds the table per frame.
+        // 一次性写入两个描述符。纹理和采样器从不变化，因此 descriptor set 在 Init 中
+        // 写入，每帧只需绑定（vkCmdBindDescriptorSets）—— 类似 D3D12 只创建一次 SRV，
+        // 每帧绑定描述符表。
         VkDescriptorImageInfo imageInfo{};
         imageInfo.sampler = VK_NULL_HANDLE; // ignored for SAMPLED_IMAGE
         imageInfo.imageView = m_textureView;
@@ -622,10 +622,10 @@ private:
     }
 
     // =======================================================================
-    // 9. Pipeline layout (descriptor set 0 + push constants) + VkPipeline (= PSO).
-    //    Everything except the descriptor set / vertex layout is the same state depth_test uses:
-    //    negative-height viewport, back-face culling with COUNTER_CLOCKWISE front faces, LESS depth
-    //    test + depth write, no blending.
+    // 9. 管线布局（descriptor set 0 + push constants）+ VkPipeline（相当于 PSO）。
+    //    除描述符集/顶点布局外，其余状态都与 depth_test 相同：
+    //    负高度视口、COUNTER_CLOCKWISE 正面的背面剔除、LESS 深度
+    //    测试 + 深度写入、无混合。
     // =======================================================================
     void CreatePipeline() {
         VkDevice device = m_context->Device();
@@ -656,10 +656,10 @@ private:
         stages[1].module = ps;
         stages[1].pName = "main";
 
-        // 9.1 Vertex input: binding 0, stride 20 bytes (common::VertexPT: float3 position + float2 uv),
-        //     two attributes: location 0 = POSITION (R32G32B32_SFLOAT @ 0),
-        //                     location 1 = TEXCOORD (R32G32_SFLOAT @ 12).
-        //     D3D12 counterpart: common::VertexPTInputLayout() (two D3D12_INPUT_ELEMENT_DESC).
+        // 9.1 顶点输入：binding 0，步长 20 字节（common::VertexPT：float3 position + float2 uv），
+        //     两个属性：location 0 = POSITION（R32G32B32_SFLOAT @ 0），
+        //               location 1 = TEXCOORD（R32G32_SFLOAT @ 12）。
+        //     D3D12 对应：common::VertexPTInputLayout()（两个 D3D12_INPUT_ELEMENT_DESC）。
         const VkVertexInputBindingDescription binding = common::VertexBindingDescription(sizeof(common::VertexPT));
         const auto attributes = common::VertexPTAttributes();
         VkPipelineVertexInputStateCreateInfo vertexInput{};
@@ -669,14 +669,14 @@ private:
         vertexInput.vertexAttributeDescriptionCount = static_cast<uint32_t>(attributes.size());
         vertexInput.pVertexAttributeDescriptions = attributes.data();
 
-        // Triangle list: 36 indices = 12 triangles = 6 faces.
+        // 三角形列表：36 个索引 = 12 个三角形 = 6 个面。
         VkPipelineInputAssemblyStateCreateInfo inputAssembly{};
         inputAssembly.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
         inputAssembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
         inputAssembly.primitiveRestartEnable = VK_FALSE;
 
-        // 9.2 Viewport with NEGATIVE height: the idiomatic Vulkan Y flip (D3D clip space is Y up,
-        //     Vulkan NDC is Y down). Keeping it negative makes the picture match D3D12 pixel for pixel.
+        // 9.2 负高度视口：Vulkan 中地道的 Y 翻转方式（D3D 裁剪空间 Y 向上，
+        //     Vulkan NDC Y 向下）。保持负高度使画面与 D3D12 逐像素一致。
         VkViewport viewport{};
         viewport.x = 0.0f;
         viewport.y = static_cast<float>(extent.height);
@@ -694,14 +694,14 @@ private:
         viewportState.scissorCount = 1;
         viewportState.pScissors = &scissor;
 
-        // 9.3 Rasterization: same measured winding rule as depth_test.
-        //     Faces are CCW when seen from outside; Perspective() keeps clip Y up; D3D12's
-        //     FrontCounterClockwise = TRUE already accounts for the y-down screen mirror once, and
-        //     the negative-height viewport cancels Vulkan's Y-down NDC, so the rasterizer judges the
-        //     same un-mirrored winding on both backends:
-        //         frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE + cullMode = VK_CULL_MODE_BACK_BIT.
-        //     With CLOCKWISE the cube renders inside-out (measured on depth_test: 17.5% of pixels
-        //     differ from D3D12, matching a reversed-culling CPU rasterizer to 0.0001%).
+        // 9.3 光栅化：与 depth_test 相同的实测绕序规则。
+        //     从外部看各面均为 CCW；Perspective() 保持裁剪空间 Y 向上；D3D12 的
+        //     FrontCounterClockwise = TRUE 已经包含一次 y 向下屏幕镜像，而
+        //     负高度视口抵消了 Vulkan 的 Y 向下 NDC，因此两个后端的光栅化器
+        //     判断的是同一个未镜像绕序：
+        //         frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE + cullMode = VK_CULL_MODE_BACK_BIT。
+        //     配 CLOCKWISE 会把立方体画成内外翻转（在 depth_test 上实测：与 D3D12 相差 17.5% 像素，
+        //     与反向剔除的 CPU 光栅化器仅差 0.0001%）。
         VkPipelineRasterizationStateCreateInfo raster{};
         raster.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
         raster.depthClampEnable = VK_FALSE;
@@ -717,7 +717,7 @@ private:
         multisample.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
         multisample.sampleShadingEnable = VK_FALSE;
 
-        // 9.4 Depth/stencil: test ON, write ON, LESS comparison, no stencil (same as depth_test).
+        // 9.4 深度/模板：开启测试、开启写入、LESS 比较、无 stencil（同 depth_test）。
         VkPipelineDepthStencilStateCreateInfo depthStencil{};
         depthStencil.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
         depthStencil.depthTestEnable = VK_TRUE;
@@ -726,7 +726,7 @@ private:
         depthStencil.depthBoundsTestEnable = VK_FALSE;
         depthStencil.stencilTestEnable = VK_FALSE;
 
-        // 9.5 Blending: none, the opaque cube overwrites the color target.
+        // 9.5 混合：关闭，不透明立方体直接覆盖颜色目标。
         VkPipelineColorBlendAttachmentState blendAttachment{};
         blendAttachment.blendEnable = VK_FALSE;
         blendAttachment.srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
@@ -743,9 +743,9 @@ private:
         blend.attachmentCount = 1;
         blend.pAttachments = &blendAttachment;
 
-        // 9.6 Pipeline layout = D3D12 root signature (minus the static sampler, which is a descriptor here):
-        //     descriptor set 0 (layout above) + one push constant range covering Transform (b0),
-        //     64 bytes, read by the vertex shader only.
+        // 9.6 管线布局 = D3D12 根签名（少了静态采样器，因为它在 Vulkan 中是描述符）：
+        //     descriptor set 0（上述布局）+ 一个覆盖 Transform（b0）的 push constant 范围，
+        //     64 字节，仅由顶点着色器读取。
         VkPushConstantRange pushRange{};
         pushRange.stageFlags = VK_SHADER_STAGE_VERTEX_BIT;
         pushRange.offset = 0;
@@ -758,7 +758,7 @@ private:
         layoutInfo.pPushConstantRanges = &pushRange;
         VK_CHECK(vkCreatePipelineLayout(device, &layoutInfo, nullptr, &m_pipelineLayout));
 
-        // 9.7 Assemble VkPipeline (= PSO) against our two-attachment render pass (D32_FLOAT depth).
+        // 9.7 针对我们的双附件 render pass（D32_FLOAT 深度）组装 VkPipeline（相当于 PSO）。
         VkGraphicsPipelineCreateInfo info{};
         info.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
         info.stageCount = 2;
@@ -784,9 +784,9 @@ private:
     }
 
     // =======================================================================
-    // Per frame: compute the MVP on the CPU, bind pipeline + descriptor set, then one indexed draw.
-    // (D3D12 per-frame order: SetGraphicsRootSignature/SetPipelineState -> SetGraphicsRoot32BitConstants
-    //  -> SetDescriptorHeaps + SetGraphicsRootDescriptorTable -> IASetVertexBuffers/IASetIndexBuffer -> draw.)
+    // 每帧：在 CPU 上计算 MVP，绑定管线 + 描述符集，然后执行一次索引绘制。
+    // （D3D12 逐帧顺序：SetGraphicsRootSignature/SetPipelineState -> SetGraphicsRoot32BitConstants
+    //  -> SetDescriptorHeaps + SetGraphicsRootDescriptorTable -> IASetVertexBuffers/IASetIndexBuffer -> draw。）
     // =======================================================================
     void RenderFrame(float time) {
         const vk::Frame frame = m_context->BeginFrame();
@@ -794,9 +794,9 @@ private:
             return; // swap chain invalid, skip this frame (does not happen with a fixed-size window)
         }
 
-        // Transform: the same formula, in the same association order, as the D3D12 side, so both
-        // windows show the same pose down to the last bit of the uploaded matrix.
-        // MVP = P * (V * W) (column-vector convention, so the rightmost matrix applies first).
+        // 变换：与 D3D12 侧使用相同的公式和相同的结合顺序，使两个窗口的画面姿态
+        // 精确一致，直到上传矩阵的最后一位。
+        // MVP = P * (V * W)（列向量约定，因此最右侧矩阵先作用）。
         const common::float4x4 world = ComputeModelMatrix(time);
         const common::float4x4 view = ComputeViewMatrix();
         const common::float4x4 projection = ComputeProjectionMatrix();
@@ -808,7 +808,7 @@ private:
         begin.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
         VK_CHECK(vkBeginCommandBuffer(cmd, &begin));
 
-        // Two clear values in attachment order: [0] = color, [1] = depth (1.0 = farthest, "empty").
+        // 两个清屏值按附件顺序排列：[0] = 颜色，[1] = 深度（1.0 = 最远，即「空」）。
         VkClearValue clears[2]{};
         clears[0].color.float32[0] = common::kClearColor[0];
         clears[0].color.float32[1] = common::kClearColor[1];
@@ -829,22 +829,22 @@ private:
         vkCmdBeginRenderPass(cmd, &pass, VK_SUBPASS_CONTENTS_INLINE);
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pipeline);
 
-        // Descriptor set 0 = { binding 0: texture (SAMPLED_IMAGE), binding 1: sampler (SAMPLER) }.
-        // The set was written once in Init; binding state is per command buffer, so it is re-bound
-        // every frame (D3D12 re-binds its SRV table every frame for the same reason).
+        // descriptor set 0 = { binding 0: 纹理（SAMPLED_IMAGE），binding 1: 采样器（SAMPLER） }。
+        // 该 set 在 Init 中写入一次；绑定状态属于命令缓冲，因此每帧都要重新绑定
+        // （D3D12 出于同样原因每帧重新绑定 SRV 描述符表）。
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pipelineLayout, 0, 1,
                                 &m_descriptorSet, 0, nullptr);
 
-        // Push this frame's MVP into the pipeline layout's push constant range (D3D12:
-        // SetGraphicsRoot32BitConstants on root parameter 0 with 16 DWORDs).
+        // 把本帧 MVP 推入管线布局的 push constant 范围（D3D12：
+        // 在根参数 0 上调用 SetGraphicsRoot32BitConstants，传 16 个 DWORD）。
         vkCmdPushConstants(cmd, m_pipelineLayout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(transform), &transform);
 
-        // Bind the vertex buffer (binding 0, offset 0) and the index buffer (uint16 indices).
+        // 绑定顶点缓冲（binding 0，偏移 0）和索引缓冲（uint16 索引）。
         VkDeviceSize vertexOffset = 0;
         vkCmdBindVertexBuffers(cmd, 0, 1, &m_vertexBuffer, &vertexOffset);
         vkCmdBindIndexBuffer(cmd, m_indexBuffer, 0, VK_INDEX_TYPE_UINT16);
 
-        // 36 indices -> 12 triangles; each vertex transforms once and is reused by the faces that share it.
+        // 36 个索引 -> 12 个三角形；每个顶点只变换一次，并被共享它的面复用。
         vkCmdDrawIndexed(cmd, kIndexCount, 1, 0, 0, 0);
         vkCmdEndRenderPass(cmd);
 
@@ -853,7 +853,7 @@ private:
     }
 
     // -----------------------------------------------------------------------
-    // CPU-side transforms: identical to the D3D12 side and to depth_test (common::CommonMath.h).
+    // CPU 侧变换：与 D3D12 侧以及 depth_test 相同（common::CommonMath.h）。
     // -----------------------------------------------------------------------
     common::float4x4 ComputeModelMatrix(float time) const {
         const float angle = time * 0.8f;
@@ -873,7 +873,7 @@ private:
     }
 
     // -----------------------------------------------------------------------
-    // Small helpers
+    // 小工具函数
     // -----------------------------------------------------------------------
     static uint32_t FindMemoryType(VkPhysicalDevice physical, uint32_t typeBits, VkMemoryPropertyFlags want) {
         VkPhysicalDeviceMemoryProperties props{};
@@ -886,8 +886,8 @@ private:
         throw std::runtime_error("Vulkan: no memory type satisfies the requested resource properties");
     }
 
-    // Host-visible + coherent buffer: CPU writes through the mapped pointer, GPU reads directly.
-    // Used for the vertex/index buffers and for the temporary upload staging buffer.
+    // Host-visible + coherent 缓冲：CPU 通过映射指针写入，GPU 直接读取。
+    // 用于顶点/索引缓冲以及临时上传 staging 缓冲。
     static void CreateHostBuffer(VkDevice device, VkPhysicalDevice physical, VkDeviceSize size,
                                  VkBufferUsageFlags usage, VkBuffer& outBuffer, VkDeviceMemory& outMemory,
                                  void** outMapped) {
@@ -913,7 +913,7 @@ private:
         }
     }
 
-    // One-image transition: records a VkImageMemoryBarrier (layout + stage/access masks) covering
+    // 单图像转换：记录覆盖完整颜色子资源的 VkImageMemoryBarrier（布局 + 阶段/访问掩码）。
     // the full color subresource.
     static void RecordImageBarrier(VkCommandBuffer cmd, VkImage image, VkImageLayout oldLayout,
                                    VkImageLayout newLayout, VkPipelineStageFlags srcStage,
@@ -937,59 +937,59 @@ private:
     }
 
     // -----------------------------------------------------------------------
-    // Scene data (frozen contract shared with the D3D12 side)
+    // 场景数据（与 D3D12 侧共享的冻结契约）
     // -----------------------------------------------------------------------
     static constexpr uint32_t kTextureWidth = 64;
     static constexpr uint32_t kTextureHeight = 64;
 
-    // D3D12 names the format DXGI_FORMAT_R8G8B8A8_UNORM; Vulkan spells it VK_FORMAT_R8G8B8A8_UNORM.
+    // D3D12 中格式名为 DXGI_FORMAT_R8G8B8A8_UNORM；Vulkan 写作 VK_FORMAT_R8G8B8A8_UNORM。
     static constexpr VkFormat kTextureFormat = VK_FORMAT_R8G8B8A8_UNORM;
-    // Vulkan spells the 32-bit float depth format VK_FORMAT_D32_SFLOAT (D3D12: DXGI_FORMAT_D32_FLOAT).
+    // Vulkan 中 32 位浮点深度格式为 VK_FORMAT_D32_SFLOAT（D3D12：DXGI_FORMAT_D32_FLOAT）。
     static constexpr VkFormat kDepthFormat = VK_FORMAT_D32_SFLOAT;
     static constexpr uint32_t kIndexCount = 36; // 6 faces * 2 triangles * 3 indices
 
-    // 24 vertices: 4 unique vertices per face, so every face maps the full 0..1 UV square.
-    // (depth_test shared 8 corners because it only needed a position-dependent color; a texture
-    // needs a separate UV per face corner, otherwise side/top faces would stretch one projection.)
-    // Each face lists BL, BR, TR, TL as seen from OUTSIDE the cube, CCW in the right-handed system
-    // (cross(BR-BL, TR-BL) points along the outward normal). UVs follow the top-left origin / v-down
-    // contract: BL=(0,1), BR=(1,1), TR=(1,0), TL=(0,0) — used verbatim here, no flip (see the file header).
-    // Copied verbatim from the D3D12 side (frozen contract).
+    // 24 个顶点：每个面 4 个独立顶点，使每个面完整映射 0..1 UV 方块。
+    // （depth_test 共享 8 个角点，因为它只需要依赖位置的颜色；纹理
+    // 需要每个面角独立的 UV，否则侧面/顶面会拉伸同一个投影。）
+    // 每个面从外部看按 BL、BR、TR、TL 排列，在右手系中为 CCW
+    // （cross(BR-BL, TR-BL) 指向外法线）。UV 遵循左上角原点 / v 向下契约：
+    // BL=(0,1)，BR=(1,1)，TR=(1,0)，TL=(0,0) —— 此处逐字使用，不翻转（见文件头）。
+    // 从 D3D12 侧逐字复制（冻结契约）。
     static inline const common::VertexPT kCubeVertices[24] = {
-        // +Z face (outward +Z, screen right = +X, screen up = +Y)
+        // +Z 面（外法线 +Z，屏幕右 = +X，屏幕上 = +Y）
         {{-1.0f, -1.0f,  1.0f}, {0.0f, 1.0f}},
         {{ 1.0f, -1.0f,  1.0f}, {1.0f, 1.0f}},
         {{ 1.0f,  1.0f,  1.0f}, {1.0f, 0.0f}},
         {{-1.0f,  1.0f,  1.0f}, {0.0f, 0.0f}},
-        // -Z face (outward -Z, screen right = -X, screen up = +Y)
+        // -Z 面（外法线 -Z，屏幕右 = -X，屏幕上 = +Y）
         {{ 1.0f, -1.0f, -1.0f}, {0.0f, 1.0f}},
         {{-1.0f, -1.0f, -1.0f}, {1.0f, 1.0f}},
         {{-1.0f,  1.0f, -1.0f}, {1.0f, 0.0f}},
         {{ 1.0f,  1.0f, -1.0f}, {0.0f, 0.0f}},
-        // +X face (outward +X, screen right = -Z, screen up = +Y)
+        // +X 面（外法线 +X，屏幕右 = -Z，屏幕上 = +Y）
         {{ 1.0f, -1.0f,  1.0f}, {0.0f, 1.0f}},
         {{ 1.0f, -1.0f, -1.0f}, {1.0f, 1.0f}},
         {{ 1.0f,  1.0f, -1.0f}, {1.0f, 0.0f}},
         {{ 1.0f,  1.0f,  1.0f}, {0.0f, 0.0f}},
-        // -X face (outward -X, screen right = +Z, screen up = +Y)
+        // -X 面（外法线 -X，屏幕右 = +Z，屏幕上 = +Y）
         {{-1.0f, -1.0f, -1.0f}, {0.0f, 1.0f}},
         {{-1.0f, -1.0f,  1.0f}, {1.0f, 1.0f}},
         {{-1.0f,  1.0f,  1.0f}, {1.0f, 0.0f}},
         {{-1.0f,  1.0f, -1.0f}, {0.0f, 0.0f}},
-        // +Y face (outward +Y, screen right = +X, screen up = -Z)
+        // +Y 面（外法线 +Y，屏幕右 = +X，屏幕上 = -Z）
         {{-1.0f,  1.0f,  1.0f}, {0.0f, 1.0f}},
         {{ 1.0f,  1.0f,  1.0f}, {1.0f, 1.0f}},
         {{ 1.0f,  1.0f, -1.0f}, {1.0f, 0.0f}},
         {{-1.0f,  1.0f, -1.0f}, {0.0f, 0.0f}},
-        // -Y face (outward -Y, screen right = +X, screen up = +Z)
+        // -Y 面（外法线 -Y，屏幕右 = +X，屏幕上 = +Z）
         {{-1.0f, -1.0f, -1.0f}, {0.0f, 1.0f}},
         {{ 1.0f, -1.0f, -1.0f}, {1.0f, 1.0f}},
         {{ 1.0f, -1.0f,  1.0f}, {1.0f, 0.0f}},
         {{-1.0f, -1.0f,  1.0f}, {0.0f, 0.0f}},
     };
 
-    // Two triangles per face: (BL, BR, TR) and (BL, TR, TL), CCW from outside like depth_test.
-    // Copied verbatim from the D3D12 side (frozen contract).
+    // 每个面两个三角形：(BL, BR, TR) 和 (BL, TR, TL)，与 depth_test 一样从外侧看为 CCW。
+    // 从 D3D12 侧逐字复制（冻结契约）。
     static inline const uint16_t kCubeIndices[36] = {
          0,  1,  2,  0,  2,  3, // +Z
          4,  5,  6,  4,  6,  7, // -Z

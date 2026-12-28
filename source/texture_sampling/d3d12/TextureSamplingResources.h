@@ -1,24 +1,24 @@
 // ---------------------------------------------------------------------------
-// [Texture Sampling] D3D12 resources — creation and one-time upload
+// [纹理采样] D3D12 资源 —— 创建与一次性上传
 //
-// Split from TextureSamplingDemo.h on purpose: this file owns everything that is created once
-// in Init() (root signature, depth target, vertex/index buffers, the procedural texture with
-// its staging upload + SRV, PSO and command list), while TextureSamplingDemo.h only computes the
-// per-frame MVP and records the frame. Keeping the two halves apart stops one file from growing
-// into a 400-line wall as each example adds another resource type.
+// 故意从 TextureSamplingDemo.h 拆出：本文件负责 Init() 中只创建一次的内容
+// （根签名、深度目标、顶点/索引缓冲、带 staging 上传与 SRV 的程序纹理、PSO 和命令列表），
+// TextureSamplingDemo.h 只计算逐帧 MVP 并录制帧。把两部分分开可以避免每增加一种
+// 资源类型就把单个文件堆成 400 行的墙。
 //
-// D3D12 <-> Vulkan mapping for the new resource types added by this example:
-//   Texture2D (DEFAULT heap, R8G8B8A8_UNORM)        <-> VkImage (VK_FORMAT_R8G8B8A8_UNORM, optimal tiling)
-//   UPLOAD staging buffer + CopyTextureRegion       <-> VkBuffer (HOST_VISIBLE) + vkCmdCopyBufferToImage
-//   COPY_DEST -> PIXEL_SHADER_RESOURCE barrier      <-> VkImageMemoryBarrier (TRANSFER_DST -> SHADER_READ_ONLY)
-//   SRV descriptor (CBV_SRV_UAV heap, D3D12)        <-> VkDescriptorSet binding 0, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE
-//   static sampler in the root signature (s0)       <-> VkSampler object at descriptor set 0 binding 1
-//   root signature: b0 root constants + t0 table    <-> pipeline layout: push constants + descriptor set 0
+// 本示例新增资源类型的 D3D12 <-> Vulkan 对应关系：
+//   Texture2D（DEFAULT 堆，R8G8B8A8_UNORM）      <-> VkImage（VK_FORMAT_R8G8B8A8_UNORM，optimal tiling）
+//   UPLOAD staging 缓冲 + CopyTextureRegion      <-> VkBuffer（HOST_VISIBLE）+ vkCmdCopyBufferToImage
+//   COPY_DEST -> PIXEL_SHADER_RESOURCE barrier    <-> VkImageMemoryBarrier（TRANSFER_DST -> SHADER_READ_ONLY）
+//   SRV 描述符（CBV_SRV_UAV 堆，D3D12）           <-> VkDescriptorSet binding 0，VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE
+//   根签名中的静态采样器（s0）                    <-> descriptor set 0 binding 1 的 VkSampler 对象
+//   根签名：b0 根常量 + t0 描述符表               <-> 管线布局：push constants + descriptor set 0
 //
-// UV alignment contract (both backends): UV origin is the top-left texel, v grows downward,
-// matching D3D12's default texture coordinate convention. Vulkan's texture upload/mapping must
-// compensate for this itself (its convention is v-down when the image rows are uploaded top-first
-// and sampled through the same UVs, so copying the vertex UVs verbatim is the expected default;
+// UV 对齐契约（两个后端一致）：UV 原点在左上角纹素，v 向下增长，
+// 与 D3D12 的默认纹理坐标约定一致。Vulkan 的纹理上传/映射必须自行处理该约定
+// （按从上到下顺序上传图像行，并用相同 UV 采样时，Vulkan 的 v 也是向下的，
+// 因此逐字复制顶点 UV 就是预期的默认做法；Vulkan 孪生实现会在自身注释中说明采用了哪种转换）。
+// ---------------------------------------------------------------------------
 // the Vulkan twin documents whichever conversion it uses).
 // ---------------------------------------------------------------------------
 #pragma once
@@ -46,8 +46,8 @@ using Microsoft::WRL::ComPtr;
 
 class TextureSamplingResources {
 public:
-    // Texture: 64x64 RGBA8, 8x8 cells of 8x8 texels, generated in code
-    // (common::GenerateCheckerTexture in common/DemoAssets.h).
+    // 纹理：64x64 RGBA8，8x8 个单元格、每格 8x8 纹素，由代码生成
+    // （common/DemoAssets.h 中的 common::GenerateCheckerTexture）。
     static constexpr UINT kTextureWidth = 64;
     static constexpr UINT kTextureHeight = 64;
     static constexpr DXGI_FORMAT kTextureFormat = DXGI_FORMAT_R8G8B8A8_UNORM;
@@ -55,46 +55,46 @@ public:
     static constexpr DXGI_FORMAT kDepthFormat = DXGI_FORMAT_D32_FLOAT; // same as depth_test
     static constexpr UINT kCubeIndexCount = 36;                        // 6 faces * 2 triangles * 3 indices
 
-    // 24 vertices: 4 unique vertices per face, so every face maps the full 0..1 UV square.
-    // (depth_test could share 8 corners because it only needed a position-dependent color; a texture
-    // needs a separate UV per face corner, otherwise side/top faces would stretch one projection.)
-    // Each face lists BL, BR, TR, TL as seen from OUTSIDE the cube, winding CCW in the right-handed
-    // coordinate system (cross(BR-BL, TR-BL) points along the outward normal). UVs use the top-left
-    // origin / v-down contract: BL=(0,1), BR=(1,1), TR=(1,0), TL=(0,0).
+    // 24 个顶点：每个面 4 个独立顶点，使每个面完整映射 0..1 的 UV 方块。
+    // （depth_test 可以共享 8 个角点，因为它只需要依赖位置的颜色；而纹理
+    // 需要每个面角有独立的 UV，否则侧面/顶面会拉伸同一个投影。）
+    // 每个面从立方体外部看按 BL、BR、TR、TL 排列，在右手坐标系中为 CCW
+    // （cross(BR-BL, TR-BL) 指向外法线）。UV 采用左上角原点 / v 向下契约：
+    // BL=(0,1)，BR=(1,1)，TR=(1,0)，TL=(0,0)。
     static constexpr common::VertexPT kCubeVertices[24] = {
-        // +Z face (outward +Z, screen right = +X, screen up = +Y)
+        // +Z 面（外法线 +Z，屏幕右 = +X，屏幕上 = +Y）
         {{-1.0f, -1.0f,  1.0f}, {0.0f, 1.0f}},
         {{ 1.0f, -1.0f,  1.0f}, {1.0f, 1.0f}},
         {{ 1.0f,  1.0f,  1.0f}, {1.0f, 0.0f}},
         {{-1.0f,  1.0f,  1.0f}, {0.0f, 0.0f}},
-        // -Z face (outward -Z, screen right = -X, screen up = +Y)
+        // -Z 面（外法线 -Z，屏幕右 = -X，屏幕上 = +Y）
         {{ 1.0f, -1.0f, -1.0f}, {0.0f, 1.0f}},
         {{-1.0f, -1.0f, -1.0f}, {1.0f, 1.0f}},
         {{-1.0f,  1.0f, -1.0f}, {1.0f, 0.0f}},
         {{ 1.0f,  1.0f, -1.0f}, {0.0f, 0.0f}},
-        // +X face (outward +X, screen right = -Z, screen up = +Y)
+        // +X 面（外法线 +X，屏幕右 = -Z，屏幕上 = +Y）
         {{ 1.0f, -1.0f,  1.0f}, {0.0f, 1.0f}},
         {{ 1.0f, -1.0f, -1.0f}, {1.0f, 1.0f}},
         {{ 1.0f,  1.0f, -1.0f}, {1.0f, 0.0f}},
         {{ 1.0f,  1.0f,  1.0f}, {0.0f, 0.0f}},
-        // -X face (outward -X, screen right = +Z, screen up = +Y)
+        // -X 面（外法线 -X，屏幕右 = +Z，屏幕上 = +Y）
         {{-1.0f, -1.0f, -1.0f}, {0.0f, 1.0f}},
         {{-1.0f, -1.0f,  1.0f}, {1.0f, 1.0f}},
         {{-1.0f,  1.0f,  1.0f}, {1.0f, 0.0f}},
         {{-1.0f,  1.0f, -1.0f}, {0.0f, 0.0f}},
-        // +Y face (outward +Y, screen right = +X, screen up = -Z)
+        // +Y 面（外法线 +Y，屏幕右 = +X，屏幕上 = -Z）
         {{-1.0f,  1.0f,  1.0f}, {0.0f, 1.0f}},
         {{ 1.0f,  1.0f,  1.0f}, {1.0f, 1.0f}},
         {{ 1.0f,  1.0f, -1.0f}, {1.0f, 0.0f}},
         {{-1.0f,  1.0f, -1.0f}, {0.0f, 0.0f}},
-        // -Y face (outward -Y, screen right = +X, screen up = +Z)
+        // -Y 面（外法线 -Y，屏幕右 = +X，屏幕上 = +Z）
         {{-1.0f, -1.0f, -1.0f}, {0.0f, 1.0f}},
         {{ 1.0f, -1.0f, -1.0f}, {1.0f, 1.0f}},
         {{ 1.0f, -1.0f,  1.0f}, {1.0f, 0.0f}},
         {{-1.0f, -1.0f,  1.0f}, {0.0f, 0.0f}},
     };
 
-    // Two triangles per face: (BL, BR, TR) and (BL, TR, TL), CCW from outside like depth_test.
+    // 每个面两个三角形：(BL, BR, TR) 和 (BL, TR, TL)，与 depth_test 一样从外侧看为 CCW。
     static constexpr std::uint16_t kCubeIndices[36] = {
          0,  1,  2,  0,  2,  3, // +Z
          4,  5,  6,  4,  6,  7, // -Z
@@ -114,8 +114,8 @@ public:
         CreateCommandList();
     }
 
-    // Resets the demo command list for this frame slot. Pipeline state and root signature are not
-    // inherited by a reset command list, so TextureSamplingDemo.h sets both while recording.
+    // 为当前帧槽重置 demo 命令列表。重置后的命令列表不会继承管线状态和根签名，
+    // 因此 TextureSamplingDemo.h 在录制时会重新设置两者。
     ID3D12GraphicsCommandList* BeginRecording(UINT slot) {
         HR(m_cmdList->Reset(m_context->AllocatorOf(slot), nullptr));
         return m_cmdList.Get();
@@ -145,11 +145,11 @@ public:
     const D3D12_INDEX_BUFFER_VIEW& IndexBufferView() const { return m_indexBufferView; }
 
 private:
-    // The procedural 64x64 RGBA8 checker generator now lives in common/DemoAssets.h
-    // (common::GenerateCheckerTexture) so the D3D12 and Vulkan demos share one implementation.
+    // 程序化 64x64 RGBA8 棋盘格生成器现在位于 common/DemoAssets.h
+    // （common::GenerateCheckerTexture），供 D3D12 与 Vulkan 示例共享同一份实现。
 
-    // UPLOAD-heap buffer: CPU writes it, GPU reads it directly. Fine for tiny static geometry or
-    // staging data (not for large per-frame dynamic buffers, where DEFAULT + copy is cheaper).
+    // UPLOAD 堆缓冲：CPU 写入，GPU 直接读取。适合很小的静态几何或 staging 数据
+    // （不适合大的逐帧动态缓冲，那种情况 DEFAULT + copy 更省）。
     void CreateUploadBuffer(std::uint64_t size, ID3D12Resource** outResource) {
         D3D12_HEAP_PROPERTIES heapProps{};
         heapProps.Type = D3D12_HEAP_TYPE_UPLOAD;
@@ -170,12 +170,12 @@ private:
     }
 
     // =======================================================================
-    // 1. Root signature: b0 root constants (mvp) + t0 SRV table + static sampler s0.
-    //    - b0 root constants <-> Vulkan push constants (same as depth_test).
-    //    - t0 descriptor table <-> Vulkan descriptor set 0 binding 0 (VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE).
-    //    - s0 static sampler <-> Vulkan VkSampler at descriptor set 0 binding 1. D3D12 bakes static
-    //      samplers into the root signature (no sampler heap, no bind call); Vulkan needs a sampler
-    //      object written into a descriptor. LINEAR + WRAP on both sides.
+    // 1. 根签名：b0 根常量（mvp）+ t0 SRV 描述符表 + 静态采样器 s0。
+    //    - b0 根常量 <-> Vulkan push constants（同 depth_test）。
+    //    - t0 描述符表 <-> Vulkan descriptor set 0 binding 0（VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE）。
+    //    - s0 静态采样器 <-> Vulkan VkSampler（descriptor set 0 binding 1）。D3D12 把静态采样器
+    //      烘焙进根签名（不需要采样器堆，也没有绑定调用）；Vulkan 则需要把采样器对象
+    //      写入描述符。两侧都是 LINEAR + WRAP。
     // =======================================================================
     void CreateRootSignature() {
         D3D12_DESCRIPTOR_RANGE srvRange{};
@@ -197,9 +197,9 @@ private:
         params[1].DescriptorTable.pDescriptorRanges = &srvRange;
         params[1].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL; // only the PS samples gTexture
 
-        // Static sampler: LINEAR min/mag/mip (smooth cell borders on a magnified 64x64 texture) and
-        // WRAP addressing (repeat outside [0,1]); no mip levels exist, so the mip filter is irrelevant
-        // but still set for a complete, valid descriptor.
+        // 静态采样器：LINEAR min/mag/mip（放大 64x64 纹理时单元边界平滑）与
+        // WRAP 寻址（超出 [0,1] 时重复）；当前没有 mip 层级，mip 过滤无关紧要，
+        // 但仍设置为完整合法的描述符。
         D3D12_STATIC_SAMPLER_DESC sampler{};
         sampler.Filter = D3D12_FILTER_MIN_MAG_MIP_LINEAR;
         sampler.AddressU = D3D12_TEXTURE_ADDRESS_MODE_WRAP;
@@ -231,7 +231,7 @@ private:
     }
 
     // =======================================================================
-    // 2. Depth target + DSV (same setup as depth_test; see that file for the barrier discussion).
+    // 2. 深度目标 + DSV（与 depth_test 相同；barrier 讨论见该文件）。
     // =======================================================================
     void CreateDepthBuffer() {
         ID3D12Device* device = m_context->Device();
@@ -272,7 +272,7 @@ private:
     }
 
     // =======================================================================
-    // 3. Vertex + index buffer (24 vertices x 20 bytes, 36 uint16 indices)
+    // 3. 顶点 + 索引缓冲（24 个顶点 x 20 字节，36 个 uint16 索引）
     // =======================================================================
     void CreateGeometry() {
         const UINT vbSize = static_cast<UINT>(sizeof(kCubeVertices));
@@ -298,12 +298,12 @@ private:
     }
 
     // =======================================================================
-    // 4. Texture creation + upload + SRV
-    //    DEFAULT heap is not CPU-writable, so the pixels go through a temporary UPLOAD-heap
-    //    staging buffer with CopyTextureRegion (one row per footprint row, respecting RowPitch
-    //    padding), followed by a barrier COPY_DEST -> PIXEL_SHADER_RESOURCE so the PS can sample it.
-    //    The upload is recorded on a temporary command list and the GPU is waited for once; after
-    //    that the staging buffer is no longer needed and is released.
+    // 4. 纹理创建 + 上传 + SRV
+    //    DEFAULT 堆 CPU 不可写，因此像素先进入临时 UPLOAD 堆 staging 缓冲，
+    //    再用 CopyTextureRegion 拷贝（每个 footprint 行一行，遵守 RowPitch 对齐），
+    //    随后用 COPY_DEST -> PIXEL_SHADER_RESOURCE barrier 使 PS 可以采样。
+    //    上传记录在临时命令列表上并等待 GPU 一次；之后 staging 缓冲不再需要，会被释放。
+    // =======================================================================
     // =======================================================================
     void CreateTextureAndSrv() {
         ID3D12Device* device = m_context->Device();
@@ -324,13 +324,13 @@ private:
         textureDesc.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
         textureDesc.Flags = D3D12_RESOURCE_FLAG_NONE;
 
-        // A DEFAULT-heap texture cannot be written by the CPU; COPY_DEST is the required initial state.
+        // DEFAULT 堆纹理无法由 CPU 写入；COPY_DEST 是必需的初始状态。
         HR(device->CreateCommittedResource(
             &defaultHeap, D3D12_HEAP_FLAG_NONE, &textureDesc,
             D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&m_texture)));
 
-        // Copyable footprint: D3D12 pads every row to 256 bytes (64 * 4 = 256 here, already aligned),
-        // so always lay out the staging buffer with the returned footprint.RowPitch instead of assuming.
+        // 可拷贝 footprint：D3D12 每行补齐到 256 字节（这里 64 * 4 = 256，已对齐），
+        // 因此必须始终按返回的 footprint.RowPitch 排布 staging 缓冲，不要凭空假设。
         D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprint{};
         UINT numRows = 0;
         UINT64 rowSizeInBytes = 0;
@@ -350,7 +350,7 @@ private:
         }
         stagingBuffer->Unmap(0, nullptr);
 
-        // Temporary command list/allocator just for the upload; released once WaitForGpu() returns.
+        // 仅用于上传的临时命令列表/分配器；WaitForGpu() 返回后即释放。
         ComPtr<ID3D12CommandAllocator> uploadAllocator;
         ComPtr<ID3D12GraphicsCommandList> uploadList;
         HR(device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&uploadAllocator)));
@@ -369,8 +369,8 @@ private:
 
         uploadList->CopyTextureRegion(&destination, 0, 0, 0, &source, nullptr);
 
-        // The PS will read the texture: switch from copy destination to shader resource.
-        // (Vulkan equivalent: VkImageMemoryBarrier TRANSFER_DST_OPTIMAL -> SHADER_READ_ONLY_OPTIMAL.)
+        // PS 将读取纹理：从拷贝目标切换到着色器资源。
+        // （Vulkan 对应：VkImageMemoryBarrier TRANSFER_DST_OPTIMAL -> SHADER_READ_ONLY_OPTIMAL。）
         D3D12_RESOURCE_BARRIER barrier{};
         barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
         barrier.Transition.pResource = m_texture.Get();
@@ -384,7 +384,7 @@ private:
         m_context->Queue()->ExecuteCommandLists(1, lists);
         m_context->WaitForGpu(); // upload finished -> staging buffer and temp objects are safe to release
 
-        // SRV descriptor heap: must be SHADER_VISIBLE so the GPU can read the descriptor.
+        // SRV 描述符堆：必须带 SHADER_VISIBLE，GPU 才能读取描述符。
         D3D12_DESCRIPTOR_HEAP_DESC srvHeapDesc{};
         srvHeapDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
         srvHeapDesc.NumDescriptors = 1;
@@ -408,7 +408,7 @@ private:
     }
 
     // =======================================================================
-    // 5. PSO: VertexPT input layout, same depth/culling state as depth_test, s0 sampler is static
+    // 5. PSO：VertexPT 输入布局，深度/剔除状态与 depth_test 相同，s0 采样器为静态
     // =======================================================================
     void CreatePipelineState() {
         m_vsBytecode = common::LoadBinaryFile(SHADER_DIR "/texture_sampling.vs.cso");
@@ -418,11 +418,11 @@ private:
         desc.VS = {m_vsBytecode.data(), m_vsBytecode.size()};
         desc.PS = {m_psBytecode.data(), m_psBytecode.size()};
 
-        // POSITION (R32G32B32_FLOAT, offset 0) + TEXCOORD (R32G32_FLOAT, offset 12) from Vertex.h
+        // 来自 Vertex.h 的 POSITION（R32G32B32_FLOAT，偏移 0）+ TEXCOORD（R32G32_FLOAT，偏移 12）
         desc.InputLayout = common::VertexPTInputLayout();
         desc.IBStripCutValue = D3D12_INDEX_BUFFER_STRIP_CUT_VALUE_DISABLED;
 
-        // Same culling convention as depth_test: indices are CCW from outside, so CCW = front.
+        // 剔除约定与 depth_test 相同：索引从外部看为 CCW，因此 CCW 为正面。
         desc.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
         desc.RasterizerState.CullMode = D3D12_CULL_MODE_BACK;
         desc.RasterizerState.FrontCounterClockwise = TRUE;
@@ -435,7 +435,7 @@ private:
         desc.RasterizerState.ForcedSampleCount = 0;
         desc.RasterizerState.ConservativeRaster = D3D12_CONSERVATIVE_RASTERIZATION_MODE_OFF;
 
-        // Blending stays disabled: opaque cube, every field still needs a valid enum value.
+        // 混合保持关闭：不透明立方体，每个字段仍需合法枚举值。
         D3D12_RENDER_TARGET_BLEND_DESC& rt = desc.BlendState.RenderTarget[0];
         desc.BlendState.AlphaToCoverageEnable = FALSE;
         desc.BlendState.IndependentBlendEnable = FALSE;
@@ -450,7 +450,7 @@ private:
         rt.LogicOp = D3D12_LOGIC_OP_NOOP;
         rt.RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
 
-        // Depth test ON, depth write ON, LESS comparison (same as depth_test).
+        // 开启深度测试、开启深度写入、LESS 比较（同 depth_test）。
         desc.DepthStencilState.DepthEnable = TRUE;
         desc.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ALL;
         desc.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_LESS;

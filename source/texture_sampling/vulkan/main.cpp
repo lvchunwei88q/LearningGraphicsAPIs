@@ -1,6 +1,6 @@
-// Vulkan texture sampling entry point.
-// All shared scaffolding (command line, window, context, frame loop, timing, --screenshot/--self-test)
-// lives in common/DemoRunner.h; the example itself lives in TextureSamplingDemo.h next to this file.
+// Vulkan texture sampling 入口点。
+// 所有公共骨架（命令行、窗口、context、帧循环、计时、--screenshot/--self-test）
+// 位于 common/DemoRunner.h；示例本身位于同目录的 TextureSamplingDemo.h。
 #include <volk.h>
 
 #include "VkContext.h"
