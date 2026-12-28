@@ -67,7 +67,12 @@
     least three size changes with no [ERROR]. Default: resize_swapchain_rebuild.
 
 .PARAMETER MinResizeEvents
-    How many resize records `--resize-test` must print to count as exercised. Default 3.
+    How many lines mentioning `resize` a `--resize-test` run must print, i.e. evidence that
+    something was actually rebuilt. Default 3 (the script does three rebuilds).
+
+.PARAMETER MinResizeStages
+    How many `[resize-test] stage N/M` records the run must print. Default 4, the number of
+    sizes in the committed script: 1280x720, 960x540, 1600x900, 1280x720.
 
 .PARAMETER NumericDemos
     Demos whose stdout must contain a numerical verdict, not just pictures. A demo that
@@ -110,6 +115,7 @@ param(
     [int]    $PixelTolerance = 8,
     [string[]] $FunctionalDemos = @('resize_swapchain_rebuild'),
     [int]    $MinResizeEvents = 3,
+    [int]    $MinResizeStages = 4,
     [string[]] $NumericDemos = @('compute_buffer_readback'),
     [string[]] $NegativeControlDemos = @('compute_buffer_readback')
 )
@@ -529,12 +535,17 @@ if ($buildOk) {
                 $lines = if (Test-Path -LiteralPath $log) { @(Get-Content -LiteralPath $log) } else { @() }
                 $errorCount = @($lines | Where-Object { $_ -match '^\[ERROR\]' }).Count
                 $resizeCount = @($lines | Where-Object { $_ -match 'resize' }).Count
-                $passed = ($proc.ExitCode -eq 0) -and ($errorCount -eq 0) -and ($resizeCount -ge $MinResizeEvents)
-                $note = ('{0:N1}s' -f $timer.Elapsed.TotalSeconds)
+                $stageCount  = @($lines | Where-Object { $_ -match '\[resize-test\] stage \d+/\d+' }).Count
+                $passed = ($proc.ExitCode -eq 0) -and ($errorCount -eq 0) -and
+                          ($stageCount -ge $MinResizeStages) -and ($resizeCount -ge $MinResizeEvents)
+                $note = ('{0:N1}s; {1} stage(s), {2} resize record(s)' -f $timer.Elapsed.TotalSeconds, $stageCount, $resizeCount)
                 if ($proc.ExitCode -ne 0) { $note += "; exit $($proc.ExitCode)" }
                 if ($errorCount -gt 0)    { $note += "; [ERROR] present" }
+                if ($stageCount -lt $MinResizeStages) {
+                    $note += "; only $stageCount stage record(s), need >= $MinResizeStages (does the demo support --resize-test?)"
+                }
                 if ($resizeCount -lt $MinResizeEvents) {
-                    $note += "; only $resizeCount resize record(s), need >= $MinResizeEvents (does the demo support --resize-test?)"
+                    $note += "; only $resizeCount resize record(s), need >= $MinResizeEvents (nothing was rebuilt?)"
                 }
                 $functionalRows += [pscustomobject]@{
                     Demo = $name; Backend = $backend; ResizeEvents = $resizeCount

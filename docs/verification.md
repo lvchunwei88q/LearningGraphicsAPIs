@@ -49,12 +49,18 @@ gate can run unattended (CI style, no prompts, no UI interaction).
 7. **Functional checks** - a demo that cannot be compared pixel by pixel (today:
    `resize_swapchain_rebuild`, `compute_buffer_readback`) or that needs a deliberate-fault
    run is driven through its scripted mode instead. `resize_swapchain_rebuild` runs
-   `--resize-test`: each backend must exit `0`, print no `[ERROR]` record and report at
-   least `-MinResizeEvents` (default 3) size changes. `compute_buffer_readback` runs
-   `--expect-failure`: it must exit **non-zero** and print a `MISMATCH` record plus
-   `negative control OK`, which is what proves the readback self check can fail at all.
-   The table has one row per backend; a demo counts as **one** functional check and passes
-   only when every row for it passes.
+   `--resize-test`: each backend must exit `0`, print no `[ERROR]` record, print
+   `-MinResizeStages` (default 4) `[resize-test] stage N/M` records and at least
+   `-MinResizeEvents` (default 3) lines mentioning `resize`, i.e. evidence that something
+   was actually rebuilt. `compute_buffer_readback` runs `--expect-failure`: it must exit
+   **non-zero** and print a `MISMATCH` record plus `negative control OK`, which is what
+   proves the readback self check can fail at all.
+
+   Counting is **per demo, not per row**: the table prints one row per backend (for
+   diagnosis), but `resize_swapchain_rebuild` counts as one functional check and
+   `compute_buffer_readback` counts as one, so the tail says `2 functional check(s)`.
+   A demo counts as PASS only when every one of its rows passes; one red row fails the
+   demo, and one failed demo fails the gate.
 8. **Numerical verdicts** - a target whose name is listed in `-NumericDemos` (today
    `compute_buffer_readback`) must also print `[INFO] [verify] PASS:` in the normal
    `--frames 120` run. Frame counts and a clean log prove a picture was drawn; they do not
@@ -88,7 +94,7 @@ pwsh scripts/verify.ps1 -SkipBuild -SkipPixel
 pwsh scripts/verify.ps1 -SkipBuild -FreezeTime 1.15 -PixelTolerance 4 -PixelMaxDiffPct 0.1
 
 # Demos that are checked functionally instead of pixel by pixel (comma separated)
-pwsh scripts/verify.ps1 -SkipBuild -FunctionalDemos resize_swapchain_rebuild -MinResizeEvents 4
+pwsh scripts/verify.ps1 -SkipBuild -FunctionalDemos resize_swapchain_rebuild -MinResizeEvents 4 -MinResizeStages 4
 
 # Isolated build directory (see "Isolated build directories" below)
 pwsh scripts/verify.ps1 -BuildTag orion
@@ -321,7 +327,7 @@ backends are bit-identical, which is why `resource_binding` (constants driven by
 no longer exempt from the comparison.
 
 Measured on a clean `git archive` export of the commit that introduced this section, then re-measured
-after batch 3 landed (`pwsh scripts/verify.ps1 -BuildTag orion`, Debug, 18 targets):
+after batch 3 landed (`pwsh scripts/verify.ps1 -BuildTag orion`, Debug, 20 targets):
 
 | Pair | Pixels beyond tolerance | Max channel delta | Result | Note |
 | --- | --- | --- | --- | --- |
@@ -371,24 +377,28 @@ Contract for `--resize-test` (what a new demo of this kind has to implement):
 | Requirement | Why |
 | --- | --- |
 | Runs a fixed script of at least three size changes without a human (today: 1280x720 -> 960x540 -> 1600x900 -> 1280x720, 10 frames each) | The rebuild path is the subject; one resize would only test the easy first case |
-| Prints one `[INFO] [resize-test] ...` record per stage, plus `[INFO] [resize] ...` lines for what was rebuilt | The gate counts lines mentioning `resize` and needs `>= -MinResizeEvents` (3) of them, so a demo that silently skips the script cannot pass |
+| Prints one `[INFO] [resize-test] stage N/M` record per stage, plus `[INFO] [resize] ...` lines for what was rebuilt | The gate counts `stage` records (`>= -MinResizeStages`, default 4) **and** lines mentioning `resize` (`>= -MinResizeEvents`, default 3), so neither a demo that silently skips the script nor one that prints the script but rebuilds nothing can pass |
 | Exits `0` and keeps the normal `[INFO] Rendered <N> frames in total` behaviour for `--frames` | Same "the binary really ran" guard as every other target |
 | Prints no `[ERROR]` | The resize path is where stale resource references surface (RTV still alive during `ResizeBuffers`, image views still bound during swap chain recreation) |
 | Really changes the window size, not only the requested extent (Vulkan) | `vkCreateSwapchainKHR` cannot exceed the surface's `currentExtent`: with the GLFW window left at 1280x720, a request for 960x540 came back as a 1280x720 swap chain with `VK_SUBOPTIMAL_KHR` - no error, just a silent clamp, and only the demo's own `requested vs actual` comparison caught it (`[ERROR] [resize] size mismatch after rebuild`). D3D12 `ResizeBuffers(960,540)` has no such coupling to the HWND |
 
-A functional check `FAIL`s with a note that names the reason (`only 0 resize record(s), need
->= 3 (does the demo support --resize-test?)`, `exit N`, `[ERROR] present`, `killed after N s`),
-so a placeholder target is reported as "the demo does not implement `--resize-test`" rather
-than as a mysterious pixel failure. Current state (`18` targets, batch 3 in flight):
-`d3d12` side `PASS` with 26 resize records, `vulkan` side still the placeholder target.
+A functional check `FAIL`s with a note that names the reason (`only N stage record(s), need
+>= 4 (does the demo support --resize-test?)`, `only N resize record(s), need >= 3 (nothing
+was rebuilt?)`, `exit N`, `[ERROR] present`, `killed after N s`), so a placeholder target is
+reported as "the demo does not implement `--resize-test`" rather than as a mysterious pixel
+failure. Current state (`20` targets, batch 3): both backends `PASS` -
+`d3d12` 4 stages / 26 resize records, `vulkan` 4 stages / 25 resize records (three
+`[resize] swap chain rebuilt` lines, 960x540, 1600x900 and 1280x720, each handing the old
+swap chain over through `oldSwapchain`).
 
-## Negative control: compute_buffer_readback
+## Negative control gate
 
 `compute_buffer_readback` copies a compute shader's output buffer back to the CPU and compares it
 element by element against `common::ComputeReadbackExpected()`. A check like that has one obvious
 failure mode: it can be written so that it always passes (wrong buffer compared, early return,
-tolerance so wide that anything matches). The gate therefore drives the deliberate-fault mode on
-every run:
+tolerance so wide that anything matches). This is how a gate quietly rots into decoration - it
+prints `PASS`, everybody nods, and nothing is actually verified. So the gate does not trust its own
+self checks: every run also drives the deliberate-fault mode, on both backends.
 
 ```powershell
 out\orion\debug\bin\d3d12_compute_buffer_readback.exe --expect-failure
@@ -407,6 +417,18 @@ The normal run has its own guard: the target must print `[INFO] [verify] PASS: 1
 (4096/4096 channels) match the CPU reference exactly`, otherwise it FAILs with
 `missing "[verify] PASS:"`. Together the two runs mean "the numbers were compared" and "a wrong
 number is noticed", which is exactly what a picture cannot prove.
+
+Why `--expect-failure` counts as a function of the gate and not as a separate demo test: it is not
+testing the demo's feature, it is testing the demo's *test*. A self check that can only ever pass
+has zero information content, so the gate treats "the negative control caught the fault" as a
+precondition for believing the `PASS:` line at all. `-NegativeControlDemos` (default
+`compute_buffer_readback`) drives it; the rows land in the same functional table as the resize
+check, one row per backend, and the demo counts as one functional check.
+
+Failure notes: `the negative control exited 0 - the self check cannot fail` (the dangerous case:
+exit code was `0`, so the demo never noticed the injected fault), `missing MISMATCH ...`,
+`missing "negative control OK"`, `exit N` and `killed after N s`. A placeholder target that just
+returns `0` therefore shows up as a red negative control row, not as a green one.
 
 ## Isolated build directories (`build.bat <tag>`)
 
@@ -446,16 +468,24 @@ build or the gate.
   (`d3d12_<name>` / `vulkan_<name>`).
 - New demo whose two backends are not expected to produce the same pixels (a resize or a
   timing demo): pass its name to `-FunctionalDemos` and give it a `--resize-test`-style
-  scripted mode that prints at least `-MinResizeEvents` records. Do not add it to the pixel
-  table and do not paper over it with a high `-PixelMaxDiffPct`.
+  scripted mode that prints at least `-MinResizeStages` stage records and `-MinResizeEvents`
+  rebuild records. Do not add it to the pixel table and do not paper over it with a high
+  `-PixelMaxDiffPct`.
+- New self check inside a demo (a CPU-vs-GPU comparison of any kind): also give it an
+  `--expect-failure` mode and add its name to `-NegativeControlDemos`, otherwise the check
+  is never proven to be able to fail.
+- The last line is the machine-readable verdict, so a log can be scraped without parsing
+  the tables. Counts are: `target(s)` = every executable the gate runs (10 demos x 2
+  backends = 20), `pair(s)` = demos compared cross-backend by pixels (9, i.e. every demo
+  except the functional ones), `functional check(s)` = functional demos, one per demo and
+  not one per backend row (2: `resize_swapchain_rebuild` + the `compute_buffer_readback`
+  negative control):
+
+  ```
+  VERIFY OK, 20 target(s) 20 PASS, 9 pair(s) 9 PASS, 2 functional check(s) 2 PASS
+  VERIFY FAILED: vulkan_compute_buffer_readback | compute_buffer_readback (pixels) | compute_buffer_readback vulkan (functional)
+  ```
 - New deliberate warning: append the substring to `scripts/known-warnings.txt` **and**
   document the reason there and in this file.
 - If a demo needs more than the default time budget, raise `-TimeoutSec` rather than
   removing the timeout.
-- The last line is the machine-readable verdict, so a log can be scraped without parsing
-  the tables:
-
-  ```
-  VERIFY OK, 20 target(s) 20 PASS, 9 pair(s) 9 PASS, 2 functional check(s) 2 PASS
-  VERIFY FAILED: vulkan_compute_buffer_readback | compute_buffer_readback (pixels) | resize_swapchain_rebuild vulkan (functional), compute_buffer_readback vulkan (functional)
-  ```
