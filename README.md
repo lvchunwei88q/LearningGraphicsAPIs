@@ -17,6 +17,7 @@ descriptors are bound to the pipeline.
 | `source/depth_test/` | Depth test test: rotating 3D cube with a D32_FLOAT depth buffer, back-face culling and MVP constants (D3D12 implemented; Vulkan counterpart pending its source files) |
 | `source/texture_sampling/` | Texture sampling test: rotating textured cube with a procedural 64x64 RGBA8 texture, staging upload, SRV and a LINEAR+WRAP sampler (D3D12 implemented; Vulkan counterpart pending its source files) |
 | `source/instancing/` | Instancing test: 5x5x5 grid of 125 cubes in ONE `DrawIndexedInstanced(36, 125)` call; per-instance float4x4 model + color in an 80-byte-step instance buffer bound as input slot 1, with one shared RotateY matrix per frame (D3D12 implemented; Vulkan counterpart pending its source files) |
+| `source/render_to_texture/` | Render-to-texture test: pass 1 draws the cube into an offscreen RGBA8_UNORM texture with its own D32_FLOAT depth, pass 2 presents it with a `SV_VertexID` fullscreen triangle sampling the offscreen SRV (RENDER_TARGET -> PIXEL_SHADER_RESOURCE -> RENDER_TARGET barriers; D3D12 implemented; Vulkan counterpart pending its source files) |
 | `shaders/triangle.hlsl` | HLSL for the minimal triangle; built with `dxc` into DXIL (D3D12) and SPIR-V (Vulkan) |
 | `shaders/resource_binding.hlsl` | HLSL for the resource binding test (vertex input + b0 constants + b1 constant buffer) |
 | `ThirdParty/` | Local third-party libraries (prebuilt GLFW binaries + volk sources), each with its own LICENSE |

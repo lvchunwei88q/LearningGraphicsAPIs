@@ -157,21 +157,30 @@ target_link_libraries(vulkan_common PUBLIC common volk)
 #    example only means writing its sources and adding one call at the bottom of this file.
 #    (The actual demo -> shader mapping can differ from the directory name, e.g. min_triangle uses
 #    the `triangle` shader set; both target names stay d3d12_<demo> / vulkan_<demo>.)
+#    A demo with two rendering passes can register a second shader set with
+#    EXTRA_SHADER_SET + EXTRA_HLSL (e.g. render_to_texture: scene pass + present pass); both sets
+#    are compiled and added to SHADER_OUTPUTS just like the primary one.
 # ---------------------------------------------------------------------------
 set(GRAPHICS_DEMO_TARGETS "")
 
 function(add_graphics_demo DEMO)
-    cmake_parse_arguments(ARG "" "SHADER_SET;HLSL" "D3D12_SOURCES;VULKAN_SOURCES" ${ARGN})
+    cmake_parse_arguments(ARG "" "SHADER_SET;HLSL;EXTRA_SHADER_SET;EXTRA_HLSL" "D3D12_SOURCES;VULKAN_SOURCES" ${ARGN})
     if (NOT ARG_SHADER_SET OR NOT ARG_HLSL)
         message(FATAL_ERROR "add_graphics_demo(${DEMO}) requires SHADER_SET and HLSL")
+    endif()
+    if ((ARG_EXTRA_SHADER_SET AND NOT ARG_EXTRA_HLSL) OR (ARG_EXTRA_HLSL AND NOT ARG_EXTRA_SHADER_SET))
+        message(FATAL_ERROR "add_graphics_demo(${DEMO}): EXTRA_SHADER_SET and EXTRA_HLSL must be given together")
     endif()
     if (NOT ARG_D3D12_SOURCES OR NOT ARG_VULKAN_SOURCES)
         message(FATAL_ERROR "add_graphics_demo(${DEMO}) requires D3D12_SOURCES and VULKAN_SOURCES")
     endif()
 
-    # Compile the one HLSL source into <SHADER_SET>.{vs,ps}.{cso,spv}; add_shader_set appends to
+    # Compile each HLSL source into <SHADER_SET>.{vs,ps}.{cso,spv}; add_shader_set appends to
     # SHADER_OUTPUTS, so forward the accumulated list to our parent scope (the top-level list).
     add_shader_set(${ARG_SHADER_SET} ${ARG_HLSL})
+    if (ARG_EXTRA_SHADER_SET)
+        add_shader_set(${ARG_EXTRA_SHADER_SET} ${ARG_EXTRA_HLSL})
+    endif()
     set(SHADER_OUTPUTS ${SHADER_OUTPUTS} PARENT_SCOPE)
 
     add_executable(d3d12_${DEMO} ${ARG_D3D12_SOURCES})
@@ -304,6 +313,43 @@ add_graphics_demo(instancing
         ${SOURCE_DIR}/instancing/d3d12/InstancingDemo.h
     VULKAN_SOURCES
         ${INSTANCING_VULKAN_SOURCES})
+
+# Render to texture: two passes per frame. Pass 1 draws the rotating cube (same vertices and mvp
+# as depth_test) into an offscreen RGBA8_UNORM texture with its own D32_FLOAT depth; pass 2 draws
+# a fullscreen triangle from SV_VertexID that samples the offscreen texture and writes it to the
+# back buffer. Two shader sets (scene + present) because the passes have different entry points,
+# input layouts and resource bindings:
+#   shaders/render_to_texture_scene.hlsl   (VSMain/PSMain: pos+color + mvp -> offscreen bands)
+#   shaders/render_to_texture_present.hlsl (VSMain/PSMain: SV_VertexID fullscreen triangle + sampler)
+# The Vulkan sources live in source/render_to_texture/vulkan/*. Same placeholder pattern as the
+# other demos: until that directory has its main.cpp, a generated stub keeps vulkan_render_to_texture
+# linkable; a re-configure (build.bat) swaps in the real sources once they exist.
+set(RENDER_TO_TEXTURE_VULKAN_SOURCES "")
+if (EXISTS ${SOURCE_DIR}/render_to_texture/vulkan/main.cpp)
+    file(GLOB RENDER_TO_TEXTURE_VULKAN_SOURCES CONFIGURE_DEPENDS
+        ${SOURCE_DIR}/render_to_texture/vulkan/*.cpp
+        ${SOURCE_DIR}/render_to_texture/vulkan/*.h)
+else()
+    set(RENDER_TO_TEXTURE_VULKAN_PLACEHOLDER ${CMAKE_BINARY_DIR}/generated/render_to_texture_vulkan_placeholder.cpp)
+    file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/generated)
+    # Generated into the build tree only; never committed and never copied to source/.
+    file(WRITE ${RENDER_TO_TEXTURE_VULKAN_PLACEHOLDER}
+        "// Generated placeholder from CMakeLists.txt: source/render_to_texture/vulkan/main.cpp is not present yet.\n"
+        "// It only exists so the vulkan_render_to_texture target links while the Vulkan demo is in progress.\n"
+        "int main() { return 0; }\n")
+    set(RENDER_TO_TEXTURE_VULKAN_SOURCES ${RENDER_TO_TEXTURE_VULKAN_PLACEHOLDER})
+endif()
+add_graphics_demo(render_to_texture
+    SHADER_SET render_to_texture_scene
+    HLSL ${SHADER_DIR}/render_to_texture_scene.hlsl
+    EXTRA_SHADER_SET render_to_texture_present
+    EXTRA_HLSL ${SHADER_DIR}/render_to_texture_present.hlsl
+    D3D12_SOURCES
+        ${SOURCE_DIR}/render_to_texture/d3d12/main.cpp
+        ${SOURCE_DIR}/render_to_texture/d3d12/RenderToTextureResources.h
+        ${SOURCE_DIR}/render_to_texture/d3d12/RenderToTextureDemo.h
+    VULKAN_SOURCES
+        ${RENDER_TO_TEXTURE_VULKAN_SOURCES})
 
 # Build all HLSL outputs first; every demo executable depends on this target.
 add_custom_target(shaders DEPENDS ${SHADER_OUTPUTS})
