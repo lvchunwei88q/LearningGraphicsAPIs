@@ -39,7 +39,7 @@
 
 | # | 示例 | 一句话概念 | D3D12 ↔ Vulkan 对应要点 |
 | --- | --- | --- | --- |
-| 1 | `depth_test` | 带索引的立方体（MVP 变换、背面剔除）+ 真正的深度缓冲，让被遮挡的面由硬件剔除。 | 索引缓冲（`IASetIndexBuffer` ↔ `vkCmdBindIndexBuffer`）、深度缓冲（`ID3D12Resource` + DSV ↔ 作为深度附件的 `VkImage` + `VkImageView`）、PSO 里的深度模板状态（`DepthEnable/DepthFunc` ↔ `VkPipelineDepthStencilStateCreateInfo`）、`ClearDepthStencilView` ↔ 深度附件 `loadOp = CLEAR`、剔除与绕序（`CullMode` / `FrontCounterClockwise` ↔ `cullMode` / `frontFace`，因负高度视口而翻转） |
+| 1 | `depth_test` | 带索引的立方体（MVP 变换、背面剔除）+ 真正的深度缓冲，让被遮挡的面由硬件剔除。 | 索引缓冲（`IASetIndexBuffer` ↔ `vkCmdBindIndexBuffer`）、深度缓冲（`ID3D12Resource` + DSV ↔ 作为深度附件的 `VkImage` + `VkImageView`）、PSO 里的深度模板状态（`DepthEnable/DepthFunc` ↔ `VkPipelineDepthStencilStateCreateInfo`）、`ClearDepthStencilView` ↔ 深度附件 `loadOp = CLEAR`、剔除与绕序（`CullMode = BACK` + `FrontCounterClockwise = TRUE` ↔ `cullMode = BACK` + `frontFace = COUNTER_CLOCKWISE`：负高度视口不翻转正反面，两端剔除的是同一批面；推导见 [depth_test.md](depth_test.md) 的「踩坑」） |
 | 2 | `texture_sampling` | 上传一张程序化生成的棋盘格纹理，创建采样器，让 UV 滚动起来；不引入任何图片解码库。 | 纹理资源与上传（`CopyTextureRegion` 暂存 ↔ 暂存缓冲 + `vkCmdCopyBufferToImage` + 布局屏障）、着色器资源视图 ↔ `VkImageView` + `VkSampler`、描述符范围类型 `SRV` + 采样器 ↔ `COMBINED_IMAGE_SAMPLER`、mip 链（`GenerateMips` ↔ `vkCmdBlitImage`）、采样器状态（过滤/寻址/重复） |
 
 ### 批次 2 —— 多物体、离屏通道与计算
@@ -99,7 +99,7 @@
 | --- | --- | --- | --- | --- |
 | `min_triangle` | graphics-pipeline-notes.md | `d3d12_min_triangle` | `vulkan_min_triangle` | 已完成 |
 | `resource_binding` | graphics-pipeline-notes.md | `d3d12_resource_binding` | `vulkan_resource_binding` | 已完成 |
-| `depth_test` | `docs/depth_test.md` | `d3d12_depth_test` | `vulkan_depth_test` | 批次 1 |
+| `depth_test` | `docs/depth_test.md` | `d3d12_depth_test` | `vulkan_depth_test` | 已完成 |
 | `texture_sampling` | `docs/texture_sampling.md` | `d3d12_texture_sampling` | `vulkan_texture_sampling` | 批次 1 |
 | `instancing` | `docs/instancing.md` | `d3d12_instancing` | `vulkan_instancing` | 批次 2 |
 | `render_to_texture` | `docs/render_to_texture.md` | `d3d12_render_to_texture` | `vulkan_render_to_texture` | 批次 2 |

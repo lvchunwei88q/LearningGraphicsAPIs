@@ -1,0 +1,405 @@
+// ---------------------------------------------------------------------------
+// [Depth Test] D3D12 示例 —— 一个旋转的 3D 立方体
+//
+// 本例在 resource_binding 基础上新增的内容：
+//   1. 索引缓冲        ：8 个立方体顶点 + 36 个 uint16 索引（每个面从外侧看是逆时针 CCW）
+//   2. 深度缓冲        ：D32_FLOAT，清为 1.0，LESS 比较，开启深度写入 —— 被遮挡的面不会被画出来
+//   3. MVP             ：模型 × 视图 × 投影（CommonMath.h：右手系，深度范围 0..1）
+//   4. 背面剔除        ：CullMode = BACK；FrontCounterClockwise = TRUE，让我们的 CCW 面成为「正面」
+//   5. 每帧常量        ：64 字节的 { float4x4 mvp }，通过 b0 根常量传入（Vulkan：推送常量）
+//
+// D3D12 <-> Vulkan 对照（Vulkan 孪生版在 source/depth_test/vulkan/）：
+//   根签名 b0（32 位常量）             <-> 推送常量块（64 字节，VK_SHADER_STAGE_VERTEX_BIT）
+//   D32_FLOAT 深度纹理 + DSV          <-> VkImage 深度附件 + VkImageView（aspect 为 DEPTH）
+//   ClearDepthStencilView(1.0)        <-> 深度附件 loadOp CLEAR、clearValue {1.0}
+//   深度模板状态（LESS，开写入）      <-> VkPipelineDepthStencilStateCreateInfo（LESS，开写入）
+//   CullMode BACK + FrontCounterClockwise <-> cullMode BACK + frontFace = COUNTER_CLOCKWISE
+//                                             （在 Vulkan 孪生版的负高度视口下实测：
+//                                             CLOCKWISE 会把立方体画成里外翻）
+//   IASetIndexBuffer + DrawIndexedInstanced <-> vkCmdBindIndexBuffer + vkCmdDrawIndexed
+//   对后备缓冲显式 ResourceBarrier   <-> 渲染通道自动处理附件布局
+// ---------------------------------------------------------------------------
+#pragma once
+
+#include <windows.h>
+#include <wrl/client.h>
+
+#include <dxgi1_6.h>
+#include <d3d12.h>
+
+#include <cstdint>
+#include <cstring>
+#include <vector>
+
+#include "AppCommon.h"
+#include "Check.h"
+#include "CommonConfig.h"
+#include "CommonMath.h"
+#include "D3D12Context.h"
+#include "Log.h"
+#include "ShaderIO.h"
+#include "Vertex.h"
+
+namespace demo {
+
+using Microsoft::WRL::ComPtr;
+
+class DepthTestDemo {
+public:
+    void Init(d3d12::Context& context) {
+        m_context = &context;
+        CreateRootSignature();
+        CreateDepthBuffer();
+        CreateBuffers();
+        CreatePipelineState();
+        CreateCommandList();
+    }
+
+    // info.time 驱动立方体旋转（与重构前各示例用的是同一个时钟）。
+    void DrawFrame(d3d12::Context&, const common::FrameInfo& info) {
+        RenderFrame(info.time);
+    }
+
+    // 由 DemoRunner 在 WaitForGpu() 之后调用；随后上下文本身由 runner 关闭。
+    void Shutdown(d3d12::Context&) {
+        m_cmdList.Reset();
+        m_pipelineState.Reset();
+        m_rootSignature.Reset();
+        m_vertexBuffer.Reset();
+        m_indexBuffer.Reset();
+        m_depthBuffer.Reset();
+        m_dsvHeap.Reset();
+        m_vsBytecode.clear();
+        m_psBytecode.clear();
+    }
+
+private:
+    static constexpr DXGI_FORMAT kDepthFormat = DXGI_FORMAT_D32_FLOAT; // 与 Vulkan 的 VK_FORMAT_D32_SFLOAT 对应
+    static constexpr UINT kCubeIndexCount = 36;                        // 6 个面 × 2 个三角形 × 3 个索引
+
+    // 8 个立方体角点，坐标在 [-1, 1]^3 内。每个角点按坐标得到一个 RGB 颜色
+    // （x → 红、y → 绿、z → 蓝，并压在 [0.25, 1.0] 内，避免某个角点在黑色清屏色上看不见），
+    // 这样旋转时各个面容易区分。
+    static constexpr common::VertexPC kCubeVertices[8] = {
+        {{-1.0f, -1.0f, -1.0f}, {0.25f, 0.25f, 0.25f}}, // 0：后-下-左
+        {{ 1.0f, -1.0f, -1.0f}, {1.00f, 0.25f, 0.25f}}, // 1：后-下-右
+        {{ 1.0f,  1.0f, -1.0f}, {1.00f, 1.00f, 0.25f}}, // 2：后-上-右
+        {{-1.0f,  1.0f, -1.0f}, {0.25f, 1.00f, 0.25f}}, // 3：后-上-左
+        {{-1.0f, -1.0f,  1.0f}, {0.25f, 0.25f, 1.00f}}, // 4：前-下-左
+        {{ 1.0f, -1.0f,  1.0f}, {1.00f, 0.25f, 1.00f}}, // 5：前-下-右
+        {{ 1.0f,  1.0f,  1.00f}, {1.00f, 1.00f, 1.00f}}, // 6：前-上-右
+        {{-1.0f,  1.0f,  1.00f}, {0.25f, 1.00f, 1.00f}}, // 7：前-上-左
+    };
+
+    // 36 个 uint16 索引：12 个三角形覆盖 6 个面。每个面都是从立方体外部看时
+    // 逆时针（CCW）绕序（右手系下 cross(b-a, c-a) 指向外法线方向）。
+    // PSO 设置了 FrontCounterClockwise = TRUE，所以这些面就是正面，每个面的反面
+    // 会被剔除。实测 Vulkan 孪生版同样需要 frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE：
+    // 在那边用 CLOCKWISE 会把立方体画成里外翻（测量数据见其 DepthTestDemo.h）。
+    static constexpr std::uint16_t kCubeIndices[36] = {
+        4, 5, 6, 4, 6, 7, // +Z 面
+        1, 0, 3, 1, 3, 2, // -Z 面
+        1, 2, 6, 1, 6, 5, // +X 面
+        0, 4, 7, 0, 7, 3, // -X 面
+        3, 7, 6, 3, 6, 2, // +Y 面
+        0, 1, 5, 0, 5, 4, // -Y 面
+    };
+
+    // 小助手：放在 UPLOAD 堆里的缓冲 CPU 可写、GPU 可直接读，
+    // 所以几百字节的静态几何数据 memcpy 进去即可，不需要暂存拷贝。
+    // （数据量大或频繁更新的资源，还是 DEFAULT 堆 + 暂存缓冲 + CopyBufferRegion 更合适。）
+    void CreateUploadBuffer(std::uint64_t size, ID3D12Resource** outResource) {
+        D3D12_HEAP_PROPERTIES heapProps{};
+        heapProps.Type = D3D12_HEAP_TYPE_UPLOAD;
+
+        D3D12_RESOURCE_DESC desc{};
+        desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+        desc.Width = size;
+        desc.Height = 1;
+        desc.DepthOrArraySize = 1;
+        desc.MipLevels = 1;
+        desc.Format = DXGI_FORMAT_UNKNOWN;
+        desc.SampleDesc = {1, 0};
+        desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+
+        HR(m_context->Device()->CreateCommittedResource(
+            &heapProps, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_GENERIC_READ, nullptr,
+            __uuidof(ID3D12Resource), reinterpret_cast<void**>(outResource)));
+    }
+
+    // =======================================================================
+    // 1. 根签名：一个参数，b0 根常量，存放 mvp（64 字节 = 16 个 DWORD）
+    //    D3D12 根常量 <-> Vulkan 推送常量：两者都直接内联在命令流里，
+    //    只有一个矩阵时不需要 CBV/描述符集，也不需要 256 字节对齐的上传缓冲。
+    // =======================================================================
+    void CreateRootSignature() {
+        D3D12_ROOT_PARAMETER param{};
+        param.ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+        param.Constants.ShaderRegister = 0; // 对应 depth_test.hlsl 里的 register(b0)
+        param.Constants.RegisterSpace = 0;
+        param.Constants.Num32BitValues = 16; // 16 × 4 = 64 字节 = sizeof(float4x4)
+        param.ShaderVisibility = D3D12_SHADER_VISIBILITY_VERTEX; // 只有顶点着色器读取 mvp
+
+        D3D12_ROOT_SIGNATURE_DESC desc{};
+        desc.NumParameters = 1;
+        desc.pParameters = &param;
+        desc.NumStaticSamplers = 0;
+        desc.pStaticSamplers = nullptr;
+        desc.Flags = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;
+
+        ComPtr<ID3DBlob> signature;
+        ComPtr<ID3DBlob> error;
+        HR(D3D12SerializeRootSignature(&desc, D3D_ROOT_SIGNATURE_VERSION_1, &signature, &error));
+        HR(m_context->Device()->CreateRootSignature(
+            0, signature->GetBufferPointer(), signature->GetBufferSize(),
+            IID_PPV_ARGS(&m_rootSignature)));
+    }
+
+    // =======================================================================
+    // 2. 深度目标 + DSV
+    //    纹理创建时就处于 DEPTH_WRITE 状态，并一直保持：它只作为
+    //    深度模板视图使用。D3D12 只在用途改变时才需要显式状态转换——
+    //    如果要在像素着色器里读深度，就得 DEPTH_WRITE -> PIXEL_SHADER_RESOURCE，
+    //    本例从不这么做，所以这个资源的整个生命周期都不需要屏障。
+    //    DSV 描述符堆在 Init 里创建一次（窗口固定大小，不会每帧或缩放时重建）。
+    // =======================================================================
+    void CreateDepthBuffer() {
+        ID3D12Device* device = m_context->Device();
+
+        D3D12_HEAP_PROPERTIES heapProps{};
+        heapProps.Type = D3D12_HEAP_TYPE_DEFAULT; // 深度数据留在 GPU 本地显存
+
+        D3D12_RESOURCE_DESC depthDesc{};
+        depthDesc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+        depthDesc.Width = m_context->Width();
+        depthDesc.Height = m_context->Height();
+        depthDesc.DepthOrArraySize = 1;
+        depthDesc.MipLevels = 1;
+        depthDesc.Format = kDepthFormat;
+        depthDesc.SampleDesc = {1, 0};
+        depthDesc.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
+        depthDesc.Flags = D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL; // 作为 DSV 使用必须带上该标志
+
+        D3D12_CLEAR_VALUE clearValue{};
+        clearValue.Format = kDepthFormat;
+        clearValue.DepthStencil = {1.0f, 0}; // 1.0 = 最远深度（与 Vulkan 的默认清屏值一致）
+
+        HR(device->CreateCommittedResource(
+            &heapProps, D3D12_HEAP_FLAG_NONE, &depthDesc,
+            D3D12_RESOURCE_STATE_DEPTH_WRITE, &clearValue, IID_PPV_ARGS(&m_depthBuffer)));
+
+        // DSV 描述符堆：仅 CPU 使用（着色器不可见），只为深度目标准备一个描述符。
+        D3D12_DESCRIPTOR_HEAP_DESC heapDesc{};
+        heapDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_DSV;
+        heapDesc.NumDescriptors = 1;
+        heapDesc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_NONE;
+        HR(device->CreateDescriptorHeap(&heapDesc, IID_PPV_ARGS(&m_dsvHeap)));
+
+        D3D12_DEPTH_STENCIL_VIEW_DESC dsvDesc{};
+        dsvDesc.Format = kDepthFormat;
+        dsvDesc.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2D;
+        dsvDesc.Flags = D3D12_DSV_FLAG_NONE;
+        device->CreateDepthStencilView(m_depthBuffer.Get(), &dsvDesc, DsvHandle());
+    }
+
+    D3D12_CPU_DESCRIPTOR_HANDLE DsvHandle() const {
+        return m_dsvHeap->GetCPUDescriptorHandleForHeapStart();
+    }
+
+    // =======================================================================
+    // 3. 顶点缓冲 + 索引缓冲（在 Init 里一次性上传）
+    //    D3D12 没有自动索引缓冲；输入装配阶段通过 IBV 读取索引
+    //    （BufferLocation + SizeInBytes，uint16 索引对应 DXGI_FORMAT_R16_UINT）。
+    // =======================================================================
+    void CreateBuffers() {
+        const UINT vbSize = static_cast<UINT>(sizeof(kCubeVertices));
+        CreateUploadBuffer(vbSize, &m_vertexBuffer);
+        void* mapped = nullptr;
+        HR(m_vertexBuffer->Map(0, nullptr, &mapped));
+        std::memcpy(mapped, kCubeVertices, vbSize);
+        m_vertexBuffer->Unmap(0, nullptr);
+
+        m_vertexBufferView.BufferLocation = m_vertexBuffer->GetGPUVirtualAddress();
+        m_vertexBufferView.SizeInBytes = vbSize;
+        m_vertexBufferView.StrideInBytes = sizeof(common::VertexPC); // 24 字节：float3 位置 + float3 颜色
+
+        const UINT ibSize = static_cast<UINT>(sizeof(kCubeIndices));
+        CreateUploadBuffer(ibSize, &m_indexBuffer);
+        HR(m_indexBuffer->Map(0, nullptr, &mapped));
+        std::memcpy(mapped, kCubeIndices, ibSize);
+        m_indexBuffer->Unmap(0, nullptr);
+
+        m_indexBufferView.BufferLocation = m_indexBuffer->GetGPUVirtualAddress();
+        m_indexBufferView.SizeInBytes = ibSize;
+        m_indexBufferView.Format = DXGI_FORMAT_R16_UINT; // 每个索引 2 字节
+    }
+
+    // =======================================================================
+    // 4. PSO：顶点输入取自 Vertex.h，背面剔除，LESS 深度测试 + 深度写入
+    // =======================================================================
+    void CreatePipelineState() {
+        m_vsBytecode = common::LoadBinaryFile(SHADER_DIR "/depth_test.vs.cso");
+        m_psBytecode = common::LoadBinaryFile(SHADER_DIR "/depth_test.ps.cso");
+
+        D3D12_GRAPHICS_PIPELINE_STATE_DESC desc{};
+
+        desc.VS = {m_vsBytecode.data(), m_vsBytecode.size()};
+        desc.PS = {m_psBytecode.data(), m_psBytecode.size()};
+
+        // 顶点输入布局来自 common/Vertex.h：POSITION（float3，偏移 0）+ COLOR（float3，偏移 12）
+        desc.InputLayout = common::VertexPCInputLayout();
+        desc.IBStripCutValue = D3D12_INDEX_BUFFER_STRIP_CUT_VALUE_DISABLED;
+
+        // 光栅化：背面剔除是本示例新增的状态。
+        // D3D12 的 FrontCounterClockwise 默认是 FALSE（顺时针为正面）；立方体索引从外侧看是
+        // 逆时针（CCW），所以设为 TRUE。实测 Vulkan 孪生版同样需要
+        // frontFace = COUNTER_CLOCKWISE（在那边 CLOCKWISE 会把立方体画成里外翻）。
+        desc.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
+        desc.RasterizerState.CullMode = D3D12_CULL_MODE_BACK;
+        desc.RasterizerState.FrontCounterClockwise = TRUE;
+        desc.RasterizerState.DepthBias = D3D12_DEFAULT_DEPTH_BIAS;
+        desc.RasterizerState.DepthBiasClamp = D3D12_DEFAULT_DEPTH_BIAS_CLAMP;
+        desc.RasterizerState.SlopeScaledDepthBias = D3D12_DEFAULT_SLOPE_SCALED_DEPTH_BIAS;
+        desc.RasterizerState.DepthClipEnable = TRUE;
+        desc.RasterizerState.MultisampleEnable = FALSE;
+        desc.RasterizerState.AntialiasedLineEnable = FALSE;
+        desc.RasterizerState.ForcedSampleCount = 0;
+        desc.RasterizerState.ConservativeRaster = D3D12_CONSERVATIVE_RASTERIZATION_MODE_OFF;
+
+        // 混合：仍然关闭；为了让调试层满意，每个字段都必须填合法的枚举值。
+        D3D12_RENDER_TARGET_BLEND_DESC& rt = desc.BlendState.RenderTarget[0];
+        desc.BlendState.AlphaToCoverageEnable = FALSE;
+        desc.BlendState.IndependentBlendEnable = FALSE;
+        rt.BlendEnable = FALSE;
+        rt.LogicOpEnable = FALSE;
+        rt.SrcBlend = D3D12_BLEND_ONE;
+        rt.DestBlend = D3D12_BLEND_ZERO;
+        rt.BlendOp = D3D12_BLEND_OP_ADD;
+        rt.SrcBlendAlpha = D3D12_BLEND_ONE;
+        rt.DestBlendAlpha = D3D12_BLEND_ZERO;
+        rt.BlendOpAlpha = D3D12_BLEND_OP_ADD;
+        rt.LogicOp = D3D12_LOGIC_OP_NOOP;
+        rt.RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
+
+        // 深度/模板：开深度测试、开深度写入、LESS 比较（深度越小越近）。
+        desc.DepthStencilState.DepthEnable = TRUE;
+        desc.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ALL;
+        desc.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_LESS;
+        desc.DepthStencilState.StencilEnable = FALSE;
+        desc.DepthStencilState.StencilReadMask = D3D12_DEFAULT_STENCIL_READ_MASK;
+        desc.DepthStencilState.StencilWriteMask = D3D12_DEFAULT_STENCIL_WRITE_MASK;
+        D3D12_DEPTH_STENCILOP_DESC keepOp{};
+        keepOp.StencilFailOp = D3D12_STENCIL_OP_KEEP;
+        keepOp.StencilDepthFailOp = D3D12_STENCIL_OP_KEEP;
+        keepOp.StencilPassOp = D3D12_STENCIL_OP_KEEP;
+        keepOp.StencilFunc = D3D12_COMPARISON_FUNC_ALWAYS;
+        desc.DepthStencilState.FrontFace = keepOp;
+        desc.DepthStencilState.BackFace = keepOp;
+
+        desc.NodeMask = 0;
+        desc.SampleMask = UINT_MAX;
+        desc.SampleDesc = {1, 0};
+        desc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+        desc.NumRenderTargets = 1;
+        desc.RTVFormats[0] = d3d12::Context::kBackBufferFormat;
+        desc.DSVFormat = kDepthFormat; // 必须与深度视图的格式一致（根签名里没有相关项）
+
+        desc.pRootSignature = m_rootSignature.Get();
+        HR(m_context->Device()->CreateGraphicsPipelineState(&desc, IID_PPV_ARGS(&m_pipelineState)));
+        LOG_INFO("PSO created (vertex shader: %zu bytes, pixel shader: %zu bytes)",
+                 m_vsBytecode.size(), m_psBytecode.size());
+    }
+
+    void CreateCommandList() {
+        HR(m_context->Device()->CreateCommandList(
+            0, D3D12_COMMAND_LIST_TYPE_DIRECT, m_context->AllocatorOf(0), nullptr,
+            IID_PPV_ARGS(&m_cmdList)));
+        HR(m_cmdList->Close());
+    }
+
+    // =======================================================================
+    // 每帧流程：更新 mvp -> 绑定 RT+DSV -> 两者都清 -> 绑定资源 -> DrawIndexed
+    // =======================================================================
+    void RenderFrame(float time) {
+        const UINT slot = m_context->BeginFrame();
+        HR(m_cmdList->Reset(m_context->AllocatorOf(slot), m_pipelineState.Get()));
+
+        ID3D12Resource* backBuffer = m_context->BackBuffer(slot);
+        D3D12_RESOURCE_BARRIER toRenderTarget{};
+        toRenderTarget.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+        toRenderTarget.Transition.pResource = backBuffer;
+        toRenderTarget.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+        toRenderTarget.Transition.StateBefore = D3D12_RESOURCE_STATE_PRESENT;
+        toRenderTarget.Transition.StateAfter = D3D12_RESOURCE_STATE_RENDER_TARGET;
+        m_cmdList->ResourceBarrier(1, &toRenderTarget);
+
+        const D3D12_CPU_DESCRIPTOR_HANDLE rtv = m_context->RTV(slot);
+        const D3D12_CPU_DESCRIPTOR_HANDLE dsv = DsvHandle();
+        // OMSetRenderTargets 的第三个参数就是深度模板视图；深度缓冲
+        // 必须在这里绑定，否则深度测试/写入会悄无声息地什么都不做。
+        m_cmdList->OMSetRenderTargets(1, &rtv, FALSE, &dsv);
+        m_cmdList->ClearRenderTargetView(rtv, common::kClearColor, 0, nullptr);
+        // 把深度清为 1.0（远平面），这样立方体的每个片元第一次 LESS 测试都能通过。
+        m_cmdList->ClearDepthStencilView(dsv, D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, 0, nullptr);
+
+        const D3D12_VIEWPORT viewport{0.0f, 0.0f, static_cast<float>(m_context->Width()),
+                                      static_cast<float>(m_context->Height()), 0.0f, 1.0f};
+        const D3D12_RECT scissor{0, 0, static_cast<LONG>(m_context->Width()),
+                                 static_cast<LONG>(m_context->Height())};
+        m_cmdList->RSSetViewports(1, &viewport);
+        m_cmdList->RSSetScissorRects(1, &scissor);
+
+        m_cmdList->SetGraphicsRootSignature(m_rootSignature.Get());
+        m_cmdList->SetPipelineState(m_pipelineState.Get());
+
+        // MVP = P * V * W（列向量约定，所以最右边的矩阵先作用）。
+        // 立方体绕 Y 轴自转，同时绕 X 轴点头；两个角度都由时间算出，
+        // 因此动画与帧率无关。
+        const float angle = time * 0.8f;
+        const common::float4x4 world = common::Multiply(common::RotateY(angle),
+                                                        common::RotateX(angle * 0.6f));
+        const common::float4x4 view = common::LookAt(
+            {2.6f, 2.0f, 3.4f}, {0.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f});
+        const float aspect = static_cast<float>(m_context->Width()) /
+                             static_cast<float>(m_context->Height());
+        const common::float4x4 projection = common::Perspective(0.9f, aspect, 0.1f, 100.0f);
+        const common::float4x4 mvp = common::Multiply(projection, common::Multiply(view, world));
+
+        // 每帧把 16 个 DWORD 写进根参数 0（b0）。D3D12 根常量
+        // <-> Vulkan 推送常量：数据内嵌在命令流里，不需要 CBV 或 UBO。
+        m_cmdList->SetGraphicsRoot32BitConstants(0, 16, &mvp, 0);
+
+        // 带索引绘制：先绑顶点缓冲，再绑索引缓冲（IBV 属于命令列表状态，
+        // 每次 Reset 之后都必须重新设置），然后画 36 个索引 = 12 个三角形。
+        m_cmdList->IASetVertexBuffers(0, 1, &m_vertexBufferView);
+        m_cmdList->IASetIndexBuffer(&m_indexBufferView);
+        m_cmdList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        m_cmdList->DrawIndexedInstanced(kCubeIndexCount, 1, 0, 0, 0);
+
+        toRenderTarget.Transition.StateBefore = D3D12_RESOURCE_STATE_RENDER_TARGET;
+        toRenderTarget.Transition.StateAfter = D3D12_RESOURCE_STATE_PRESENT;
+        m_cmdList->ResourceBarrier(1, &toRenderTarget);
+
+        HR(m_cmdList->Close());
+        m_context->EndFrame(slot, m_cmdList.Get());
+    }
+
+    d3d12::Context* m_context = nullptr; // 归 DemoRunner 所有（生命周期比示例长）
+
+    ComPtr<ID3D12RootSignature> m_rootSignature;
+    ComPtr<ID3D12PipelineState> m_pipelineState;
+    ComPtr<ID3D12GraphicsCommandList> m_cmdList;
+
+    ComPtr<ID3D12Resource> m_vertexBuffer;
+    D3D12_VERTEX_BUFFER_VIEW m_vertexBufferView{};
+    ComPtr<ID3D12Resource> m_indexBuffer;
+    D3D12_INDEX_BUFFER_VIEW m_indexBufferView{};
+
+    ComPtr<ID3D12Resource> m_depthBuffer;
+    ComPtr<ID3D12DescriptorHeap> m_dsvHeap;
+
+    std::vector<std::uint8_t> m_vsBytecode;
+    std::vector<std::uint8_t> m_psBytecode;
+};
+
+} // namespace demo
