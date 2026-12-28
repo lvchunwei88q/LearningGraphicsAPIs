@@ -7,6 +7,7 @@
 //   VertexPCU  : position (float3) + color (float3) + uv (float2)  = 32 bytes
 //   VertexPT   : position (float3) + uv (float2)                   = 20 bytes
 //   VertexP    : position (float3)                                 = 12 bytes
+//   VertexPCA  : position (float3) + color (float4, RGBA)          = 28 bytes  (blending_msaa)
 //   InstanceData: 4 float4 matrix rows (INSTANCE0..3) + 1 float4 color = 80 bytes
 //
 // The 3D position is shared by depth_test and every following 3D example; the 2D
@@ -51,6 +52,15 @@ struct VertexP {
     float position[3];
 };
 
+// Position + RGBA color (28 bytes): the blending_msaa vertex format. Same layout as VertexPC but
+// with a fourth color channel so the pixel shader can output per-vertex alpha (used by the blend
+// equation SRC_ALPHA / INV_SRC_ALPHA). Opaque geometry simply stores alpha = 1.0, so both the
+// opaque cube and the semi-transparent quads share one input layout and one shader pair.
+struct VertexPCA {
+    float position[3];
+    float color[4];
+};
+
 // Per-instance data (80 bytes), stepped once per instance (InstanceDataStepRate = 1):
 //   transform[16] : four float4 rows, bound as INSTANCE0..3 (D3D12 semantic INSTANCE0..3 /
 //                   Vulkan locations 1..4). The 16 floats hold the COLUMNS of the column-vector
@@ -68,6 +78,7 @@ static_assert(sizeof(VertexPC) == 24, "VertexPC must stay tightly packed at 24 b
 static_assert(sizeof(VertexPCU) == 32, "VertexPCU must stay tightly packed at 32 bytes");
 static_assert(sizeof(VertexPT) == 20, "VertexPT must stay tightly packed at 20 bytes");
 static_assert(sizeof(VertexP) == 12, "VertexP must stay tightly packed at 12 bytes");
+static_assert(sizeof(VertexPCA) == 28, "VertexPCA must stay tightly packed at 28 bytes");
 static_assert(sizeof(InstanceData) == 80, "InstanceData must stay tightly packed at 80 bytes");
 
 } // namespace common
@@ -108,6 +119,18 @@ inline D3D12_INPUT_LAYOUT_DESC VertexPTInputLayout() {
          static_cast<UINT>(offsetof(VertexPT, position)), D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0},
         {"TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT, 0,
          static_cast<UINT>(offsetof(VertexPT, uv)), D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0},
+    };
+    return D3D12_INPUT_LAYOUT_DESC{elements, static_cast<UINT>(sizeof(elements) / sizeof(elements[0]))};
+}
+
+// Blending_msaa layout: POSITION float3 + COLOR float4 (28 bytes). Semantic names match the
+// VSInput of shaders/blending_msaa.hlsl; used by both the opaque and the transparent PSOs.
+inline D3D12_INPUT_LAYOUT_DESC VertexPCAInputLayout() {
+    static const D3D12_INPUT_ELEMENT_DESC elements[] = {
+        {"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0,
+         static_cast<UINT>(offsetof(VertexPCA, position)), D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0},
+        {"COLOR", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0,
+         static_cast<UINT>(offsetof(VertexPCA, color)), D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0},
     };
     return D3D12_INPUT_LAYOUT_DESC{elements, static_cast<UINT>(sizeof(elements) / sizeof(elements[0]))};
 }
@@ -174,6 +197,15 @@ inline std::array<VkVertexInputAttributeDescription, 2> VertexPTAttributes() {
     return {{
         {0, 0, VK_FORMAT_R32G32B32_SFLOAT, static_cast<std::uint32_t>(offsetof(VertexPT, position))},
         {1, 0, VK_FORMAT_R32G32_SFLOAT, static_cast<std::uint32_t>(offsetof(VertexPT, uv))},
+    }};
+}
+
+// Blending_msaa: binding 0, VertexPCA (stride 28): location 0 POSITION float3, location 1 COLOR float4.
+// Matches dxc's declaration order in blending_msaa.hlsl.
+inline std::array<VkVertexInputAttributeDescription, 2> VertexPCAAttributes() {
+    return {{
+        {0, 0, VK_FORMAT_R32G32B32_SFLOAT, static_cast<std::uint32_t>(offsetof(VertexPCA, position))},
+        {1, 0, VK_FORMAT_R32G32B32A32_SFLOAT, static_cast<std::uint32_t>(offsetof(VertexPCA, color))},
     }};
 }
 

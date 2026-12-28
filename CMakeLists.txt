@@ -422,6 +422,39 @@ add_graphics_demo(compute_shader
     VULKAN_SOURCES
         ${COMPUTE_SHADER_VULKAN_SOURCES})
 
+# Blending + MSAA: one shared shader pair (shaders/blending_msaa.hlsl, VertexPCA POSITION+COLOR float4)
+# drives two PSOs: an opaque cube (blend OFF, depth LESS + write ALL, cull BACK) drawn first, then
+# 5 semi-transparent quads (blend SRC_ALPHA/INV_SRC_ALPHA + ADD, depth LESS + write ZERO, cull NONE)
+# drawn far->near. Everything renders into 4x MSAA RGBA8_UNORM color + D32_FLOAT depth targets and is
+# resolved to the single-sampled back buffer with ResolveSubresource + explicit transition barriers.
+# The Vulkan sources live in source/blending_msaa/vulkan/*. Same placeholder pattern as the other
+# demos: until that directory has its main.cpp, a generated stub keeps vulkan_blending_msaa linkable;
+# a re-configure (build.bat) swaps in the real sources once they exist.
+set(BLENDING_MSAA_VULKAN_SOURCES "")
+if (EXISTS ${SOURCE_DIR}/blending_msaa/vulkan/main.cpp)
+    file(GLOB BLENDING_MSAA_VULKAN_SOURCES CONFIGURE_DEPENDS
+        ${SOURCE_DIR}/blending_msaa/vulkan/*.cpp
+        ${SOURCE_DIR}/blending_msaa/vulkan/*.h)
+else()
+    set(BLENDING_MSAA_VULKAN_PLACEHOLDER ${CMAKE_BINARY_DIR}/generated/blending_msaa_vulkan_placeholder.cpp)
+    file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/generated)
+    # Generated into the build tree only; never committed and never copied to source/.
+    file(WRITE ${BLENDING_MSAA_VULKAN_PLACEHOLDER}
+        "// Generated placeholder from CMakeLists.txt: source/blending_msaa/vulkan/main.cpp is not present yet.\n"
+        "// It only exists so the vulkan_blending_msaa target links while the Vulkan demo is in progress.\n"
+        "int main() { return 0; }\n")
+    set(BLENDING_MSAA_VULKAN_SOURCES ${BLENDING_MSAA_VULKAN_PLACEHOLDER})
+endif()
+add_graphics_demo(blending_msaa
+    SHADER_SET blending_msaa
+    HLSL ${SHADER_DIR}/blending_msaa.hlsl
+    D3D12_SOURCES
+        ${SOURCE_DIR}/blending_msaa/d3d12/main.cpp
+        ${SOURCE_DIR}/blending_msaa/d3d12/BlendingMsaaResources.h
+        ${SOURCE_DIR}/blending_msaa/d3d12/BlendingMsaaDemo.h
+    VULKAN_SOURCES
+        ${BLENDING_MSAA_VULKAN_SOURCES})
+
 # Build all HLSL outputs first; every demo executable depends on this target.
 add_custom_target(shaders DEPENDS ${SHADER_OUTPUTS})
 foreach(_demo_target IN LISTS GRAPHICS_DEMO_TARGETS)
