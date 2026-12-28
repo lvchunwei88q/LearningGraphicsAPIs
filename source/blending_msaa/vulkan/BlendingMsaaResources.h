@@ -1,77 +1,77 @@
 // ---------------------------------------------------------------------------
-// [Blending + MSAA] Vulkan resources — creation and one-time setup
+// [Blending + MSAA] Vulkan 资源 —— 创建与一次性设置
 //
-// Twin of source/blending_msaa/d3d12/BlendingMsaaResources.h: same scene, same camera, same
-// shader pair (shaders/blending_msaa.hlsl), same PSO fixed-function states, same numbers.
+// 与 source/blending_msaa/d3d12/BlendingMsaaResources.h 对应：相同场景、相机、
+// 着色器对（shaders/blending_msaa.hlsl）、PSO 固定功能状态和数值。
 //
-// Scene (fixed camera, same as depth_test: LookAt({2.6, 2.0, 3.4}) -> origin, FOV 0.9):
-//   * OPAQUE      : the depth_test cube, scaled to 0.9 and rotating around Y + X, alpha = 1.0,
-//                   back-face culling, depth test LESS + depth write ON, blending OFF.
-//   * TRANSPARENT : 5 semi-transparent quads (RGBA, alpha 0.45) placed perpendicular to the view
-//                   direction ("billboards") at increasing view depths, stored and drawn far -> near:
-//                     Q0 depth 5.2 (behind the cube, occluded by the cube's depth),
-//                     Q1 3.0, Q2 2.6, Q3 2.2, Q4 1.8 (in front of the cube, over its corners).
-//                   Transparent pipeline: blending SRC_ALPHA / INV_SRC_ALPHA + ADD (color AND alpha),
-//                   depth test LESS, depth WRITE OFF, culling OFF.
+// 场景（固定相机，同 depth_test：LookAt({2.6, 2.0, 3.4}) -> 原点，FOV 0.9）：
+//   * OPAQUE      ：depth_test 立方体，缩放到 0.9 并绕 Y + X 旋转，alpha = 1.0，
+//                   背面剔除，深度测试 LESS + 深度写入开启，混合关闭。
+//   * TRANSPARENT ：5 个半透明四边形（RGBA，alpha 0.45），垂直于视线方向（billboard）
+//                   放在递增的视深度上，按远 -> 近存储并绘制：
+//                     Q0 深度 5.2（在立方体后面，被立方体深度遮挡），
+//                     Q1 3.0、Q2 2.6、Q3 2.2、Q4 1.8（在立方体前方，覆盖其角点）。
+//                   透明管线：混合 SRC_ALPHA / INV_SRC_ALPHA + ADD（颜色和 alpha），
+//                   深度测试 LESS，深度写入关闭，剔除关闭。
 //
-// MSAA on Vulkan: multisample image + single-sampled destination
+// Vulkan 上的 MSAA：多重采样图像 + 单采样目标
 // ----------------------------------------------------------------------
-// A swap chain image is always single-sampled. The 4x MSAA color + depth targets are therefore
-// plain device-local VkImages with samples = VK_SAMPLE_COUNT_4_BIT, rendered by the demo's own
-// render pass (color attachment 0 = 4x RGBA8, depth attachment 1 = 4x D32_SFLOAT), just like
-// D3D12 renders into a separate SampleDesc{4,0} texture. The 4 samples must then become one
-// sample per pixel ("resolve").
+// swap chain 图像总是单采样。因此 4x MSAA 颜色 + 深度目标是普通 device-local
+// VkImage，samples = VK_SAMPLE_COUNT_4_BIT，由 demo 自己的 render pass 渲染
+// （颜色附件 0 = 4x RGBA8，深度附件 1 = 4x D32_SFLOAT），正如 D3D12 渲染到单独的
+// SampleDesc{4,0} 纹理。随后 4 个采样必须变成每像素一个采样（resolve）。
 //
-// Chosen path: vkCmdResolveImage into an intermediate single-sampled image, then a fullscreen
-// POINT pass onto the swap chain.
-//   Why not the two alternatives:
-//   1) resolve INSIDE the render pass (pResolveAttachments -> swap chain image view). That is the
-//      cleanest Vulkan way (one pass, implicit resolve at vkCmdEndRenderPass, swap chain image in
-//      COLOR_ATTACHMENT layout), but it needs the swap chain's VkImageView, which vk::Context keeps
-//      private (it only exposes Framebuffer(imageIndex) and RenderPass()).
-//   2) vkCmdResolveImage straight into the swap chain image. That needs the swap chain image created
-//      with VK_IMAGE_USAGE_TRANSFER_DST_BIT plus access to the VkImage handle; vk::Context creates
-//      the swap chain with COLOR_ATTACHMENT | TRANSFER_SRC only (TRANSFER_SRC is for --screenshot).
-//      Changing vk::Context's imageUsage is a shared-foundation change and is not done here.
-//   So the resolve goes to a single-sampled RGBA8 "resolved" image (TRANSFER_DST | SAMPLED), and a
-//   fullscreen triangle samples it 1:1 with a POINT sampler into the swap chain. The present pass
-//   reuses render_to_texture_present.{vs,ps}.spv (SV_VertexID triangle, sampler at set 0 binding 1)
-//   exactly like compute_shader and render_to_texture do. D3D12 needs none of this because its
-//   ResolveSubresource may write the back buffer directly (RESOLVE_DEST state).
+// 选择的路径：vkCmdResolveImage 到中间单采样图像，再用全屏 POINT pass 送往 swap chain。
+//   为什么不用另外两种方案：
+//   1) 在 render pass 内 resolve（pResolveAttachments -> swap chain 图像视图）。这是
+//      最干净的 Vulkan 做法（一个 pass、vkCmdEndRenderPass 时隐式 resolve、swap chain 图像
+//      处于 COLOR_ATTACHMENT 布局），但需要 swap chain 的 VkImageView，而 vk::Context
+//      将其设为私有（只暴露 Framebuffer(imageIndex) 和 RenderPass()）。
+//   2) vkCmdResolveImage 直接写入 swap chain 图像。需要 swap chain 图像以
+//      VK_IMAGE_USAGE_TRANSFER_DST_BIT 创建并能访问 VkImage 句柄；vk::Context 创建 swap chain
+//      时只带 COLOR_ATTACHMENT | TRANSFER_SRC（TRANSFER_SRC 用于 --screenshot）。
+//      修改 vk::Context 的 imageUsage 属于共享基础改动，这里不做。
+//   因此 resolve 写入单采样 RGBA8「resolved」图像（TRANSFER_DST | SAMPLED），
+//   全屏三角形用 POINT 采样器把它 1:1 采样到 swap chain。present pass 复用
+//   render_to_texture_present.{vs,ps}.spv（SV_VertexID 三角形，采样器在 set 0 binding 1），
+//   正如 compute_shader 和 render_to_texture。D3D12 不需要这些，因为其 ResolveSubresource
+//   可以直接写后台缓冲（RESOLVE_DEST 状态）。
 //
-// Vulkan barriers per frame (D3D12 twin in parentheses):
-//   MSAA color   COLOR_ATTACHMENT_OPTIMAL (render pass clear + draws)
+// Vulkan 每帧屏障（括号内为 D3D12 孪生实现）：
+//   MSAA 颜色   COLOR_ATTACHMENT_OPTIMAL（render pass 清屏 + 绘制）
 //                --BARRIER 1--> TRANSFER_SRC_OPTIMAL          (D3D12: RENDER_TARGET  -> RESOLVE_SOURCE)
-//                vkCmdResolveImage writes the resolved image
+//                vkCmdResolveImage 写入 resolved 图像
 //                --BARRIER 3--> COLOR_ATTACHMENT_OPTIMAL      (D3D12: RESOLVE_SOURCE -> RENDER_TARGET)
-//   resolved     TRANSFER_DST_OPTIMAL (set once at Init / by BARRIER 4 of the previous frame)
-//                --(resolve writes)--
-//                --BARRIER 2--> SHADER_READ_ONLY_OPTIMAL      (present pass samples it)
-//                present pass (fullscreen triangle -> swap chain image, layout handled by vk::Context)
-//                --BARRIER 4--> TRANSFER_DST_OPTIMAL          (ready for next frame's resolve)
-//   MSAA depth   stays inside the render pass (loadOp CLEAR, storeOp DONT_CARE, initialLayout
-//                UNDEFINED, finalLayout DEPTH_STENCIL_ATTACHMENT_OPTIMAL) -> no per-frame barrier,
-//                same as D3D12's DEPTH_WRITE-only depth target.
-//   swap chain   no manual barrier: vk::Context's render pass transitions the acquired image from
-//                UNDEFINED to COLOR_ATTACHMENT_OPTIMAL on entry and to PRESENT_SRC_KHR on exit, and
-//                vk::Context::EndFrame records the --screenshot copy (TRANSFER_SRC) after the pass.
+//   resolved     TRANSFER_DST_OPTIMAL（Init 设置一次 / 上一帧 BARRIER 4 返回）
+//                --(resolve 写入)--
+//                --BARRIER 2--> SHADER_READ_ONLY_OPTIMAL      (present pass 采样它)
+//                present pass（全屏三角形 -> swap chain 图像，布局由 vk::Context 处理）
+//                --BARRIER 4--> TRANSFER_DST_OPTIMAL          (为下一帧 resolve 准备)
+//   MSAA 深度   留在 render pass 内（loadOp CLEAR、storeOp DONT_CARE、initialLayout
+//                UNDEFINED、finalLayout DEPTH_STENCIL_ATTACHMENT_OPTIMAL）-> 无逐帧屏障，
+//                同 D3D12 的纯 DEPTH_WRITE 深度目标。
+//   swap chain  无手动屏障：vk::Context 的 render pass 在进入时把获取的图像从
+//                UNDEFINED 转到 COLOR_ATTACHMENT_OPTIMAL，退出时转到 PRESENT_SRC_KHR，
+//                vk::Context::EndFrame 在 pass 后录制 --screenshot 拷贝（TRANSFER_SRC）。
 //
-// Resize: vk::Context currently has no swap chain rebuild path (a fixed-size window; on
-// OUT_OF_DATE BeginFrame returns frame.cmd == NULL and the frame is skipped), so the MSAA color,
-// depth and resolved images are created once at Init from m_context->Extent() and are not rebuilt
-// on resize — the same limitation as the D3D12 twin and every other Vulkan demo in this repo.
-// Rebuilding them together with the swap chain is the subject of the resize_swapchain_rebuild demo.
+// Resize：vk::Context 目前没有 swap chain 重建路径（固定尺寸窗口；OUT_OF_DATE 时
+// BeginFrame 返回 frame.cmd == NULL 并跳过该帧），因此 MSAA 颜色、深度和 resolved 图像只在
+// Init 中按 m_context->Extent() 创建一次，resize 不重建——与 D3D12 孪生实现及仓库中
+// 所有其他 Vulkan demo 有相同限制。把它们与 swap chain 一起重建是 resize_swapchain_rebuild 的主题。
 //
-// D3D12 <-> Vulkan mapping for this demo:
-//   MSAA color texture SampleDesc{4,0}, RTV TEXTURE2DMS        <-> VkImage samples=4, COLOR_ATTACHMENT_BIT | TRANSFER_SRC_BIT, view = color attachment
-//   MSAA depth texture SampleDesc{4,0}, DSV TEXTURE2DMS        <-> VkImage samples=4, DEPTH_STENCIL_ATTACHMENT_BIT, D32_SFLOAT
-//   MSAA color/depth cleared by Clear*View                     <-> attachment loadOp = CLEAR in the render pass (+ VkClearValue)
-//   PSO SampleDesc {4,0} + MultisampleEnable                   <-> VkPipelineMultisampleStateCreateInfo rasterizationSamples = 4
-//   BlendState SRC_ALPHA / INV_SRC_ALPHA, ADD, write RGBA      <-> VkPipelineColorBlendAttachmentState (same factors, mask RGBA)
-//   DepthStencilState opaque: write ALL / LESS                 <-> opaque pipeline: depthWriteEnable = TRUE, compare LESS
-//   DepthStencilState transparent: write ZERO / LESS           <-> transparent pipeline: depthWriteEnable = FALSE, compare LESS
-//   PSO SampleDesc {1,0} for the back buffer (no such PSO)     <-> present pipeline rasterizationSamples = 1
-//   Root signature: b0 16 DWORDs                               <-> pipeline layout: 0 sets + VkPushConstantRange{VERTEX,0,64}
+// 本 demo 的 D3D12 <-> Vulkan 对应：
+//   MSAA 颜色纹理 SampleDesc{4,0}，RTV TEXTURE2DMS        <-> VkImage samples=4，COLOR_ATTACHMENT_BIT | TRANSFER_SRC_BIT，视图 = 颜色附件
+//   MSAA 深度纹理 SampleDesc{4,0}，DSV TEXTURE2DMS        <-> VkImage samples=4，DEPTH_STENCIL_ATTACHMENT_BIT，D32_SFLOAT
+//   MSAA 颜色/深度由 Clear*View 清屏                      <-> render pass 中附件 loadOp = CLEAR（+ VkClearValue）
+//   PSO SampleDesc {4,0} + MultisampleEnable               <-> VkPipelineMultisampleStateCreateInfo rasterizationSamples = 4
+//   BlendState SRC_ALPHA / INV_SRC_ALPHA，ADD，写 RGBA      <-> VkPipelineColorBlendAttachmentState（相同因子，掩码 RGBA）
+//   DepthStencilState 不透明：write ALL / LESS             <-> 不透明管线：depthWriteEnable = TRUE，比较 LESS
+//   DepthStencilState 透明：write ZERO / LESS              <-> 透明管线：depthWriteEnable = FALSE，比较 LESS
+//   后台缓冲 PSO SampleDesc {1,0}（无此 PSO）              <-> present 管线 rasterizationSamples = 1
+//   根签名：b0 16 个 DWORD                                 <-> 管线布局：0 个 set + VkPushConstantRange{VERTEX,0,64}
+//   ResolveSubresource(backBuffer, msaaColor, RGBA8_UNORM) <-> vkCmdResolveImage(msaaColor -> resolved RGBA8) + 全屏 POINT present
+//   AlphaToCoverageEnable = FALSE                          <-> alphaToCoverageEnable = VK_FALSE，alphaToOneEnable = VK_FALSE
+// ---------------------------------------------------------------------------
 //   ResolveSubresource(backBuffer, msaaColor, RGBA8_UNORM)     <-> vkCmdResolveImage(msaaColor -> resolved RGBA8) + fullscreen POINT present
 //   AlphaToCoverageEnable = FALSE                               <-> alphaToCoverageEnable = VK_FALSE, alphaToOneEnable = VK_FALSE
 // ---------------------------------------------------------------------------
@@ -100,8 +100,8 @@
 
 namespace demo {
 
-// --- Camera shared by the vertex setup here and the per-frame matrices in BlendingMsaaDemo.h ---
-// Same values as the D3D12 twin; the cube is just scaled down (0.9) in its vertices.
+// --- 顶点设置与 BlendingMsaaDemo.h 每帧矩阵共用的相机 ---
+// 数值与 D3D12 孪生实现相同；只是顶点中的立方体缩小到 0.9。
 inline common::float3 CameraEye() { return {2.6f, 2.0f, 3.4f}; }
 inline common::float3 CameraTarget() { return {0.0f, 0.0f, 0.0f}; }
 inline common::float3 CameraUp() { return {0.0f, 1.0f, 0.0f}; }
@@ -112,9 +112,9 @@ inline common::float4x4 CameraProjection(float aspect) {
     return common::Perspective(0.9f, aspect, 0.1f, 100.0f);
 }
 
-// Matches TransformData in shaders/blending_msaa.hlsl (b0: float4x4 mvp = 64 bytes). Pushed as a
-// push constant instead of D3D12's root constants; the 64 bytes are a bit-for-bit copy of the
-// common::float4x4 the demo computes.
+// 匹配 shaders/blending_msaa.hlsl 中的 TransformData（b0：float4x4 mvp = 64 字节）。
+// 作为 push constant 推送而非 D3D12 的根常量；64 字节是 demo 计算的
+// common::float4x4 的逐位拷贝。
 struct TransformData {
     common::float4x4 mvp;
 };
@@ -122,11 +122,11 @@ static_assert(sizeof(TransformData) == 64, "push constant block must match shade
 
 class BlendingMsaaResources {
 public:
-    // 4x MSAA, matching both MSAA pipelines' rasterizationSamples and the RTV/DSV sample count.
+    // 4x MSAA，匹配两个 MSAA 管线的 rasterizationSamples 和 RTV/DSV 采样数。
     static constexpr uint32_t kSampleCount = 4;
     static constexpr VkSampleCountFlagBits kSampleCountFlag = VK_SAMPLE_COUNT_4_BIT; // D3D12: SampleDesc{4,0}
-    // MSAA color format == resolved format == R8G8B8A8_UNORM (same as D3D12 kMsaaColorFormat); the
-    // present pipeline samples it as RGBA8 and writes the B8G8R8A8_UNORM swap chain.
+    // MSAA 颜色格式 == resolved 格式 == R8G8B8A8_UNORM（同 D3D12 kMsaaColorFormat）；
+    // present 管线把它作为 RGBA8 采样，写入 B8G8R8A8_UNORM swap chain。
     static constexpr VkFormat kMsaaColorFormat = VK_FORMAT_R8G8B8A8_UNORM;
     static constexpr VkFormat kDepthFormat = VK_FORMAT_D32_SFLOAT;
     static constexpr uint32_t kCubeIndexCount = 36;  // 6 faces * 2 triangles * 3 indices
@@ -142,7 +142,7 @@ public:
         CreatePipelines();
     }
 
-    // Called by DemoRunner after WaitIdle(); destroys everything in reverse creation order.
+    // 由 DemoRunner 在 WaitIdle() 之后调用；按创建相反顺序销毁所有内容。
     void Shutdown() {
         VkDevice device = m_context->Device();
 
@@ -182,7 +182,7 @@ public:
         m_context = nullptr;
     }
 
-    // ---- Accessors used by BlendingMsaaDemo.h ----
+    // ---- BlendingMsaaDemo.h 使用的访问器 ----
     VkRenderPass RenderPass() const { return m_renderPass; }
     VkFramebuffer OffscreenFramebuffer() const { return m_offscreenFramebuffer; }
 
@@ -201,16 +201,16 @@ public:
     VkImage MsaaColorImage() const { return m_msaaColorImage; }
     VkImage ResolvedImage() const { return m_resolvedImage; }
 
-    // BARRIER 1 / BARRIER 3: transitions the 4x MSAA color image between the render-pass attachment
-    // layout and the resolve-source layout.
+    // BARRIER 1 / BARRIER 3：在 render pass 附件布局与 resolve 源布局之间
+    // 转换 4x MSAA 颜色图像。
     void RecordMsaaColorBarrier(VkCommandBuffer cmd, VkImageLayout oldLayout, VkImageLayout newLayout,
                                 VkPipelineStageFlags srcStage, VkAccessFlags srcAccess,
                                 VkPipelineStageFlags dstStage, VkAccessFlags dstAccess) const {
         RecordImageBarrier(cmd, m_msaaColorImage, oldLayout, newLayout, srcStage, srcAccess, dstStage, dstAccess);
     }
 
-    // BARRIER 2 / BARRIER 4: transitions the single-sampled resolved image between the resolve
-    // destination layout and the sampled-image layout the present pass reads it in.
+    // BARRIER 2 / BARRIER 4：在 resolve 目标布局与 present pass 读取所需的
+    // 采样图像布局之间转换单采样 resolved 图像。
     void RecordResolvedBarrier(VkCommandBuffer cmd, VkImageLayout oldLayout, VkImageLayout newLayout,
                                VkPipelineStageFlags srcStage, VkAccessFlags srcAccess,
                                VkPipelineStageFlags dstStage, VkAccessFlags dstAccess) const {
@@ -219,10 +219,10 @@ public:
 
 private:
     // =======================================================================
-    // Geometry — identical constants to source/blending_msaa/d3d12/BlendingMsaaResources.h.
+    // 几何——常量与 source/blending_msaa/d3d12/BlendingMsaaResources.h 完全一致。
     // =======================================================================
-    // Opaque cube: the exact depth_test cube (same corners, same colors, same 36 CCW indices),
-    // only scaled to half-extent 0.9 so the transparent quads around it stay inside the view.
+    // 不透明立方体：与 depth_test 完全相同的立方体（相同角点、颜色和 36 个 CCW 索引），
+    // 只缩放到半边长 0.9，使周围透明四边形仍在视野内。
     static constexpr common::VertexPCA kCubeVertices[8] = {
         {{-0.9f, -0.9f, -0.9f}, {0.25f, 0.25f, 0.25f, 1.0f}}, // 0: back-bottom-left
         {{ 0.9f, -0.9f, -0.9f}, {1.00f, 0.25f, 0.25f, 1.0f}}, // 1: back-bottom-right
@@ -234,7 +234,7 @@ private:
         {{-0.9f,  0.9f,  0.9f}, {0.25f, 1.00f, 1.00f, 1.0f}}, // 7: front-top-left
     };
 
-    // Same 36 uint16 indices as depth_test: CCW when seen from outside; frontFace COUNTER_CLOCKWISE.
+    // 与 depth_test 相同的 36 个 uint16 索引：从外侧看 CCW；frontFace COUNTER_CLOCKWISE。
     static constexpr std::uint16_t kCubeIndices[36] = {
         4, 5, 6, 4, 6, 7, // +Z face
         1, 0, 3, 1, 3, 2, // -Z face
@@ -244,7 +244,7 @@ private:
         0, 1, 5, 0, 5, 4, // -Y face
     };
 
-    // One transparent quad, described in VIEW space (see the D3D12 twin for the full explanation).
+    // 一个透明四边形，在 VIEW 空间中描述（完整说明见 D3D12 孪生实现）。
     struct QuadSpec {
         float depth;
         float offsetX;
@@ -255,7 +255,7 @@ private:
         float color[4];
     };
 
-    // Fixed order FAR -> NEAR; must match the D3D12 twin value for value.
+    // 固定顺序 FAR -> NEAR；必须与 D3D12 孪生实现逐值一致。
     static constexpr QuadSpec kQuads[5] = {
         {5.2f,  0.000f,  0.000f, 1.400f, 0.980f,  0.15f, {0.65f, 0.30f, 0.95f, 0.45f}}, // Q0 violet, behind cube
         {3.0f,  0.564f,  0.242f, 0.423f, 0.274f,  0.25f, {1.00f, 0.28f, 0.22f, 0.45f}}, // Q1 red,    cube upper-right
@@ -264,9 +264,9 @@ private:
         {1.8f, -0.230f, -0.145f, 0.271f, 0.174f, -0.18f, {1.00f, 0.82f, 0.26f, 0.45f}}, // Q4 amber,  cube lower-left
     };
 
-    // Builds the 5 quads (2 triangles = 6 vertices each) in WORLD space, perpendicular to the
-    // camera's forward axis; identical math to the D3D12 twin so both backends upload bit-identical
-    // VertexPCA data.
+    // 在 WORLD 空间构建 5 个四边形（每个 2 个三角形 = 6 个顶点），垂直于相机
+    // 前向轴；数学与 D3D12 孪生实现完全一致，使两个后端上传逐位相同的
+    // VertexPCA 数据。
     static std::array<common::VertexPCA, kQuadVertexCount> BuildQuadVertices() {
         const common::float3 eye = CameraEye();
         const common::float3 forward = common::Normalize(CameraTarget() - eye);
@@ -305,22 +305,22 @@ private:
     }
 
     // =======================================================================
-    // 1. 4x MSAA color + depth targets, single-sampled resolved image, and the one-time layout
-    //    transitions (D3D12 creates the resources directly in RENDER_TARGET / DEPTH_WRITE state and
-    //    resolves into the back buffer; Vulkan images always start in UNDEFINED).
+    // 1. 4x MSAA 颜色 + 深度目标、单采样 resolved 图像，以及一次性布局转换
+    //    （D3D12 直接在 RENDER_TARGET / DEPTH_WRITE 状态创建资源并解析到后台缓冲；
+    //    Vulkan 图像总是从 UNDEFINED 开始）。
     // =======================================================================
     void CreateSampleTargets() {
         VkDevice device = m_context->Device();
         VkPhysicalDevice physical = m_context->PhysicalDevice();
         const VkExtent2D extent = m_context->Extent();
 
-        // --- 4x MSAA color image: R8G8B8A8_UNORM, samples = 4, COLOR_ATTACHMENT | TRANSFER_SRC ---
-        // It is written inside the render pass (COLOR_ATTACHMENT_BIT) and read by vkCmdResolveImage as
-        // the resolve source (TRANSFER_SRC_BIT + VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL). Forgetting
-        // TRANSFER_SRC_BIT makes validation flag both the barrier into TRANSFER_SRC_OPTIMAL
-        // (VUID-VkImageMemoryBarrier-oldLayout-01212) and vkCmdResolveImage itself
-        // (VUID-vkCmdResolveImage-srcImage-06762). It is never sampled: the single-sampled resolved
-        // image is what the present pass samples (SAMPLED_BIT lives there).
+        // --- 4x MSAA 颜色图像：R8G8B8A8_UNORM，samples = 4，COLOR_ATTACHMENT | TRANSFER_SRC ---
+        // 它在 render pass 内写入（COLOR_ATTACHMENT_BIT），并被 vkCmdResolveImage 作为
+        // resolve 源读取（TRANSFER_SRC_BIT + VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL）。缺少
+        // TRANSFER_SRC_BIT 会让 validation 同时标记进入 TRANSFER_SRC_OPTIMAL 的屏障
+        // （VUID-VkImageMemoryBarrier-oldLayout-01212）和 vkCmdResolveImage 本身
+        // （VUID-vkCmdResolveImage-srcImage-06762）。它从不被采样：present pass 采样的是
+        // 单采样 resolved 图像（SAMPLED_BIT 在那里）。
         VkImageCreateInfo colorInfo{};
         colorInfo.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
         colorInfo.imageType = VK_IMAGE_TYPE_2D;
@@ -355,9 +355,9 @@ private:
         colorViewInfo.subresourceRange.layerCount = 1;
         VK_CHECK(vkCreateImageView(device, &colorViewInfo, nullptr, &m_msaaColorView));
 
-        // --- 4x MSAA depth image: D32_SFLOAT, samples = 4 ---
-        // The sample count of the depth attachment must equal the color attachment's (both 4x), and
-        // it is never used outside the render pass -> loadOp CLEAR, storeOp DONT_CARE, no per-frame
+        // --- 4x MSAA 深度图像：D32_SFLOAT，samples = 4 ---
+        // 深度附件的采样数必须等于颜色附件（都为 4x），且它在 render pass 外从不使用
+        // -> loadOp CLEAR、storeOp DONT_CARE，无逐帧屏障（D3D12：整个生命周期 DEPTH_WRITE）。
         // barrier (D3D12: DEPTH_WRITE for its whole life).
         VkImageCreateInfo depthInfo{};
         depthInfo.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
@@ -393,8 +393,8 @@ private:
         depthViewInfo.subresourceRange.layerCount = 1;
         VK_CHECK(vkCreateImageView(device, &depthViewInfo, nullptr, &m_msaaDepthView));
 
-        // --- single-sampled RESOLVED image: R8G8B8A8_UNORM, TRANSFER_DST | SAMPLED ---
-        // vkCmdResolveImage writes it (destination), the present pipeline samples it (POINT, 1:1).
+        // --- 单采样 RESOLVED 图像：R8G8B8A8_UNORM，TRANSFER_DST | SAMPLED ---
+        // vkCmdResolveImage 写入它（目标），present 管线采样它（POINT，1:1）。
         VkImageCreateInfo resolvedInfo{};
         resolvedInfo.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
         resolvedInfo.imageType = VK_IMAGE_TYPE_2D;
@@ -429,12 +429,12 @@ private:
         resolvedViewInfo.subresourceRange.layerCount = 1;
         VK_CHECK(vkCreateImageView(device, &resolvedViewInfo, nullptr, &m_resolvedSampledView));
 
-        // --- one-shot transitions: UNDEFINED -> COLOR_ATTACHMENT_OPTIMAL (MSAA color) and
-        //     UNDEFINED -> TRANSFER_DST_OPTIMAL (resolved image) ---
-        // D3D12 creates m_msaaColor directly in D3D12_RESOURCE_STATE_RENDER_TARGET; Vulkan images
-        // always start in UNDEFINED, so the layout the render pass declares as initialLayout has to be
-        // reached once with an explicit barrier. The resolved image is set to its "resolve destination"
-        // layout once here; every later cycle closes through BARRIER 2 and BARRIER 4 in the demo.
+        // --- 一次性转换：UNDEFINED -> COLOR_ATTACHMENT_OPTIMAL（MSAA 颜色）以及
+        //     UNDEFINED -> TRANSFER_DST_OPTIMAL（resolved 图像）---
+        // D3D12 直接在 D3D12_RESOURCE_STATE_RENDER_TARGET 创建 m_msaaColor；Vulkan 图像
+        // 总是从 UNDEFINED 开始，因此 render pass 声明的 initialLayout 必须先用显式屏障
+        // 到达一次。resolved 图像在这里一次性设为「resolve 目标」布局；之后每个周期
+        // 通过 demo 中的 BARRIER 2 和 BARRIER 4 闭环。
         VkCommandPoolCreateInfo poolInfo{};
         poolInfo.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
         poolInfo.flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT;
@@ -483,11 +483,11 @@ private:
     }
 
     // =======================================================================
-    // 2. Offscreen render pass: 2 attachments, 1 subpass
-    //      attachment 0: 4x MSAA color  (loadOp CLEAR, storeOp STORE, COLOR_ATTACHMENT_OPTIMAL in/out)
-    //      attachment 1: 4x depth        (loadOp CLEAR, storeOp DONT_CARE, UNDEFINED -> DEPTH_STENCIL_ATTACHMENT_OPTIMAL)
-    //    D3D12 has no render pass object: OMSetRenderTargets + ClearRenderTargetView/ClearDepthStencilView
-    //    + the PSO's RTVFormats/DSVFormat/SampleDesc describe the same thing.
+    // 2. 离屏 render pass：2 个附件，1 个 subpass
+    //      附件 0：4x MSAA 颜色（loadOp CLEAR，storeOp STORE，进出都是 COLOR_ATTACHMENT_OPTIMAL）
+    //      附件 1：4x 深度（loadOp CLEAR，storeOp DONT_CARE，UNDEFINED -> DEPTH_STENCIL_ATTACHMENT_OPTIMAL）
+    //    D3D12 没有 render pass 对象：OMSetRenderTargets + ClearRenderTargetView/ClearDepthStencilView
+    //    + PSO 的 RTVFormats/DSVFormat/SampleDesc 描述相同内容。
     // =======================================================================
     void CreateOffscreenRenderPass() {
         VkDevice device = m_context->Device();
@@ -526,9 +526,9 @@ private:
         subpass.pColorAttachments = &colorRef;
         subpass.pDepthStencilAttachment = &depthRef;
 
-        // Same two-dependency pair as render_to_texture / depth_test vulkan: the pass waits for
-        // color + early-depth writes; after the pass every color/depth write is visible to the
-        // resolve (TRANSFER) and to the next frame's COLOR_ATTACHMENT_OUTPUT writes, which the
+        // 与 render_to_texture / depth_test vulkan 相同的双依赖对：pass 等待
+        // 颜色 + 早期深度写入；pass 后所有颜色/深度写入对 resolve（TRANSFER）和下一帧的
+        // COLOR_ATTACHMENT_OUTPUT 写入可见，随后 BlendingMsaaDemo.h 中的手动屏障负责转换。
         // manual barriers in BlendingMsaaDemo.h then transition.
         VkSubpassDependency dependencies[2]{};
         dependencies[0].srcSubpass = VK_SUBPASS_EXTERNAL;
@@ -566,9 +566,9 @@ private:
     }
 
     // =======================================================================
-    // 3. One offscreen framebuffer (MSAA color view + MSAA depth view). Unlike the present pass,
-    //    there is a single framebuffer (not one per swap chain image) because the targets are not
-    //    swap chain images. D3D12: OM render targets are bound per draw via OMSetRenderTargets.
+    // 3. 一个离屏 framebuffer（MSAA 颜色视图 + MSAA 深度视图）。与 present pass 不同，
+    //    这里只有一个 framebuffer（不是每张 swap chain 图像一个），因为目标不是 swap chain 图像。
+    //    D3D12：OM 渲染目标通过 OMSetRenderTargets 每次绘制绑定。
     // =======================================================================
     void CreateOffscreenFramebuffer() {
         VkDevice device = m_context->Device();
@@ -587,9 +587,9 @@ private:
     }
 
     // =======================================================================
-    // 4. Geometry buffers (host-visible + coherent, CPU writes once, GPU reads directly):
-    //    cube vertices 8 x VertexPCA (224 B), cube indices 36 x uint16 (72 B),
-    //    quad vertices 30 x VertexPCA (840 B, world space, far -> near).
+    // 4. 几何缓冲（host-visible + coherent，CPU 写一次，GPU 直接读）：
+    //    立方体顶点 8 x VertexPCA（224 B），立方体索引 36 x uint16（72 B），
+    //    四边形顶点 30 x VertexPCA（840 B，世界空间，远 -> 近）。
     // =======================================================================
     void CreateGeometryBuffers() {
         VkDevice device = m_context->Device();
@@ -619,10 +619,10 @@ private:
     }
 
     // =======================================================================
-    // 5. Present sampler (POINT + CLAMP) and its descriptor set (set 0: binding 0 SAMPLED_IMAGE =
-    //    resolved image, binding 1 SAMPLER), same as render_to_texture / compute_shader's present
-    //    resources. The MSAA pipelines use NO descriptors at all (only push constants), so the
-    //    demo has just this one descriptor set.
+    // 5. Present 采样器（POINT + CLAMP）及其描述符集（set 0：binding 0 SAMPLED_IMAGE =
+    //    resolved 图像，binding 1 SAMPLER），同 render_to_texture / compute_shader 的 present
+    //    资源。MSAA 管线完全不用描述符（只用 push constants），因此 demo 只有这一个描述符集。
+    // =======================================================================
     // =======================================================================
     void CreateSamplerAndDescriptor() {
         VkDevice device = m_context->Device();
@@ -646,7 +646,7 @@ private:
         samplerInfo.unnormalizedCoordinates = VK_FALSE;
         VK_CHECK(vkCreateSampler(device, &samplerInfo, nullptr, &m_sampler));
 
-        // Descriptor set layout: set 0, binding 0 SAMPLED_IMAGE (t0 in the HLSL), binding 1 SAMPLER (s0).
+        // 描述符集布局：set 0，binding 0 SAMPLED_IMAGE（HLSL 中的 t0），binding 1 SAMPLER（s0）。
         VkDescriptorSetLayoutBinding bindings[2]{};
         bindings[0].binding = 0;
         bindings[0].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
@@ -708,21 +708,21 @@ private:
     }
 
     // =======================================================================
-    // 6. Pipelines: TWO MSAA graphics pipelines from ONE shader pair + a present pipeline.
+    // 6. 管线：同一对着色器创建两个 MSAA 图形管线 + 一个 present 管线。
     //
-    //    OPAQUE pipeline (D3D12 PSO: BlendEnable FALSE, DepthWriteMask ALL, CullMode BACK)
-    //      blending OFF, depth test LESS + depth write ON, cullMode BACK, frontFace COUNTER_CLOCKWISE
-    //    TRANSPARENT pipeline (D3D12 PSO: BlendEnable TRUE SRC_ALPHA/INV_SRC_ALPHA + ADD, depth write ZERO, CullMode NONE)
-    //      blending ON (color AND alpha), depth test LESS + depth write OFF, cullMode NONE
-    //    Both: rasterizationSamples = 4, alphaToCoverageEnable = FALSE, alphaToOneEnable = FALSE,
-    //          VertexPCA input (POSITION float3 + COLOR float4), renderPass = the 4x MSAA render pass.
+    //    OPAQUE 管线（D3D12 PSO：BlendEnable FALSE，DepthWriteMask ALL，CullMode BACK）
+    //      关闭混合，深度测试 LESS + 开启深度写入，cullMode BACK，frontFace COUNTER_CLOCKWISE
+    //    TRANSPARENT 管线（D3D12 PSO：BlendEnable TRUE SRC_ALPHA/INV_SRC_ALPHA + ADD，深度写入 ZERO，CullMode NONE）
+    //      开启混合（颜色和 alpha），深度测试 LESS + 关闭深度写入，cullMode NONE
+    //    两者：rasterizationSamples = 4，alphaToCoverageEnable = FALSE，alphaToOneEnable = FALSE，
+    //          VertexPCA 输入（POSITION float3 + COLOR float4），renderPass = 4x MSAA render pass。
     //
-    //    Pipeline layout for both: ZERO descriptor sets, ONE VkPushConstantRange { VERTEX, 0, 64 }.
-    //    (D3D12: root signature with a single b0 32-bit-constants parameter, VERTEX visibility.)
+    //    两者的管线布局：0 个描述符集，一个 VkPushConstantRange { VERTEX, 0, 64 }。
+    //    （D3D12：只含一个 b0 32 位常量参数、VERTEX 可见性的根签名。）
     //
-    //    PRESENT pipeline (reuses render_to_texture_present.{vs,ps}.spv): no vertex input, cull NONE,
-    //    depth test/write off, blend off, rasterizationSamples = 1, layout = present set 0 SAMPLED_IMAGE
-    //    + SAMPLER, renderPass = vk::Context's swap-chain render pass.
+    //    PRESENT 管线（复用 render_to_texture_present.{vs,ps}.spv）：无顶点输入，cull NONE，
+    //    关闭深度测试/写入，关闭混合，rasterizationSamples = 1，布局 = present set 0 SAMPLED_IMAGE
+    //    + SAMPLER，renderPass = vk::Context 的 swap-chain render pass。
     // =======================================================================
     void CreatePipelines() {
         VkDevice device = m_context->Device();
@@ -733,7 +733,7 @@ private:
         VkShaderModule vsModule = MakeShaderModule(device, m_vsBytecode);
         VkShaderModule psModule = MakeShaderModule(device, m_psBytecode);
 
-        // ---- MSAA pipeline layout: 0 descriptor sets + 1 push constant range (64 B, VERTEX) ----
+        // ---- MSAA 管线布局：0 个描述符集 + 1 个 push constant range（64 B，VERTEX）----
         VkPushConstantRange pushRange{};
         pushRange.stageFlags = VK_SHADER_STAGE_VERTEX_BIT; // only the VS reads mvp, same as D3D12 visibility VERTEX
         pushRange.offset = 0;
@@ -746,7 +746,7 @@ private:
         layoutInfo.pPushConstantRanges = &pushRange;
         VK_CHECK(vkCreatePipelineLayout(device, &layoutInfo, nullptr, &m_pipelineLayout));
 
-        // ---- Vertex input: binding 0, VertexPCA stride 28, attributes from common/Vertex.h ----
+        // ---- 顶点输入：binding 0，VertexPCA 步长 28，属性来自 common/Vertex.h ----
         const VkVertexInputBindingDescription binding = common::VertexBindingDescription(sizeof(common::VertexPCA));
         const std::array<VkVertexInputAttributeDescription, 2> attributes = common::VertexPCAAttributes();
         VkPipelineVertexInputStateCreateInfo vertexInput{};
@@ -760,9 +760,9 @@ private:
         inputAssembly.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
         inputAssembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
 
-        // Negative-height viewport: Vulkan's framebuffer origin is top-left like D3D12, but clip-space
-        // Y is flipped; the negative height maps clip-space +Y to screen down, so the cube and quads
-        // appear in the same orientation as the D3D12 twin (same convention as every Vulkan demo here).
+        // 负高度视口：Vulkan framebuffer 原点与 D3D12 一样在左上角，但裁剪空间
+        // Y 轴翻转；负高度把裁剪空间 +Y 映射到屏幕下方，因此立方体和四边形
+        // 的朝向与 D3D12 孪生实现相同（与本仓库每个 Vulkan demo 约定一致）。
         VkViewport viewport{};
         viewport.x = 0.0f;
         viewport.y = static_cast<float>(extent.height);
@@ -805,13 +805,13 @@ private:
         blendTransparent.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
         blendTransparent.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
         blendTransparent.colorBlendOp = VK_BLEND_OP_ADD;
-        // Alpha channel follows the same equation (matches D3D12 SrcBlendAlpha/DestBlendAlpha).
+        // Alpha 通道遵循同一方程（匹配 D3D12 SrcBlendAlpha/DestBlendAlpha）。
         blendTransparent.srcAlphaBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
         blendTransparent.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
         blendTransparent.alphaBlendOp = VK_BLEND_OP_ADD;
         blendTransparent.colorWriteMask = kWriteRgba;
 
-        // Shared graphics state for both MSAA pipelines; only blend / depth-write / cull differ.
+        // 两个 MSAA 管线共享的图形状态；只有混合 / 深度写入 / 剔除不同。
         auto createMsaaPipeline = [&](const VkPipelineColorBlendAttachmentState& blend, VkCullModeFlags cullMode,
                                       VkBool32 depthWriteEnable) {
             VkPipelineRasterizationStateCreateInfo raster{};
@@ -876,7 +876,7 @@ private:
         vkDestroyShaderModule(device, psModule, nullptr);
         vkDestroyShaderModule(device, vsModule, nullptr);
 
-        // ---- Present pipeline layout: 1 set = m_presentSetLayout, no push constants ----
+        // ---- Present 管线布局：1 个 set = m_presentSetLayout，无 push constants ----
         VkPipelineLayoutCreateInfo presentLayoutInfo{};
         presentLayoutInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
         presentLayoutInfo.setLayoutCount = 1;
@@ -884,7 +884,7 @@ private:
         presentLayoutInfo.pushConstantRangeCount = 0;
         VK_CHECK(vkCreatePipelineLayout(device, &presentLayoutInfo, nullptr, &m_presentPipelineLayout));
 
-        // ---- Present pipeline: reused render_to_texture_present.{vs,ps}.spv, fullscreen triangle ----
+        // ---- Present 管线：复用 render_to_texture_present.{vs,ps}.spv，全屏三角形 ----
         m_presentVsBytecode = common::LoadBinaryFile(SHADER_DIR "/render_to_texture_present.vs.spv");
         m_presentPsBytecode = common::LoadBinaryFile(SHADER_DIR "/render_to_texture_present.ps.spv");
         VkShaderModule presentVs = MakeShaderModule(device, m_presentVsBytecode);
@@ -974,7 +974,7 @@ private:
                  m_vsBytecode.size(), m_psBytecode.size());
     }
 
-    // ---- Small helpers ----
+    // ---- 小工具函数 ----
     static VkShaderModule MakeShaderModule(VkDevice device, const std::vector<std::uint8_t>& bytes) {
         VkShaderModuleCreateInfo info{};
         info.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
@@ -996,7 +996,7 @@ private:
         throw std::runtime_error("no compatible memory type");
     }
 
-    // Host-visible + coherent buffer: CPU writes through the mapped pointer, GPU reads directly.
+    // Host-visible + coherent 缓冲：CPU 通过映射指针写入，GPU 直接读取。
     static void CreateHostBuffer(VkDevice device, VkPhysicalDevice physical, VkDeviceSize size,
                                  VkBufferUsageFlags usage, VkBuffer& outBuffer, VkDeviceMemory& outMemory,
                                  void** outMapped) {
@@ -1022,9 +1022,9 @@ private:
         }
     }
 
-    // One-image transition covering the full color subresource (layout + stage/access masks). Used
-    // for the MSAA color image (attachment <-> resolve source) and the resolved image (resolve
-    // destination <-> sampled image).
+    // 覆盖完整颜色子资源的单图像转换（布局 + 阶段/访问掩码）。用于
+    // MSAA 颜色图像（附件 <-> resolve 源）和 resolved 图像（resolve
+    // 目标 <-> 采样图像）。
     static void RecordImageBarrier(VkCommandBuffer cmd, VkImage image, VkImageLayout oldLayout,
                                    VkImageLayout newLayout, VkPipelineStageFlags srcStage,
                                    VkAccessFlags srcAccess, VkPipelineStageFlags dstStage,
@@ -1048,7 +1048,7 @@ private:
 
     vk::Context* m_context = nullptr; // owned by DemoRunner (lives longer than the demo)
 
-    // 4x MSAA offscreen targets + render pass/framebuffer + single-sampled resolved image.
+    // 4x MSAA 离屏目标 + render pass/framebuffer + 单采样 resolved 图像。
     VkRenderPass m_renderPass = VK_NULL_HANDLE;
     VkImage m_msaaColorImage = VK_NULL_HANDLE;
     VkDeviceMemory m_msaaColorMemory = VK_NULL_HANDLE;
@@ -1061,7 +1061,7 @@ private:
     VkImageView m_resolvedSampledView = VK_NULL_HANDLE;
     VkFramebuffer m_offscreenFramebuffer = VK_NULL_HANDLE;
 
-    // Geometry (VertexPCA: POSITION float3 + COLOR float4, 28 bytes).
+    // 几何（VertexPCA：POSITION float3 + COLOR float4，28 字节）。
     VkBuffer m_cubeVertexBuffer = VK_NULL_HANDLE;
     VkDeviceMemory m_cubeVertexMemory = VK_NULL_HANDLE;
     VkBuffer m_indexBuffer = VK_NULL_HANDLE;
@@ -1069,12 +1069,12 @@ private:
     VkBuffer m_quadVertexBuffer = VK_NULL_HANDLE;
     VkDeviceMemory m_quadVertexMemory = VK_NULL_HANDLE;
 
-    // MSAA pipelines (opaque + transparent, one shader pair, one push-constant layout).
+    // MSAA 管线（不透明 + 透明，一对着色器，一个 push constant 布局）。
     VkPipelineLayout m_pipelineLayout = VK_NULL_HANDLE;
     VkPipeline m_opaquePipeline = VK_NULL_HANDLE;
     VkPipeline m_transparentPipeline = VK_NULL_HANDLE;
 
-    // Present pass: POINT sampler + descriptor set 0 (resolved image + sampler) + pipeline.
+    // Present pass：POINT 采样器 + 描述符 set 0（resolved 图像 + 采样器）+ 管线。
     VkSampler m_sampler = VK_NULL_HANDLE;
     VkDescriptorSetLayout m_presentSetLayout = VK_NULL_HANDLE;
     VkDescriptorPool m_presentDescriptorPool = VK_NULL_HANDLE;

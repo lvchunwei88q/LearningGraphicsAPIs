@@ -1,9 +1,9 @@
-// Vulkan blending_msaa entry point.
-// Shared scaffolding (command line, window, context, frame loop, timing, --screenshot/--self-test)
-// lives in common/DemoRunner.h; this example's code lives next to this file:
-//   BlendingMsaaResources.h — one-time setup: 4x MSAA color/depth targets, resolved image, offscreen render pass,
-//                             cube/quad buffers, opaque + transparent MSAA pipelines (one shader pair) + present pipeline
-//   BlendingMsaaDemo.h      — per-frame recording: opaque cube -> transparent quads far->near -> resolve -> present
+// Vulkan blending_msaa 入口。
+// 共享脚手架（命令行、窗口、context、帧循环、计时、--screenshot/--self-test）
+// 位于 common/DemoRunner.h；示例代码与本文件同级：
+//   BlendingMsaaResources.h — 一次性设置：4x MSAA 颜色/深度目标、resolved 图像、离屏 render pass、
+//                             立方体/四边形缓冲、不透明 + 透明 MSAA 管线（一对着色器）+ present 管线
+//   BlendingMsaaDemo.h      — 逐帧录制：不透明立方体 -> 透明四边形远->近 -> resolve -> present
 #include <volk.h>
 #include "VkContext.h"
 #include "BlendingMsaaDemo.h"

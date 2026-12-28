@@ -1,49 +1,49 @@
 // ---------------------------------------------------------------------------
-// [Blending + MSAA] D3D12 resources — creation and one-time setup
+// [Blending + MSAA] D3D12 资源 —— 创建与一次性设置
 //
-// This example teaches two things that are easy to get wrong and often asked about:
-//   1. alpha blending  — transparent surfaces blended over the opaque scene in back-to-front order
-//   2. 4x MSAA         — render into a multisampled color + depth target, then resolve to the
-//                        single-sampled back buffer before Present
+// 本示例讲解两件容易出错且常被问到的事情：
+//   1. alpha 混合 —— 透明表面按从后到前顺序叠加在不透明场景上
+//   2. 4x MSAA   —— 渲染到多重采样颜色 + 深度目标，再在 Present 前解析到
+//                   单采样后台缓冲
 //
-// Scene (fixed camera, same as depth_test: LookAt({2.6, 2.0, 3.4}) -> origin, FOV 0.9, aspect 16/9):
-//   * OPAQUE      : the depth_test cube, scaled to 0.9 and rotating around Y + X, alpha = 1.0,
-//                   back-face culling, depth test LESS + depth write ON, blending OFF.
-//   * TRANSPARENT : 5 semi-transparent quads (RGBA, alpha 0.45) placed perpendicular to the view
-//                   direction ("billboards") at increasing view depths, each rotated in the view
-//                   plane so its edges are diagonal (antialiasing is visible on them). They are
-//                   stored and drawn far -> near:
-//                     Q0 depth 5.2 (BEHIND the cube: the cube occludes its center via depth test)
-//                     Q1 3.0, Q2 2.6, Q3 2.2, Q4 1.8 (all in front of the cube, over each other)
-//                   They share the transparent PSO: blending SRC_ALPHA / INV_SRC_ALPHA, depth test
-//                   LESS, depth WRITE OFF, culling OFF.
+// 场景（固定相机，同 depth_test：LookAt({2.6, 2.0, 3.4}) -> 原点，FOV 0.9，宽高比 16/9）：
+//   * OPAQUE      ：depth_test 立方体，缩放到 0.9 并绕 Y + X 旋转，alpha = 1.0，
+//                   背面剔除，深度测试 LESS + 深度写入开启，混合关闭。
+//   * TRANSPARENT ：5 个半透明四边形（RGBA，alpha 0.45），垂直于视线方向（billboard）
+//                   放在递增的视深度上，每个在视平面内旋转使边缘呈对角（抗锯齿在边缘可见）。
+//                   它们按远 -> 近存储并绘制：
+//                     Q0 深度 5.2（在立方体后面：立方体通过深度测试遮挡其中心）
+//                     Q1 3.0、Q2 2.6、Q3 2.2、Q4 1.8（都在立方体前方，互相重叠）
+//                   它们共享透明 PSO：混合 SRC_ALPHA / INV_SRC_ALPHA，深度测试 LESS，
+//                   深度写入关闭，剔除关闭。
 //
-// Why MSAA is rendered offscreen and resolved (the choice made here):
-//   A DXGI/D3D12 flip-model swap chain only supports single-sampled back buffers, so the back
-//   buffer cannot be created with SampleDesc {4, 0} and the 4x target must be a separate
-//   multisampled texture. D3D12 also has no implicit resolve on Present: after the draws the
-//   multisampled color target is transitioned to RESOLVE_SOURCE, the single-sampled back buffer to
-//   RESOLVE_DEST, ResolveSubresource averages the 4 samples of every pixel in one copy, and both
-//   resources are transitioned back. The alternative (left out here to keep it simple) would be
-//   resolving into a separate single-sampled texture and then copying/blitting it to the back
-//   buffer; resolving straight into the back buffer costs one fewer full-screen pass and is valid
-//   because both resources are R8G8B8A8_UNORM with the same size.
+// 为什么 MSAA 要离屏渲染再解析（本示例的选择）：
+//   DXGI/D3D12 flip-model swap chain 只支持单采样后台缓冲，因此后台缓冲不能用
+//   SampleDesc {4, 0} 创建，4x 目标必须是单独的 multisampled 纹理。D3D12 在 Present 时
+//   也没有隐式 resolve：绘制后多重采样颜色目标转到 RESOLVE_SOURCE，单采样后台缓冲转到
+//   RESOLVE_DEST，ResolveSubresource 一次性平均每个像素的 4 个采样，再把两者转回。
+//   另一种做法（这里为简单起见省略）是解析到单独的单采样纹理再拷贝/blit 到后台缓冲；
+//   直接解析到后台缓冲少一个全屏 pass，且合法，因为两者都是 R8G8B8A8_UNORM、同尺寸。
 //
-// Resource states across one frame:
-//   MSAA color : RENDER_TARGET  (clear + opaque + transparent draws)
-//                  -(barrier)-> RESOLVE_SOURCE -> ResolveSubresource -> RESOLVE_SOURCE
-//                  -(barrier)-> RENDER_TARGET   (ready for next frame)
-//   MSAA depth : DEPTH_WRITE    (clear + depth test/write; never used as anything else -> no barrier)
-//   back buffer: PRESENT        -(barrier)-> RESOLVE_DEST -> ResolveSubresource -> RESOLVE_DEST
-//                  -(barrier)-> PRESENT         (ready for EndFrame -> Present)
+// 一帧中的资源状态：
+//   MSAA 颜色：RENDER_TARGET（清屏 + 不透明 + 透明绘制）
+//               -(barrier)-> RESOLVE_SOURCE -> ResolveSubresource -> RESOLVE_SOURCE
+//               -(barrier)-> RENDER_TARGET（为下一帧准备）
+//   MSAA 深度：DEPTH_WRITE（清屏 + 深度测试/写入；从不作他用 -> 无需屏障）
+//   后台缓冲：PRESENT -(barrier)-> RESOLVE_DEST -> ResolveSubresource -> RESOLVE_DEST
+//               -(barrier)-> PRESENT（供 EndFrame -> Present）
 //
-// D3D12 <-> Vulkan mapping (the Vulkan twin lives in source/blending_msaa/vulkan/):
-//   MSAA color texture  SampleDesc{4,0}, RTV view TEXTURE2DMS   <-> VkImage samples=4, VkImageView 2D + color attachment
-//   MSAA depth texture  SampleDesc{4,0}, DSV view TEXTURE2DMS   <-> VkImage samples=4, D32_FLOAT depth attachment
-//   PSO SampleDesc {4,0} + MultisampleEnable TRUE               <-> VkPipelineMultisampleStateCreateInfo rasterizationSamples=4
-//   BlendState SRC_ALPHA / INV_SRC_ALPHA, ADD, write RGBA       <-> VkPipelineColorBlendAttachmentState (same factors, mask RGBA)
-//   DepthStencilState opaque: write ALL / LESS                  <-> opaque depth test LESS, write enable
-//   DepthStencilState transparent: write ZERO / LESS            <-> transparent depth test LESS, write disabled
+// D3D12 <-> Vulkan 对应（Vulkan 孪生实现在 source/blending_msaa/vulkan/）：
+//   MSAA 颜色纹理  SampleDesc{4,0}，RTV 视图 TEXTURE2DMS   <-> VkImage samples=4，VkImageView 2D + 颜色附件
+//   MSAA 深度纹理  SampleDesc{4,0}，DSV 视图 TEXTURE2DMS   <-> VkImage samples=4，D32_FLOAT 深度附件
+//   PSO SampleDesc {4,0} + MultisampleEnable TRUE          <-> VkPipelineMultisampleStateCreateInfo rasterizationSamples=4
+//   BlendState SRC_ALPHA / INV_SRC_ALPHA，ADD，写 RGBA      <-> VkPipelineColorBlendAttachmentState（相同因子，掩码 RGBA）
+//   DepthStencilState 不透明：write ALL / LESS             <-> 不透明深度测试 LESS，写入开启
+//   DepthStencilState 透明：write ZERO / LESS              <-> 透明深度测试 LESS，写入关闭
+//   ResolveSubresource(backBuffer, msaaColor, RGBA8_UNORM) + barriers <-> vkCmdResolveImage（msaa -> swapchain 图像，
+//                                                                 颜色附件 -> resolve 附件 / transfer 屏障）
+//   无 alpha-to-coverage（BlendState.AlphaToCoverageEnable=FALSE）<-> alphaToCoverageEnable=VK_FALSE，alphaToOneEnable=VK_FALSE
+// ---------------------------------------------------------------------------
 //   ResolveSubresource(backBuffer, msaaColor, RGBA8_UNORM) + barriers <-> vkCmdResolveImage (msaa -> swapchain image,
 //                                                                    color attachment -> resolve attachment / transfer barriers)
 //   No alpha-to-coverage (BlendState.AlphaToCoverageEnable=FALSE)<-> alphaToCoverageEnable=VK_FALSE, alphaToOneEnable=VK_FALSE
@@ -74,8 +74,8 @@ namespace demo {
 
 using Microsoft::WRL::ComPtr;
 
-// --- Camera shared by the vertex setup here and the per-frame matrices in BlendingMsaaDemo.h ---
-// Same position/target/up/fov as depth_test; the cube is just scaled down (0.9) in its vertices.
+// --- 顶点设置与 BlendingMsaaDemo.h 每帧矩阵共用的相机 ---
+// 与 depth_test 相同的位置/目标/上方向/FOV；只是顶点中的立方体缩小到 0.9。
 inline common::float3 CameraEye() { return {2.6f, 2.0f, 3.4f}; }
 inline common::float3 CameraTarget() { return {0.0f, 0.0f, 0.0f}; }
 inline common::float3 CameraUp() { return {0.0f, 1.0f, 0.0f}; }
@@ -88,10 +88,10 @@ inline common::float4x4 CameraProjection(float aspect) {
 
 class BlendingMsaaResources {
 public:
-    // 4x MSAA, matching the PSO SampleDesc {4, 0} and the Vulkan rasterizationSamples = 4.
+    // 4x MSAA，匹配 PSO SampleDesc {4, 0} 和 Vulkan rasterizationSamples = 4。
     static constexpr UINT kSampleCount = 4;
-    // MSAA color format == back-buffer format (RGBA8_UNORM), so ResolveSubresource needs no format
-    // conversion and the existing DemoRunner capture path (which reads the back buffer) works.
+    // MSAA 颜色格式 == 后台缓冲格式（RGBA8_UNORM），因此 ResolveSubresource 无需格式
+    // 转换，现有 DemoRunner 截图路径（读取后台缓冲）也能工作。
     static constexpr DXGI_FORMAT kMsaaColorFormat = DXGI_FORMAT_R8G8B8A8_UNORM;
     static constexpr DXGI_FORMAT kDepthFormat = DXGI_FORMAT_D32_FLOAT;
     static constexpr UINT kCubeIndexCount = 36;   // 6 faces * 2 triangles * 3 indices
@@ -106,8 +106,8 @@ public:
         CreateCommandList();
     }
 
-    // Resets the demo command list for this frame slot (a reset command list forgets PSO/root/IA
-    // bindings, so BlendingMsaaDemo.h binds everything again after this call).
+    // 为当前帧槽重置 demo 命令列表（重置后的列表会忘记 PSO/根签名/IA 绑定，
+    // 因此 BlendingMsaaDemo.h 在此调用后重新绑定所有内容）。
     ID3D12GraphicsCommandList* BeginRecording(UINT slot) {
         HR(m_cmdList->Reset(m_context->AllocatorOf(slot), nullptr));
         return m_cmdList.Get();
@@ -148,11 +148,11 @@ public:
 
 private:
     // =======================================================================
-    // Geometry
+    // 几何
     // =======================================================================
-    // Opaque cube: the exact depth_test cube (same corners, same colors, same 36 CCW indices),
-    // only scaled to half-extent 0.9 so the transparent quads around it stay inside the view.
-    // Every vertex uses VertexPCA with alpha = 1.0 (blending is OFF for this PSO anyway).
+    // 不透明立方体：与 depth_test 完全相同的立方体（相同角点、颜色和 36 个 CCW 索引），
+    // 只缩放到半边长 0.9，使周围的透明四边形仍在视野内。每个顶点使用 VertexPCA，
+    // alpha = 1.0（此 PSO 本来也关闭混合）。
     static constexpr common::VertexPCA kCubeVertices[8] = {
         {{-0.9f, -0.9f, -0.9f}, {0.25f, 0.25f, 0.25f, 1.0f}}, // 0: back-bottom-left
         {{ 0.9f, -0.9f, -0.9f}, {1.00f, 0.25f, 0.25f, 1.0f}}, // 1: back-bottom-right
@@ -164,7 +164,7 @@ private:
         {{-0.9f,  0.9f,  0.9f}, {0.25f, 1.00f, 1.00f, 1.0f}}, // 7: front-top-left
     };
 
-    // Same 36 uint16 indices as depth_test: CCW when seen from outside; FrontCounterClockwise = TRUE.
+    // 与 depth_test 相同的 36 个 uint16 索引：从外侧看 CCW；FrontCounterClockwise = TRUE。
     static constexpr std::uint16_t kCubeIndices[36] = {
         4, 5, 6, 4, 6, 7, // +Z face
         1, 0, 3, 1, 3, 2, // -Z face
@@ -174,12 +174,12 @@ private:
         0, 1, 5, 0, 5, 4, // -Y face
     };
 
-    // One transparent quad, described in VIEW space:
-    //   depth     : distance from the eye along the view direction (smaller = nearer)
-    //   offsetX/Y : center offset in the image plane (right / up), in view-space units
-    //   halfW/H   : half width/height in view-space units (so the on-screen size scales with 1/depth)
-    //   rotation  : rotation inside the image plane (radians) -> diagonal edges show MSAA
-    //   color     : straight RGBA (rgb in [0,1], a = 0.45)
+    // 一个透明四边形，在 VIEW 空间中描述：
+    //   depth     ：沿视线方向到眼睛的距离（越小越近）
+    //   offsetX/Y ：图像平面中的中心偏移（右 / 上），视空间单位
+    //   halfW/H   ：视空间单位的半宽/半高（屏幕尺寸随 1/depth 缩放）
+    //   rotation  ：图像平面内旋转（弧度）-> 对角边展示 MSAA
+    //   color     ：直通 RGBA（rgb 在 [0,1]，a = 0.45）
     struct QuadSpec {
         float depth;
         float offsetX;
@@ -190,14 +190,14 @@ private:
         float color[4];
     };
 
-    // Fixed order FAR -> NEAR. This array order is the only "sorting" in the example: transparent
-    // triangles are drawn in exactly this sequence, because alpha blending is order-dependent
-    // (src*a + dst*(1-a) does not commute). Q0 sits behind the cube (depth 5.2 > cube's nearest
-    // point ~3.17), so the cube's depth test hides its center; Q1..Q4 are all in front of the cube
-    // (depths 3.0..1.8 < 3.17) and are spread over its corners so that each covers part of the cube
-    // and each overlaps at least one neighbour (visible color mixing in the overlaps; the cube
-    // stays readable through the 0.45-alpha layers instead of being buried under four stacked
-    // quads). View-space units: at 1280x720 with FOV 0.9 one unit at depth d covers ~745/d pixels,
+    // 固定顺序 FAR -> NEAR。数组顺序是本示例唯一的「排序」：透明三角形严格按此顺序
+    // 绘制，因为 alpha 混合依赖顺序（src*a + dst*(1-a) 不可交换）。Q0 在立方体后面
+    // （深度 5.2 > 立方体最近点约 3.17），因此立方体的深度测试遮住其中心；Q1..Q4 都在
+    // 立方体前方（深度 3.0..1.8 < 3.17），分布在其角点附近，每个覆盖部分立方体且至少与
+    // 一个邻居重叠（重叠区可见颜色混合；立方体透过 0.45 alpha 层仍可辨认，而不是被
+    // 四个叠层完全埋住）。视空间单位：1280x720、FOV 0.9 下，深度 d 处一单位约覆盖 745/d
+    // 像素，因此 Q1（深度 3.0）约 210x136 像素，Q4（深度 1.8）约 224x144 像素，而立方体
+    // 轮廓约 285 像素宽。
     // so e.g. Q1 (depth 3.0) is ~210x136 pixels, Q4 (depth 1.8) ~224x144 pixels while the cube's
     // silhouette is ~285 pixels across.
     static constexpr QuadSpec kQuads[5] = {
@@ -208,20 +208,20 @@ private:
         {1.8f, -0.230f, -0.145f, 0.271f, 0.174f, -0.18f, {1.00f, 0.82f, 0.26f, 0.45f}}, // Q4 amber,  cube lower-left
     };
 
-    // Builds the 5 quads (2 triangles = 6 vertices each) in WORLD space, perpendicular to the
-    // camera's forward axis. Because every vertex of a quad lies in the plane
+    // 在 WORLD 空间构建 5 个四边形（每个 2 个三角形 = 6 个顶点），垂直于相机前向轴。
+    // 因为四边形每个顶点都在平面
     //     P = eye + forward*depth + right*x + up*y
-    // its view-space depth is exactly `depth`, so the fixed array order is a correct far->near
-    // sort for this static camera. The CPU-side mvp for these vertices is simply P*V (no model
-    // transform); the opaque cube instead uses P*V*W with W = RotateY*RotateX (see the demo).
+    // 上，其视空间深度恰好为 `depth`，所以固定数组顺序对该静态相机是正确的远->近排序。
+    // 这些顶点的 CPU 侧 mvp 就是 P*V（无模型变换）；不透明立方体则使用 P*V*W，
+    // 其中 W = RotateY*RotateX（见 demo）。
     static std::array<common::VertexPCA, kQuadVertexCount> BuildQuadVertices() {
         const common::float3 eye = CameraEye();
         const common::float3 forward = common::Normalize(CameraTarget() - eye);
         const common::float3 right = common::Normalize(common::Cross(forward, CameraUp()));
         const common::float3 up = common::Cross(right, forward);
 
-        // Two triangles covering [-1,1]^2 in quad-local coordinates (CCW: bottom-left, bottom-right,
-        // top-right / bottom-left, top-right, top-left). Winding does not matter for the transparent
+        // 两个三角形覆盖四边形局部坐标 [-1,1]^2（CCW：左下、右下、右上 / 左下、右上、左上）。
+        // 透明 PSO（CullMode NONE）不关心绕序，但保持一致性。
         // PSO (CullMode NONE) but is kept consistent.
         static constexpr float kCornerLocal[6][2] = {
             {-1.0f, -1.0f}, {1.0f, -1.0f}, {1.0f, 1.0f},
@@ -238,7 +238,7 @@ private:
             for (int v = 0; v < 6; ++v) {
                 const float dx = kCornerLocal[v][0] * spec.halfW;
                 const float dy = kCornerLocal[v][1] * spec.halfH;
-                // Rotate in the view plane (right/up axes), then place at the quad center.
+                // 在视平面内旋转（right/up 轴），然后放到四边形中心。
                 const float rx = c * dx - s * dy;
                 const float ry = s * dx + c * dy;
                 const common::float3 world = center + right * rx + up * ry;
@@ -255,7 +255,7 @@ private:
         return vertices;
     }
 
-    // UPLOAD-heap buffer for small static geometry (CPU-writable, directly GPU-readable).
+    // 用于小静态几何的 UPLOAD 堆缓冲（CPU 可写，GPU 可直接读）。
     void CreateUploadBuffer(std::uint64_t size, ID3D12Resource** outResource) {
         D3D12_HEAP_PROPERTIES heapProps{};
         heapProps.Type = D3D12_HEAP_TYPE_UPLOAD;
@@ -276,8 +276,8 @@ private:
     }
 
     // =======================================================================
-    // 1. Root signature: one parameter, b0 root constants holding mvp (64 bytes = 16 DWORDs);
-    //    both PSOs (opaque + transparent) share this root signature and the same 64-byte constant.
+    // 1. 根签名：一个参数，b0 根常量保存 mvp（64 字节 = 16 个 DWORD）；
+    //    两个 PSO（不透明 + 透明）共享该根签名和同样的 64 字节常量。
     // =======================================================================
     void CreateRootSignature() {
         D3D12_ROOT_PARAMETER param{};
@@ -303,13 +303,13 @@ private:
     }
 
     // =======================================================================
-    // 2. 4x MSAA render targets + CPU-only RTV/DSV heaps
-    //    * color: RGBA8_UNORM, SampleDesc {4, 0}, ALLOW_RENDER_TARGET, starts in RENDER_TARGET
-    //    * depth: D32_FLOAT, SampleDesc {4, 0}, ALLOW_DEPTH_STENCIL, starts in DEPTH_WRITE
-    //    A multisampled resource MUST be viewed with the TEXTURE2DMS view dimension (not TEXTURE2D);
-    //    the non-MSAA view dimension would fail debug-layer validation against SampleDesc{4,0}.
-    //    Depth stays in DEPTH_WRITE for its whole life (never sampled as a shader resource -> no
-    //    barrier needed); the color target alternates RENDER_TARGET <-> RESOLVE_SOURCE per frame.
+    // 2. 4x MSAA 渲染目标 + 仅 CPU 的 RTV/DSV 堆
+    //    * 颜色：RGBA8_UNORM，SampleDesc {4, 0}，ALLOW_RENDER_TARGET，初始 RENDER_TARGET
+    //    * 深度：D32_FLOAT，SampleDesc {4, 0}，ALLOW_DEPTH_STENCIL，初始 DEPTH_WRITE
+    //    多重采样资源必须使用 TEXTURE2DMS 视图维度（不是 TEXTURE2D）；
+    //    非 MSAA 视图维度会因 SampleDesc{4,0} 在 debug layer 验证失败。
+    //    深度整个生命周期都留在 DEPTH_WRITE（从不作为 shader resource 采样 -> 无需屏障）；
+    //    颜色目标每帧在 RENDER_TARGET <-> RESOLVE_SOURCE 之间交替。
     // =======================================================================
     void CreateMsaaTargetsAndViews() {
         ID3D12Device* device = m_context->Device();
@@ -319,7 +319,7 @@ private:
         D3D12_HEAP_PROPERTIES defaultHeap{};
         defaultHeap.Type = D3D12_HEAP_TYPE_DEFAULT;
 
-        // --- MSAA color target ---
+        // --- MSAA 颜色目标 ---
         D3D12_RESOURCE_DESC colorDesc{};
         colorDesc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
         colorDesc.Width = width;
@@ -331,8 +331,8 @@ private:
         colorDesc.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
         colorDesc.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
 
-        // Optional D3D12_CLEAR_VALUE: tells the driver the value we clear to every frame. Without
-        // it ClearRenderTargetView still clears correctly, but the debug layer warns that the
+        // 可选的 D3D12_CLEAR_VALUE：告诉驱动我们每帧清屏用的值。不设置也能正确清屏，
+        // 但 debug layer 会警告清屏可能更慢（压缩清屏快路径需要创建时提供清屏色）。
         // clear may be slower (compressed-clear fast path needs the clear color at creation).
         D3D12_CLEAR_VALUE colorClear{};
         colorClear.Format = kMsaaColorFormat;
@@ -345,7 +345,7 @@ private:
             &defaultHeap, D3D12_HEAP_FLAG_NONE, &colorDesc,
             D3D12_RESOURCE_STATE_RENDER_TARGET, &colorClear, IID_PPV_ARGS(&m_msaaColor)));
 
-        // --- MSAA depth target ---
+        // --- MSAA 深度目标 ---
         D3D12_RESOURCE_DESC depthDesc{};
         depthDesc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
         depthDesc.Width = width;
@@ -365,7 +365,7 @@ private:
             &defaultHeap, D3D12_HEAP_FLAG_NONE, &depthDesc,
             D3D12_RESOURCE_STATE_DEPTH_WRITE, &depthClear, IID_PPV_ARGS(&m_msaaDepth)));
 
-        // --- RTV heap + MSAA render-target view (TEXTURE2DMS) ---
+        // --- RTV 堆 + MSAA 渲染目标视图（TEXTURE2DMS）---
         D3D12_DESCRIPTOR_HEAP_DESC rtvHeapDesc{};
         rtvHeapDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
         rtvHeapDesc.NumDescriptors = 1;
@@ -377,7 +377,7 @@ private:
         rtvDesc.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2DMS;
         device->CreateRenderTargetView(m_msaaColor.Get(), &rtvDesc, MsaaRtvHandle());
 
-        // --- DSV heap + MSAA depth-stencil view (TEXTURE2DMS) ---
+        // --- DSV 堆 + MSAA 深度模板视图（TEXTURE2DMS）---
         D3D12_DESCRIPTOR_HEAP_DESC dsvHeapDesc{};
         dsvHeapDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_DSV;
         dsvHeapDesc.NumDescriptors = 1;
@@ -395,10 +395,10 @@ private:
     }
 
     // =======================================================================
-    // 3. Vertex/index buffers: cube (indexed) + quads (non-indexed, world-space)
+    // 3. 顶点/索引缓冲：立方体（索引）+ 四边形（非索引，世界空间）
     // =======================================================================
     void CreateBuffers() {
-        // --- cube vertex buffer (VertexPCA, 28-byte stride) ---
+        // --- 立方体顶点缓冲（VertexPCA，28 字节步长）---
         const UINT cubeVbSize = static_cast<UINT>(sizeof(kCubeVertices));
         CreateUploadBuffer(cubeVbSize, &m_cubeVertexBuffer);
         void* mapped = nullptr;
@@ -410,7 +410,7 @@ private:
         m_cubeVertexBufferView.SizeInBytes = cubeVbSize;
         m_cubeVertexBufferView.StrideInBytes = sizeof(common::VertexPCA); // 28 bytes: float3 + float4
 
-        // --- cube index buffer (uint16) ---
+        // --- 立方体索引缓冲（uint16）---
         const UINT ibSize = static_cast<UINT>(sizeof(kCubeIndices));
         CreateUploadBuffer(ibSize, &m_indexBuffer);
         HR(m_indexBuffer->Map(0, nullptr, &mapped));
@@ -421,7 +421,7 @@ private:
         m_indexBufferView.SizeInBytes = ibSize;
         m_indexBufferView.Format = DXGI_FORMAT_R16_UINT;
 
-        // --- transparent quad vertex buffer (30 vertices = 5 quads * 6, far -> near) ---
+        // --- 透明四边形顶点缓冲（30 个顶点 = 5 个四边形 * 6，远 -> 近）---
         const std::array<common::VertexPCA, kQuadVertexCount> quadVertices = BuildQuadVertices();
         const UINT quadVbSize = static_cast<UINT>(sizeof(quadVertices));
         CreateUploadBuffer(quadVbSize, &m_quadVertexBuffer);
@@ -438,41 +438,41 @@ private:
     }
 
     // =======================================================================
-    // 4. Two PSOs from ONE shader pair (blending_msaa.hlsl) — the difference is all fixed-function
+    // 4. 用同一对着色器（blending_msaa.hlsl）创建两个 PSO——差别全在固定功能状态：
     //    state:
-    //
     //    OPAQUE PSO
-    //      BlendEnable        = FALSE                     -> writes the cube color unchanged
+    //      BlendEnable        = FALSE                     -> 原样写入立方体颜色
     //      DepthEnable        = TRUE, DepthFunc = LESS
-    //      DepthWriteMask     = ALL                       -> the cube populates the depth buffer
-    //      CullMode           = BACK, FrontCCW = TRUE     -> cube faces CCW from outside (depth_test)
+    //      DepthWriteMask     = ALL                       -> 立方体填充深度缓冲
+    //      CullMode           = BACK, FrontCCW = TRUE     -> 从外侧看立方体面 CCW（同 depth_test）
     //      AlphaToCoverage    = FALSE
     //      SampleDesc         = {4, 0}, MultisampleEnable = TRUE
     //
     //    TRANSPARENT PSO
-    //      BlendEnable        = TRUE                      -> alpha blending is ON
+    //      BlendEnable        = TRUE                      -> 开启 alpha 混合
     //      SrcBlend           = SRC_ALPHA, DestBlend = INV_SRC_ALPHA, BlendOp = ADD
     //      SrcBlendAlpha      = SRC_ALPHA, DestBlendAlpha = INV_SRC_ALPHA, BlendOpAlpha = ADD
-    //      RenderTargetWriteMask = RGBA                   -> all four channels written
-    //      DepthEnable        = TRUE, DepthFunc = LESS    -> hidden-by-cube quads still get rejected
-    //      DepthWriteMask     = ZERO                      -> transparent quads NEVER write depth!
-    //      CullMode           = NONE                      -> quads are view-aligned; both sides visible
-    //      AlphaToCoverage    = FALSE                     -> alpha drives blending, not the MSAA mask
+    //      RenderTargetWriteMask = RGBA                   -> 四个通道都写入
+    //      DepthEnable        = TRUE, DepthFunc = LESS    -> 被立方体遮挡的四边形仍被拒绝
+    //      DepthWriteMask     = ZERO                      -> 透明四边形从不写深度！
+    //      CullMode           = NONE                      -> 四边形面向视图；两面可见
+    //      AlphaToCoverage    = FALSE                     -> alpha 驱动混合，而非 MSAA 掩码
     //      SampleDesc         = {4, 0}, MultisampleEnable = TRUE
     //
-    //    Why transparent draws come AFTER all opaque draws:
-    //      Blending reads the destination pixel (the render target) and combines it with the source.
-    //      If an opaque object were drawn after a transparent one, it would simply overwrite the
-    //      blended result (blending is OFF for opaque) instead of appearing behind it. Drawing all
-    //      opaque geometry first fills both color and depth for every pixel; then every transparent
-    //      fragment can be tested against that final depth and blended over the final opaque color.
-    //    Why transparent geometry has depth test ON but depth write OFF:
-    //      Test ON rejects transparent fragments behind the opaque cube (depth test); write OFF
-    //      prevents a nearer transparent quad from marking the depth buffer and thereby culling the
-    //      other transparent quads behind it — transparent surfaces must not occlude each other via
-    //      depth; their ordering is handled by the back-to-front draw order instead.
-    //    Why AlphaToCoverage is OFF:
-    //      Alpha-to-coverage turns the pixel shader's alpha output into an MSAA coverage mask (and
+    //    为什么透明绘制在所有不透明绘制之后：
+    //      混合会读取目标像素（渲染目标）并与源颜色组合。如果不透明物体在透明物体之后绘制，
+    //      它会直接覆盖混合结果（不透明物体关闭混合），而不是出现在其后。先绘制所有
+    //      不透明几何会为每个像素填好颜色和深度；随后每个透明片元都能针对最终深度测试并
+    //      叠加到最终不透明颜色上。
+    //    为什么透明几何开启深度测试但关闭深度写入：
+    //      开启测试会拒绝不透明立方体后面的透明片元；关闭写入防止较近的透明四边形写入
+    //      深度缓冲，从而剔除它后面的其他透明四边形——透明表面不能通过深度互相遮挡；
+    //      它们的顺序改由从后到前的绘制顺序处理。
+    //    为什么关闭 AlphaToCoverage：
+    //      Alpha-to-coverage 会把 pixel shader 的 alpha 输出变成 MSAA 覆盖掩码（通常
+    //      用于关闭混合的镂空植被）。这里希望混合方程使用 alpha；关闭 A2C 也保证 4x MSAA
+    //      边缘完全来自几何覆盖，这正是四边形对角边所展示的。
+    // =======================================================================
     //      is meant for cutout foliage with blending typically disabled). Here we want the blend
     //      equation to use alpha; keeping A2C off also guarantees the 4x MSAA edges come purely
     //      from geometric coverage, which is what the quads' diagonal edges demonstrate.
@@ -482,7 +482,7 @@ private:
         m_psBytecode = common::LoadBinaryFile(SHADER_DIR "/blending_msaa.ps.cso");
         ID3D12Device* device = m_context->Device();
 
-        // Common setup for both PSOs.
+        // 两个 PSO 的公共设置。
         D3D12_GRAPHICS_PIPELINE_STATE_DESC desc{};
         desc.VS = {m_vsBytecode.data(), m_vsBytecode.size()};
         desc.PS = {m_psBytecode.data(), m_psBytecode.size()};
@@ -526,7 +526,7 @@ private:
         desc.DSVFormat = kDepthFormat;
         desc.pRootSignature = m_rootSignature.Get();
 
-        // -------- OPAQUE PSO: blending off, depth write on, back-face culling --------
+        // -------- OPAQUE PSO：关闭混合、开启深度写入、背面剔除 --------
         {
             D3D12_GRAPHICS_PIPELINE_STATE_DESC opaque = desc;
             D3D12_RENDER_TARGET_BLEND_DESC& rt = opaque.BlendState.RenderTarget[0];
@@ -547,7 +547,7 @@ private:
             HR(device->CreateGraphicsPipelineState(&opaque, IID_PPV_ARGS(&m_opaquePipelineState)));
         }
 
-        // -------- TRANSPARENT PSO: alpha blending, depth write off, no culling --------
+        // -------- TRANSPARENT PSO：alpha 混合、关闭深度写入、不剔除 --------
         {
             D3D12_GRAPHICS_PIPELINE_STATE_DESC transparentPs = desc;
             D3D12_RENDER_TARGET_BLEND_DESC& rt = transparentPs.BlendState.RenderTarget[0];
@@ -557,8 +557,8 @@ private:
             rt.SrcBlend = D3D12_BLEND_SRC_ALPHA;
             rt.DestBlend = D3D12_BLEND_INV_SRC_ALPHA;
             rt.BlendOp = D3D12_BLEND_OP_ADD;
-            // Alpha channel follows the same equation (out.a = src.a*src.a + dst.a*(1-src.a)); the
-            // window does not display alpha, but keeping it symmetric matches the Vulkan twin.
+            // Alpha 通道遵循同一方程（out.a = src.a*src.a + dst.a*(1-src.a)）；
+            // 窗口不显示 alpha，但保持对称以匹配 Vulkan 孪生实现。
             rt.SrcBlendAlpha = D3D12_BLEND_SRC_ALPHA;
             rt.DestBlendAlpha = D3D12_BLEND_INV_SRC_ALPHA;
             rt.BlendOpAlpha = D3D12_BLEND_OP_ADD;
