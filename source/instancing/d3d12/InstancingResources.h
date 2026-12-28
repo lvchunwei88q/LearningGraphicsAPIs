@@ -18,27 +18,18 @@
 //   b0 root constants, 32 DWORDs = 128 bytes                       <-> push constants, 128 bytes, VERTEX
 //   b0 = { float4x4 viewProj; float4x4 fieldRotation; }
 //
-// Instance generation contract (shared verbatim with the Vulkan twin so both backends produce the
-// same 125 cubes and the same screenshot at --freeze-time):
+// Instance generation contract (ONE shared implementation for both backends:
+// common::GenerateInstancingData / common::MakeInstanceData in source/common/DemoAssets.h, so
+// the D3D12 and Vulkan demos upload bit-identical 10,000-byte instance buffers):
 //   * 5x5x5 grid, kGridSpacing = 2.0, centered on the origin: (ix-2)*2, (iy-2)*2, (iz-2)*2 for
 //     ix, iy, iz in 0..4 (x fastest: index = (iz * 5 + iy) * 5 + ix).
-//   * Deterministic xorshift32 PRNG seeded with 0x12345678u:
-//       state ^= state << 13; state ^= state >> 17; state ^= state << 5;
-//       nextFloat() = (state & 0x00FFFFFFu) / 16777216.0f   (in [0, 1))
-//     Why not std::rand(): its sequence is implementation-defined, so MSVC and another compiler
-//     could build different scenes; a fixed xorshift32 produces bit-identical values everywhere
-//     and makes frozen screenshots reproducible.
-//   * Per instance, consume SEVEN randoms in this exact order:
-//       scaleX = 0.36 + 0.16 * r0, scaleY = 0.36 + 0.16 * r1, scaleZ = 0.36 + 0.16 * r2,
-//       angleY = 2*pi * r3, colorR = 0.25 + 0.75 * r4, colorG = 0.25 + 0.75 * r5, colorB = 0.25 + 0.75 * r6.
-//   * CPU model matrix M = T(grid) * RotateY(angleY) * Scale(scaleX, scaleY, scaleZ) (column-vector
-//     convention, same as CommonMath). InstanceData.transform stores the four COLUMNS of M as its
-//     four float4 rows (the transposed matrix), so instancing.hlsl can multiply row vectors directly:
-//       col0 = ( c*sx, 0,  -s*sx, 0 )
-//       col1 = ( 0,    sy, 0,      0 )
-//       col2 = ( s*sz, 0,  c*sz,  0 )
-//       col3 = ( tx,   ty, tz,     1 )
-//     color = (colorR, colorG, colorB, 1).
+//   * Deterministic xorshift32 PRNG seeded with 0x12345678u (std::rand() is implementation-defined,
+//     so it could build a different scene per compiler; xorshift32 is bit-identical everywhere).
+//   * Per instance, seven randoms in a fixed order (scaleX/Y/Z, angleY, colorR/G/B).
+//   * CPU model matrix M = T(grid) * RotateY(angleY) * Scale(sx, sy, sz) (column-vector convention);
+//     InstanceData.transform stores the four COLUMNS of M as its four float4 rows (the transposed
+//     matrix), so instancing.hlsl can multiply row vectors directly.
+//   See DemoAssets.h for the full contract and the exact formulas.
 //
 // Camera / global constants (also shared with the Vulkan twin):
 //   view       = LookAt({9.0, 7.2, 11.5}, {0, 0, 0}, {0, 1, 0})
@@ -64,6 +55,7 @@
 #include "Check.h"
 #include "CommonMath.h"
 #include "D3D12Context.h"
+#include "DemoAssets.h"
 #include "Log.h"
 #include "ShaderIO.h"
 #include "Vertex.h"
@@ -77,7 +69,6 @@ public:
     static constexpr UINT kGridDim = 5;
     static constexpr UINT kInstanceCount = kGridDim * kGridDim * kGridDim; // 125 cubes
     static constexpr float kGridSpacing = 2.0f; // world units between neighboring grid cells
-    static constexpr int kGridCenter = static_cast<int>(kGridDim / 2); // index 2 -> coordinate 0
     static constexpr float kFieldSpinSpeed = 0.25f; // rad/s, whole-field rotation around world Y
 
     static constexpr DXGI_FORMAT kDepthFormat = DXGI_FORMAT_D32_FLOAT; // same as depth_test
@@ -170,66 +161,9 @@ public:
     const D3D12_INDEX_BUFFER_VIEW& IndexBufferView() const { return m_indexBufferView; }
 
 private:
-    // =======================================================================
-    // Deterministic per-instance data, generated ONCE in Init (CPU per-frame cost for the 125
-    // instance matrices is zero afterwards). See the contract at the top of this file.
-    // =======================================================================
-    static common::InstanceData MakeInstance(float tx, float ty, float tz,
-                                             float sx, float sy, float sz, float angleY,
-                                             float r, float g, float b) {
-        const float c = std::cos(angleY);
-        const float s = std::sin(angleY);
-
-        // Columns of M = T * RotateY(angleY) * S (column-vector convention). Storing the columns
-        // as rows makes HLSL's float4x4(INSTANCE0..3) equal M^T, so mul(v, model) == M * v.
-        common::InstanceData data{};
-        data.transform[0] = c * sx;  data.transform[1] = 0.0f; data.transform[2] = -s * sx; data.transform[3] = 0.0f;
-        data.transform[4] = 0.0f;    data.transform[5] = sy;   data.transform[6] = 0.0f;    data.transform[7] = 0.0f;
-        data.transform[8] = s * sz;  data.transform[9] = 0.0f; data.transform[10] = c * sz; data.transform[11] = 0.0f;
-        data.transform[12] = tx;     data.transform[13] = ty;  data.transform[14] = tz;     data.transform[15] = 1.0f;
-
-        data.color[0] = r;
-        data.color[1] = g;
-        data.color[2] = b;
-        data.color[3] = 1.0f;
-        return data;
-    }
-
-    static void GenerateInstances(common::InstanceData (&instances)[kInstanceCount]) {
-        // xorshift32: tiny, deterministic and integer-only, so every compiler/backend produces the
-        // exact same 125 instances (std::rand()'s sequence is implementation-defined).
-        std::uint32_t state = 0x12345678u;
-        auto nextU32 = [&state]() {
-            state ^= state << 13;
-            state ^= state >> 17;
-            state ^= state << 5;
-            return state;
-        };
-        auto nextFloat = [&nextU32]() {
-            return static_cast<float>(nextU32() & 0x00FFFFFFu) / 16777216.0f; // [0, 1)
-        };
-
-        std::size_t index = 0;
-        for (UINT iz = 0; iz < kGridDim; ++iz) {
-            for (UINT iy = 0; iy < kGridDim; ++iy) {
-                for (UINT ix = 0; ix < kGridDim; ++ix) {
-                    // Seven randoms per instance, fixed order (must match the Vulkan twin).
-                    const float scaleX = 0.36f + 0.16f * nextFloat();
-                    const float scaleY = 0.36f + 0.16f * nextFloat();
-                    const float scaleZ = 0.36f + 0.16f * nextFloat();
-                    const float angleY = 6.28318530718f * nextFloat(); // 2*pi: random Y orientation
-                    const float r = 0.25f + 0.75f * nextFloat();
-                    const float g = 0.25f + 0.75f * nextFloat();
-                    const float b = 0.25f + 0.75f * nextFloat();
-
-                    const float tx = static_cast<float>(static_cast<int>(ix) - kGridCenter) * kGridSpacing;
-                    const float ty = static_cast<float>(static_cast<int>(iy) - kGridCenter) * kGridSpacing;
-                    const float tz = static_cast<float>(static_cast<int>(iz) - kGridCenter) * kGridSpacing;
-                    instances[index++] = MakeInstance(tx, ty, tz, scaleX, scaleY, scaleZ, angleY, r, g, b);
-                }
-            }
-        }
-    }
+    // Deterministic per-instance data is generated ONCE in Init by common::GenerateInstancingData
+    // (common/DemoAssets.h, shared with the Vulkan twin) — no local copy here, so the two backends
+    // cannot drift apart.
 
     // UPLOAD heap: CPU writes it once, GPU reads it directly; static tiny geometry/instances need
     // no staging copy (DEFAULT + CopyBufferRegion would be overkill at 10 KB).
@@ -355,14 +289,14 @@ private:
     //    in VertexPInstancingInputLayout). No per-frame upload, no per-instance draw call.
     // =======================================================================
     void CreateInstances() {
-        common::InstanceData instances[kInstanceCount];
-        GenerateInstances(instances);
+        const std::vector<common::InstanceData> instances = common::GenerateInstancingData(kGridDim, kGridSpacing);
+        // gridDim 5 x 5 x 5 -> exactly kInstanceCount (125) records, 10,000 bytes.
 
-        const UINT bufferSize = static_cast<UINT>(sizeof(instances));
+        const UINT bufferSize = static_cast<UINT>(instances.size() * sizeof(common::InstanceData));
         CreateUploadBuffer(bufferSize, &m_instanceBuffer);
         void* mapped = nullptr;
         HR(m_instanceBuffer->Map(0, nullptr, &mapped));
-        std::memcpy(mapped, instances, bufferSize);
+        std::memcpy(mapped, instances.data(), bufferSize);
         m_instanceBuffer->Unmap(0, nullptr);
 
         m_instanceBufferView.BufferLocation = m_instanceBuffer->GetGPUVirtualAddress();

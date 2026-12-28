@@ -36,7 +36,8 @@
 //
 // UV convention (frozen contract, shared with D3D12): origin top-left, v grows downward.
 //   The Vulkan side copies the vertex UVs VERBATIM and uploads the texel rows top-first:
-//   GenerateCheckerPixels writes row y = 0 first and vkCmdCopyBufferToImage places buffer row 0
+//   common::GenerateCheckerTexture (common/DemoAssets.h, shared with D3D12) writes row y = 0
+//   first and vkCmdCopyBufferToImage places buffer row 0
 //   into image row 0 (texel y = 0); Vulkan samples texel (0, 0) at uv = (0, 0), which is exactly
 //   D3D12's top-left texel. The negative-height viewport keeps the on-screen geometry orientation
 //   the same as D3D12, so neither the UVs nor the image have to be flipped. (A flip would move the
@@ -64,6 +65,7 @@
 #include "AppCommon.h"
 #include "CommonConfig.h"
 #include "CommonMath.h"
+#include "DemoAssets.h"
 #include "Log.h"
 #include "ShaderIO.h"
 #include "VkCheck.h"
@@ -371,9 +373,9 @@ private:
         VkDevice device = m_context->Device();
         VkPhysicalDevice physical = m_context->PhysicalDevice();
 
-        // The pixels come from the same generator as the D3D12 side, so both upload identical texels.
-        std::vector<std::uint8_t> pixels(static_cast<std::size_t>(kTextureWidth) * kTextureHeight * 4);
-        GenerateCheckerPixels(pixels.data());
+        // The pixels come from the single shared generator in common/DemoAssets.h, so both backends
+        // upload bit-identical texels.
+        std::vector<std::uint8_t> pixels = common::GenerateCheckerTexture(kTextureWidth, kTextureHeight);
 
         // (a) The GPU-local texture image. TRANSFER_DST_BIT for the upload, SAMPLED_BIT because the
         //     pixel shader samples it through a sampled-image descriptor.
@@ -871,49 +873,6 @@ private:
     }
 
     // -----------------------------------------------------------------------
-    // Procedural 64x64 RGBA8 texture: 8x8 cells, 8x8 texels each.
-    // Verbatim copy of demo::TextureSamplingResources::GenerateCheckerPixels in
-    // source/texture_sampling/d3d12/TextureSamplingResources.h (frozen contract: both backends must
-    // upload bit-identical texels; that header cannot be included from the Vulkan demo because it
-    // pulls in <windows.h> and <d3d12.h>). Keep the two copies in sync.
-    //   * checker alternation (bright vs dim blue) exposes blurry / wrong filtering;
-    //   * red increases with u (left -> right), green increases with v (top -> bottom), so a flipped V
-    //     or mirrored U is obvious from the corner colors;
-    //   * four distinct corner cells act as orientation markers:
-    //       (0,0)=white (top-left), (7,0)=red (top-right), (0,7)=green (bottom-left), (7,7)=black.
-    // -----------------------------------------------------------------------
-    static void GenerateCheckerPixels(std::uint8_t* pixels) {
-        constexpr uint32_t cells = kTextureWidth / kCellSize; // 8
-        for (uint32_t y = 0; y < kTextureHeight; ++y) {
-            for (uint32_t x = 0; x < kTextureWidth; ++x) {
-                const uint32_t cx = x / kCellSize; // column 0..7, left -> right (u)
-                const uint32_t cy = y / kCellSize; // row 0..7, top -> bottom (v)
-                std::uint8_t r = 0, g = 0, b = 0;
-                if (cx == 0 && cy == 0) {
-                    r = 255; g = 255; b = 255; // top-left marker: white
-                } else if (cx == cells - 1 && cy == 0) {
-                    r = 255; g = 32; b = 32; // top-right marker: red
-                } else if (cx == 0 && cy == cells - 1) {
-                    r = 32; g = 255; b = 32; // bottom-left marker: green
-                } else if (cx == cells - 1 && cy == cells - 1) {
-                    r = 0; g = 0; b = 0; // bottom-right marker: black
-                } else {
-                    // R rises along u, G rises along v; B alternates like a checkerboard.
-                    const bool bright = ((cx + cy) & 1u) == 0;
-                    r = static_cast<std::uint8_t>(40 + (180 * cx) / (cells - 1));
-                    g = static_cast<std::uint8_t>(40 + (180 * cy) / (cells - 1));
-                    b = bright ? 240 : 60;
-                }
-                const std::size_t offset = (static_cast<std::size_t>(y) * kTextureWidth + x) * 4;
-                pixels[offset + 0] = r;
-                pixels[offset + 1] = g;
-                pixels[offset + 2] = b;
-                pixels[offset + 3] = 255; // opaque alpha (the PS also forces alpha to 1)
-            }
-        }
-    }
-
-    // -----------------------------------------------------------------------
     // Small helpers
     // -----------------------------------------------------------------------
     static uint32_t FindMemoryType(VkPhysicalDevice physical, uint32_t typeBits, VkMemoryPropertyFlags want) {
@@ -982,7 +941,6 @@ private:
     // -----------------------------------------------------------------------
     static constexpr uint32_t kTextureWidth = 64;
     static constexpr uint32_t kTextureHeight = 64;
-    static constexpr uint32_t kCellSize = 8; // 8 texels per cell -> 8x8 cells across the texture
 
     // D3D12 names the format DXGI_FORMAT_R8G8B8A8_UNORM; Vulkan spells it VK_FORMAT_R8G8B8A8_UNORM.
     static constexpr VkFormat kTextureFormat = VK_FORMAT_R8G8B8A8_UNORM;

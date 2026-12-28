@@ -35,6 +35,7 @@
 
 #include "Check.h"
 #include "D3D12Context.h"
+#include "DemoAssets.h"
 #include "Log.h"
 #include "ShaderIO.h"
 #include "Vertex.h"
@@ -45,10 +46,10 @@ using Microsoft::WRL::ComPtr;
 
 class TextureSamplingResources {
 public:
-    // Texture: 64x64 RGBA8, 8x8 cells of 8x8 texels, generated in code (GenerateCheckerPixels).
+    // Texture: 64x64 RGBA8, 8x8 cells of 8x8 texels, generated in code
+    // (common::GenerateCheckerTexture in common/DemoAssets.h).
     static constexpr UINT kTextureWidth = 64;
     static constexpr UINT kTextureHeight = 64;
-    static constexpr UINT kCellSize = 8; // 8 texels per cell -> 8x8 cells across the texture
     static constexpr DXGI_FORMAT kTextureFormat = DXGI_FORMAT_R8G8B8A8_UNORM;
 
     static constexpr DXGI_FORMAT kDepthFormat = DXGI_FORMAT_D32_FLOAT; // same as depth_test
@@ -144,47 +145,8 @@ public:
     const D3D12_INDEX_BUFFER_VIEW& IndexBufferView() const { return m_indexBufferView; }
 
 private:
-    // =======================================================================
-    // Procedural 64x64 RGBA8 texture: 8x8 cells, 8x8 texels each.
-    // Why procedural: the repository keeps no binary image assets, both backends can generate
-    // bit-identical texels from the same ~10 lines of code, and the pattern is chosen so a
-    // screenshot exposes common bugs immediately:
-    //   * checker alternation (bright blue vs dim blue) exposes blurry / wrong filtering;
-    //   * red increases with u (left -> right), green increases with v (top -> bottom), so a
-    //     flipped V or mirrored U is obvious from the corner colors;
-    //   * four distinct corner cells act as orientation markers:
-    //       (0,0)=white (top-left), (7,0)=red (top-right), (0,7)=green (bottom-left), (7,7)=black.
-    // =======================================================================
-    static void GenerateCheckerPixels(std::uint8_t* pixels) {
-        constexpr UINT cells = kTextureWidth / kCellSize; // 8
-        for (UINT y = 0; y < kTextureHeight; ++y) {
-            for (UINT x = 0; x < kTextureWidth; ++x) {
-                const UINT cx = x / kCellSize; // column 0..7, left -> right (u)
-                const UINT cy = y / kCellSize; // row 0..7, top -> bottom (v)
-                std::uint8_t r = 0, g = 0, b = 0;
-                if (cx == 0 && cy == 0) {
-                    r = 255; g = 255; b = 255; // top-left marker: white
-                } else if (cx == cells - 1 && cy == 0) {
-                    r = 255; g = 32; b = 32; // top-right marker: red
-                } else if (cx == 0 && cy == cells - 1) {
-                    r = 32; g = 255; b = 32; // bottom-left marker: green
-                } else if (cx == cells - 1 && cy == cells - 1) {
-                    r = 0; g = 0; b = 0; // bottom-right marker: black
-                } else {
-                    // R rises along u, G rises along v; B alternates like a checkerboard.
-                    const bool bright = ((cx + cy) & 1u) == 0;
-                    r = static_cast<std::uint8_t>(40 + (180 * cx) / (cells - 1));
-                    g = static_cast<std::uint8_t>(40 + (180 * cy) / (cells - 1));
-                    b = bright ? 240 : 60;
-                }
-                const std::size_t offset = (static_cast<std::size_t>(y) * kTextureWidth + x) * 4;
-                pixels[offset + 0] = r;
-                pixels[offset + 1] = g;
-                pixels[offset + 2] = b;
-                pixels[offset + 3] = 255; // opaque alpha (the PS also forces alpha to 1)
-            }
-        }
-    }
+    // The procedural 64x64 RGBA8 checker generator now lives in common/DemoAssets.h
+    // (common::GenerateCheckerTexture) so the D3D12 and Vulkan demos share one implementation.
 
     // UPLOAD-heap buffer: CPU writes it, GPU reads it directly. Fine for tiny static geometry or
     // staging data (not for large per-frame dynamic buffers, where DEFAULT + copy is cheaper).
@@ -346,8 +308,7 @@ private:
     void CreateTextureAndSrv() {
         ID3D12Device* device = m_context->Device();
 
-        std::vector<std::uint8_t> pixels(static_cast<std::size_t>(kTextureWidth) * kTextureHeight * 4);
-        GenerateCheckerPixels(pixels.data());
+        std::vector<std::uint8_t> pixels = common::GenerateCheckerTexture(kTextureWidth, kTextureHeight);
 
         D3D12_HEAP_PROPERTIES defaultHeap{};
         defaultHeap.Type = D3D12_HEAP_TYPE_DEFAULT;
