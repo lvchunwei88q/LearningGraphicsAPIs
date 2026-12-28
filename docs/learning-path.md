@@ -1,125 +1,112 @@
-# Learning path — D3D12 and Vulkan side by side
+# 学习路线 —— D3D12 与 Vulkan 对照
 
 > **zh 分支语言策略**
 >
 > - **代码**：注释用中文；标识符、API 名、宏、结构体名、日志文本与命令行参数一律保留英文。
 > - **文档**：`docs/*.md` 正文用中文，但 API 名、宏、结构体名、函数名和文件名保留英文原样。
 > - **命令与产物路径**：与 `master` 完全一致（`build.bat clean`、`out/debug/bin/...`、`out/<tag>/debug/...`、`scripts/verify.ps1` 等），不设 zh 专属目录。
-> - **基线同步**：当前先整体对齐 `master` 基线（公共骨架、CMake、`build.bat`、`scripts` 与 docs），保证 zh 可独立构建；逐 demo 中文注释与中文文档正文在后续任务补齐。
+> - **基线同步**：本分支整体对齐 `master` 基线（公共骨架、CMake、`build.bat`、`scripts` 与 docs）；逐 demo 中文注释与中文文档正文正在按批次补齐。
 
-This page is the map of the repository. Every topic below ships as a **pair of executables** that do
-the same thing — `d3d12_<demo>.exe` and `vulkan_<demo>.exe` — built from the same HLSL shader and
-driven by the same command line, so the two APIs can be read side by side line for line.
+本页是仓库的地图。下面每个主题都以**一对可执行文件**发布——`d3d12_<demo>.exe` 和 `vulkan_<demo>.exe`——使用同一份 HLSL 着色器和同一套命令行参数完成同样的事，因此可以逐行并排阅读两个 API。
 
-For the shared design of the first two demos and the build setup see
-[graphics-pipeline-notes.md](graphics-pipeline-notes.md). Each demo also has its own page,
-`docs/<demo>.md`, written from [_demo-template.md](_demo-template.md).
+前两个 demo 的共享设计与构建配置见 [graphics-pipeline-notes.md](graphics-pipeline-notes.md)。每个 demo 还有自己的页面 `docs/<demo>.md`，按 [_demo-template.md](_demo-template.md) 编写。
 
-## How to use this path
+## 如何使用这条路线
 
-1. **Run it.** Every executable accepts `--frames N` (render N frames, then exit 0), so any demo can be
-   checked from a script without touching the mouse:
+1. **跑起来。** 每个可执行文件都接受 `--frames N`（渲染 N 帧后以 0 退出），因此任何 demo 都可以用脚本检查，无需操作鼠标：
 
    ```powershell
    .\out\debug\bin\d3d12_depth_test.exe --frames 120
    .\out\debug\bin\vulkan_depth_test.exe --frames 120
    ```
 
-2. **Read the two sources together.** `source/<demo>/d3d12/main.cpp` and `source/<demo>/vulkan/main.cpp`
-   are written with the same function order and the same field names; the HLSL in `shaders/<demo>.hlsl`
-   is compiled twice by `dxc` (DXIL for D3D12, SPIR-V for Vulkan).
-3. **Read `docs/<demo>.md`.** It lists what the demo shows, the step-by-step D3D12 and Vulkan recipes,
-   the field-by-field mapping table, and the pitfalls ("Things that bite").
-4. **Compare the result.** The two windows should look identical (same clear color, same geometry, same
-   animation speed). The verification section of each demo page records the `--frames 120` run and the
-   screenshot comparison.
+2. **对照阅读两份源码。** `source/<demo>/d3d12/main.cpp` 与 `source/<demo>/vulkan/main.cpp` 按相同的函数顺序和字段名编写；`shaders/<demo>.hlsl` 中的 HLSL 被 `dxc` 编译两次（D3D12 用 DXIL，Vulkan 用 SPIR-V）。
+3. **阅读 `docs/<demo>.md`。** 它列出 demo 展示什么、D3D12 与 Vulkan 的分步操作、逐字段对照表以及踩坑（「踩坑」一节）。
+4. **比较结果。** 两个窗口应看起来完全一致（相同的清屏色、相同的几何、相同的动画速度）。每个 demo 页面的「验证」一节记录 `--frames 120` 运行结果和截图比较。
 
-## Foundations (already in the repository)
+## 基础（已在仓库中）
 
-| Demo | What it teaches | Docs |
+| Demo | 教授内容 | 文档 |
 | --- | --- | --- |
-| `min_triangle` | Instance → device → swap chain → render pass/PSO → draw → release. Vertices are generated from `SV_VertexID`, so there are no buffers yet. | [graphics-pipeline-notes.md](graphics-pipeline-notes.md) |
-| `resource_binding` | Resource entry points: root signature ↔ pipeline layout + descriptor set layout; vertex buffer; constant buffer (CBV ↔ UBO); root constants ↔ push constants; descriptor heap ↔ descriptor set. | [graphics-pipeline-notes.md](graphics-pipeline-notes.md) |
+| `min_triangle` | Instance → device → swap chain → render pass/PSO → 绘制 → 释放。顶点由 `SV_VertexID` 生成，因此还没有缓冲。 | [graphics-pipeline-notes.md](graphics-pipeline-notes.md) |
+| `resource_binding` | 资源入口：root signature ↔ pipeline layout + descriptor set layout；顶点缓冲；常量缓冲（CBV ↔ UBO）；根常量 ↔ push constants；描述符堆 ↔ descriptor set。 | [graphics-pipeline-notes.md](graphics-pipeline-notes.md) |
 
-## The demos, in order
+## Demo 顺序
 
-The list is grouped into batches. Within a batch the demos are independent; across batches each demo
-only relies on concepts introduced earlier (especially the shared scaffolding: `common/DemoRunner.h`,
-`common/CommonMath.h`, `common/Vertex.h`).
+按批次分组。批次内各 demo 相互独立；跨批次时每个 demo 只依赖前面介绍过的概念（尤其是共享骨架：`common/DemoRunner.h`、`common/CommonMath.h`、`common/Vertex.h`）。
 
-### Batch 1 — geometry and textures
+### 批次 1 —— 几何与纹理
 
-| # | Demo | One-line concept | D3D12 ↔ Vulkan highlights |
+| # | Demo | 一句话概念 | D3D12 ↔ Vulkan 要点 |
 | --- | --- | --- | --- |
-| 1 | `depth_test` | Indexed cube (MVP transform, back-face culling) with a real depth buffer so the hidden faces are rejected in hardware. | index buffer (`IASetIndexBuffer` ↔ `vkCmdBindIndexBuffer`), depth buffer (`ID3D12Resource` + DSV ↔ `VkImage` + `VkImageView` as depth attachment), depth-stencil state in the PSO (`DepthEnable/DepthFunc` ↔ `VkPipelineDepthStencilStateCreateInfo`), `ClearDepthStencilView` ↔ depth attachment `loadOp = CLEAR`, cull/winding (`CullMode = BACK` + `FrontCounterClockwise = TRUE` ↔ `cullMode = BACK` + `frontFace = COUNTER_CLOCKWISE`: the negative-height viewport does not flip which side is front, both APIs drop the same faces — reasoning in [depth_test.md](depth_test.md) "Things that bite") |
-| 2 | `texture_sampling` | Upload a procedurally generated checker texture, create a sampler, scroll the UVs. No image decoder is involved. | texture resource & upload (`CopyTextureRegion` staging ↔ staging buffer + `vkCmdCopyBufferToImage` + layout barrier), shader resource view ↔ `VkImageView` + `VkSampler`, descriptor range type `SRV` + sampler ↔ `COMBINED_IMAGE_SAMPLER`, mip chain (`GenerateMips` ↔ `vkCmdBlitImage`), sampler state (filter/address/repeat) |
+| 1 | `depth_test` | 带索引的立方体（MVP 变换、背面剔除），使用真正的深度缓冲，被遮挡的面由硬件剔除。 | 索引缓冲（`IASetIndexBuffer` ↔ `vkCmdBindIndexBuffer`）、深度缓冲（`ID3D12Resource` + DSV ↔ `VkImage` + `VkImageView` 作为深度附件）、PSO 中的深度模板状态（`DepthEnable/DepthFunc` ↔ `VkPipelineDepthStencilStateCreateInfo`）、`ClearDepthStencilView` ↔ 深度附件 `loadOp = CLEAR`、剔除/绕序（`CullMode = BACK` + `FrontCounterClockwise = TRUE` ↔ `cullMode = BACK` + `frontFace = COUNTER_CLOCKWISE`：负高度视口不会翻转正面的判断，两个 API 剔除相同的面 —— 推理见 [depth_test.md](depth_test.md)「踩坑」） |
+| 2 | `texture_sampling` | 上传程序生成的棋盘格纹理，创建采样器，滚动 UV。不涉及图像解码器。 | 纹理资源与上传（`CopyTextureRegion` staging ↔ staging buffer + `vkCmdCopyBufferToImage` + 布局 barrier）、着色器资源视图 ↔ `VkImageView` + `VkSampler`、描述符范围类型 `SRV` + sampler ↔ `COMBINED_IMAGE_SAMPLER`、mip 链（`GenerateMips` ↔ `vkCmdBlitImage`）、采样器状态（filter/address/repeat） |
 
-### Batch 2 — many objects, offscreen passes, compute
+### 批次 2 —— 大量物体、离屏 pass、计算
 
-| # | Demo | One-line concept | D3D12 ↔ Vulkan highlights |
+| # | Demo | 一句话概念 | D3D12 ↔ Vulkan 要点 |
 | --- | --- | --- | --- |
-| 3 | `instancing` | Draw N instances of one mesh in a single draw call; each instance has its own offset/color (per-instance data and dynamic updates). | `DrawIndexedInstanced` ↔ `vkCmdDrawIndexed(instanceCount = N)`, per-instance input layout (`D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA` ↔ `VK_VERTEX_INPUT_RATE_INSTANCE`), per-instance data (instance buffer or dynamically indexed constant buffer / `VK_DESCRIPTOR_TYPE_STORAGE_BUFFER`), buffer upload and update |
-| 4 | `render_to_texture` | Render the scene into an offscreen color target, then draw a full-screen triangle that samples it (post-process: grayscale or invert). | offscreen color target: `CreateCommittedResource` + RTV ↔ `VkImage` + `VkImageView` + framebuffer, `Transition` before/after ↔ render-pass `initialLayout`/`finalLayout` + subpass dependency, sampling the result (`SRV` ↔ `COMBINED_IMAGE_SAMPLER`), layout between passes (`D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE` ↔ `VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL`) |
-| 5 | `compute_shader` | Run a compute shader that writes into a buffer (or texture), read it back to the CPU to verify, and optionally draw it. | compute pipeline (`ID3D12PipelineState` with `CS` ↔ `VkPipeline` with `VK_SHADER_STAGE_COMPUTE_BIT`), UAV ↔ storage buffer / storage image, `Dispatch` ↔ `vkCmdDispatch`, UAV barrier / memory barrier, readback buffer ↔ `VkBuffer` with `TRANSFER_DST` + `vkCmdCopyBuffer` |
+| 3 | `instancing` | 在一次绘制调用中绘制同一网格的 N 个实例；每个实例有自己的偏移/颜色（逐实例数据与动态更新）。 | `DrawIndexedInstanced` ↔ `vkCmdDrawIndexed(instanceCount = N)`、逐实例输入布局（`D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA` ↔ `VK_VERTEX_INPUT_RATE_INSTANCE`）、逐实例数据（instance buffer 或动态索引常量缓冲 / `VK_DESCRIPTOR_TYPE_STORAGE_BUFFER`）、缓冲上传与更新 |
+| 4 | `render_to_texture` | 把场景渲染到离屏颜色目标，再绘制一个全屏三角形采样它（后处理：灰度或反色）。 | 离屏颜色目标：`CreateCommittedResource` + RTV ↔ `VkImage` + `VkImageView` + framebuffer，转换前后 ↔ render pass `initialLayout`/`finalLayout` + subpass 依赖，采样结果（`SRV` ↔ `COMBINED_IMAGE_SAMPLER`），pass 之间的布局（`D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE` ↔ `VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL`） |
+| 5 | `compute_shader` | 运行计算着色器写入缓冲（或纹理），回读到 CPU 验证，并可选择绘制出来。 | 计算管线（带 `CS` 的 `ID3D12PipelineState` ↔ 带 `VK_SHADER_STAGE_COMPUTE_BIT` 的 `VkPipeline`）、UAV ↔ storage buffer / storage image、`Dispatch` ↔ `vkCmdDispatch`、UAV barrier / memory barrier、回读缓冲 ↔ 带 `TRANSFER_DST` 的 `VkBuffer` + `vkCmdCopyBuffer` |
 
-### Batch 3 — pipeline state and the swap chain
+### 批次 3 —— 管线状态与交换链
 
-| # | Demo | One-line concept | D3D12 ↔ Vulkan highlights |
+| # | Demo | 一句话概念 | D3D12 ↔ Vulkan 要点 |
 | --- | --- | --- | --- |
-| 6 | `blending_msaa` | Alpha blending between overlapping geometry plus 4x MSAA with resolve; cull and blend state are explained along the way. | blend state (PSO `RenderTargetBlendDesc` ↔ `VkPipelineColorBlendAttachmentState`), MSAA sample count and attachment (`ID3D12Resource` MSAA target ↔ multisampled `VkImage`), resolve (`ResolveSubresource` ↔ `vkCmdResolveImage` or render-pass auto-resolve), `SampleDesc` in the PSO |
-| 7 | `resize_swapchain_rebuild` | Make the window resizable and rebuild the swap chain, depth buffer and viewports on resize. | `ResizeBuffers` + recreate RTVs ↔ wait for the GPU (`vkDeviceWaitIdle`), then recreate `VkSwapchainKHR` / image views / render pass / framebuffers; handle `VK_ERROR_OUT_OF_DATE_KHR` / `VK_SUBOPTIMAL_KHR` vs `DXGI_ERROR_*`; resize event (`WM_SIZE` ↔ `glfwSetFramebufferSizeCallback`) |
+| 6 | `blending_msaa` | 重叠几何之间的 alpha 混合，以及带解析的 4x MSAA；过程中解释剔除和混合状态。 | 混合状态（PSO `RenderTargetBlendDesc` ↔ `VkPipelineColorBlendAttachmentState`）、MSAA 采样数与附件（`ID3D12Resource` MSAA 目标 ↔ 多采样 `VkImage`）、解析（`ResolveSubresource` ↔ `vkCmdResolveImage` 或 render-pass 自动解析）、PSO 中的 `SampleDesc` |
+| 7 | `resize_swapchain_rebuild` | 让窗口可缩放，并在缩放时重建交换链、深度缓冲和视口。 | `ResizeBuffers` + 重建 RTV ↔ 等待 GPU（`vkDeviceWaitIdle`）后重建 `VkSwapchainKHR` / 图像视图 / render pass / framebuffer；处理 `VK_ERROR_OUT_OF_DATE_KHR` / `VK_SUBOPTIMAL_KHR` 与 `DXGI_ERROR_*`；缩放事件（`WM_SIZE` ↔ `glfwSetFramebufferSizeCallback`） |
 
-### Optional second line (only after the three batches are done)
+### 可选的第二条线（三批完成后再做）
 
-| Demo | Concept | D3D12 ↔ Vulkan highlights |
+| Demo | 概念 | D3D12 ↔ Vulkan 要点 |
 | --- | --- | --- |
-| `shadow_map` | Depth-only pass rendered from the light, then sampled as a texture in the main pass — ties depth, render-to-texture and sampling together. | shadow map as depth target + `SRV` ↔ depth image sampled in a shader (`VK_IMAGE_ASPECT_DEPTH_BIT`), shadow pass PSO with no color attachment ↔ render pass with a depth-only subpass, comparison sampler (`SamplerComparisonState` ↔ `VK_COMPARE_OP_LESS_OR_EQUAL`) |
-| `gpu_timing` | Measure GPU time of a pass with timestamps. | `EndQuery`/`ResolveQueryData` on a timestamp query heap ↔ `vkCmdWriteTimestamp` + `vkGetQueryPoolResults` / `vkCmdCopyQueryPoolResults` |
+| `shadow_map` | 从光源渲染仅深度 pass，再在主 pass 中作为纹理采样 —— 把深度、渲染到纹理和采样串起来。 | 深度目标形式阴影贴图 + `SRV` ↔ 在着色器中采样深度图像（`VK_IMAGE_ASPECT_DEPTH_BIT`）、无颜色附件的阴影 pass PSO ↔ 仅深度子 pass 的 render pass、比较采样器（`SamplerComparisonState` ↔ `VK_COMPARE_OP_LESS_OR_EQUAL`） |
+| `gpu_timing` | 使用时间戳测量一个 pass 的 GPU 耗时。 | 在 timestamp query heap 上 `EndQuery`/`ResolveQueryData` ↔ `vkCmdWriteTimestamp` + `vkGetQueryPoolResults` / `vkCmdCopyQueryPoolResults` |
 
-## Cross-cutting mapping table
+## 跨主题对照表
 
-The full tables live on each demo page; this one lists the concepts that appear again and again.
+完整对照表在各 demo 页面；这里列出反复出现的概念。
 
-| Concept | D3D12 | Vulkan |
+| 概念 | D3D12 | Vulkan |
 | --- | --- | --- |
-| Adapter / device | `IDXGIAdapter4`, `ID3D12Device` | `VkPhysicalDevice`, `VkDevice` |
-| GPU queue | `ID3D12CommandQueue` | `VkQueue` |
-| Command recording | `ID3D12GraphicsCommandList` | `VkCommandBuffer` |
-| Reusable command memory | `ID3D12CommandAllocator` | `VkCommandPool` |
-| Resource binding contract | root signature (`ID3D12RootSignature`) | pipeline layout (`VkPipelineLayout`) + descriptor set layouts |
-| Pipeline state | `ID3D12PipelineState` (PSO) | `VkPipeline` |
-| Descriptor storage | descriptor heap (`ID3D12DescriptorHeap`) | descriptor pool + descriptor set (`VkDescriptorSet`) |
-| Vertex buffer | `IASetVertexBuffers` + `D3D12_INPUT_ELEMENT_DESC` | `vkCmdBindVertexBuffers` + `VkVertexInputBinding/AttributeDescription` |
-| Index buffer | `IASetIndexBuffer` | `vkCmdBindIndexBuffer` |
-| Small per-frame constants | root constants (`SetGraphicsRoot32BitConstants`) | push constants (`vkCmdPushConstants`) |
-| Constant buffer | CBV / `D3D12_CONSTANT_BUFFER_VIEW_DESC` | `UNIFORM_BUFFER` descriptor / `VkDescriptorBufferInfo` |
-| Texture access | SRV (`D3D12_SRV_DESC`) | `VkImageView` + `VkSampler` (`COMBINED_IMAGE_SAMPLER`) |
-| Read/write resource | UAV (`D3D12_UAV_DESC`) | storage buffer / storage image (`VkDescriptorType`) |
-| Color output | RTV (`ID3D12RenderTargetView`) | color attachment in `VkRenderPass` + `VkFramebuffer` |
-| Depth output | DSV (`ID3D12DepthStencilView`) | depth attachment in `VkRenderPass` + `VkFramebuffer` |
-| Layout / state transition | `ResourceBarrier` (`D3D12_RESOURCE_STATES`) | `VkImageMemoryBarrier` / render-pass `initialLayout`–`finalLayout` |
-| Clear | `ClearRenderTargetView`, `ClearDepthStencilView` | `VkClearValue` + attachment `loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR` |
-| CPU waits for GPU | fence (`ID3D12Fence`) | fence (`VkFence`) |
-| GPU waits for GPU / present | fence / queue ordering | semaphores (`VkSemaphore`) |
-| Debug / validation | debug layer (`D3D12GetDebugInterface`) | validation layers (`VK_LAYER_KHRONOS_validation`) |
-| Resolve MSAA | `ResolveSubresource` | `vkCmdResolveImage` or render-pass resolve attachment |
-| Query / timestamp | `ID3D12QueryHeap` + `ResolveQueryData` | `VkQueryPool` + `vkCmdWriteTimestamp` |
-| Texture object + upload | `CreateCommittedResource` + `CopyTextureRegion` from an upload heap | `VkImage` + staging `VkBuffer` + `vkCmdCopyBufferToImage` + layout barrier |
-| Sampler state | `D3D12_SAMPLER_DESC` in a sampler descriptor heap | `VkSamplerCreateInfo` (`VkSampler`) |
-| Per-instance input layout | `D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA` + `InstanceDataStepRate` | `VK_VERTEX_INPUT_RATE_INSTANCE` + `VkVertexInputBindingDescription` |
-| Offscreen colour target | RTV on a committed texture, then `ResourceBarrier` to `PIXEL_SHADER_RESOURCE` | second `VkFramebuffer` over a `VkImage`, `initialLayout`/`finalLayout` or an explicit `VkImageMemoryBarrier` |
-| Compute dispatch | `Dispatch(x, y, z)` | `vkCmdDispatch(x, y, z)` |
-| Compute read/write texture | UAV (`D3D12_UAV_DESC`) + `D3D12_RESOURCE_STATE_UNORDERED_ACCESS` | storage image (`VK_DESCRIPTOR_TYPE_STORAGE_IMAGE`) + `VK_IMAGE_LAYOUT_GENERAL` |
-| Compute barrier loop | `ResourceBarrier` UAV -> UAV, and `UNORDERED_ACCESS` <-> `PIXEL_SHADER_RESOURCE` | `vkCmdPipelineBarrier` (`COMPUTE_SHADER` -> `COMPUTE_SHADER`, then -> `FRAGMENT_SHADER`) + `VkImageMemoryBarrier` |
-| Blend state (batch 3) | PSO `D3D12_RENDER_TARGET_BLEND_DESC` (`SrcBlend` / `DestBlend` / `BlendOp`) | `VkPipelineColorBlendAttachmentState` |
-| MSAA sample count (batch 3) | `DXGI_SAMPLE_DESC` in the PSO plus a multisampled resource | `VkSampleCountFlagBits` plus a multisampled `VkImage` |
+| 适配器 / 设备 | `IDXGIAdapter4`、`ID3D12Device` | `VkPhysicalDevice`、`VkDevice` |
+| GPU 队列 | `ID3D12CommandQueue` | `VkQueue` |
+| 命令录制 | `ID3D12GraphicsCommandList` | `VkCommandBuffer` |
+| 可复用命令内存 | `ID3D12CommandAllocator` | `VkCommandPool` |
+| 资源绑定契约 | root signature（`ID3D12RootSignature`） | pipeline layout（`VkPipelineLayout`）+ descriptor set layout |
+| 管线状态 | `ID3D12PipelineState`（PSO） | `VkPipeline` |
+| 描述符存储 | 描述符堆（`ID3D12DescriptorHeap`） | descriptor pool + descriptor set（`VkDescriptorSet`） |
+| 顶点缓冲 | `IASetVertexBuffers` + `D3D12_INPUT_ELEMENT_DESC` | `vkCmdBindVertexBuffers` + `VkVertexInputBinding/AttributeDescription` |
+| 索引缓冲 | `IASetIndexBuffer` | `vkCmdBindIndexBuffer` |
+| 少量逐帧常量 | 根常量（`SetGraphicsRoot32BitConstants`） | push constants（`vkCmdPushConstants`） |
+| 常量缓冲 | CBV / `D3D12_CONSTANT_BUFFER_VIEW_DESC` | `UNIFORM_BUFFER` 描述符 / `VkDescriptorBufferInfo` |
+| 纹理访问 | SRV（`D3D12_SRV_DESC`） | `VkImageView` + `VkSampler`（`COMBINED_IMAGE_SAMPLER`） |
+| 读写资源 | UAV（`D3D12_UAV_DESC`） | storage buffer / storage image（`VkDescriptorType`） |
+| 颜色输出 | RTV（`ID3D12RenderTargetView`） | `VkRenderPass` + `VkFramebuffer` 中的颜色附件 |
+| 深度输出 | DSV（`ID3D12DepthStencilView`） | `VkRenderPass` + `VkFramebuffer` 中的深度附件 |
+| 布局 / 状态转换 | `ResourceBarrier`（`D3D12_RESOURCE_STATES`） | `VkImageMemoryBarrier` / render pass `initialLayout`–`finalLayout` |
+| 清屏 | `ClearRenderTargetView`、`ClearDepthStencilView` | `VkClearValue` + 附件 `loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR` |
+| CPU 等待 GPU | fence（`ID3D12Fence`） | fence（`VkFence`） |
+| GPU 等待 GPU / 呈现 | fence / 队列顺序 | semaphore（`VkSemaphore`） |
+| 调试 / 验证 | debug layer（`D3D12GetDebugInterface`） | validation layer（`VK_LAYER_KHRONOS_validation`） |
+| MSAA 解析 | `ResolveSubresource` | `vkCmdResolveImage` 或 render-pass 解析附件 |
+| 查询 / 时间戳 | `ID3D12QueryHeap` + `ResolveQueryData` | `VkQueryPool` + `vkCmdWriteTimestamp` |
+| 纹理对象 + 上传 | `CreateCommittedResource` + 从 upload 堆 `CopyTextureRegion` | `VkImage` + staging `VkBuffer` + `vkCmdCopyBufferToImage` + 布局 barrier |
+| 采样器状态 | sampler 描述符堆中的 `D3D12_SAMPLER_DESC` | `VkSamplerCreateInfo`（`VkSampler`） |
+| 逐实例输入布局 | `D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA` + `InstanceDataStepRate` | `VK_VERTEX_INPUT_RATE_INSTANCE` + `VkVertexInputBindingDescription` |
+| 离屏颜色目标 | 提交纹理上的 RTV，然后 `ResourceBarrier` 到 `PIXEL_SHADER_RESOURCE` | `VkImage` 上的第二个 `VkFramebuffer`，`initialLayout`/`finalLayout` 或显式 `VkImageMemoryBarrier` |
+| 计算分发 | `Dispatch(x, y, z)` | `vkCmdDispatch(x, y, z)` |
+| 计算读写纹理 | UAV（`D3D12_UAV_DESC`）+ `D3D12_RESOURCE_STATE_UNORDERED_ACCESS` | storage image（`VK_DESCRIPTOR_TYPE_STORAGE_IMAGE`）+ `VK_IMAGE_LAYOUT_GENERAL` |
+| 计算 barrier 循环 | `ResourceBarrier` UAV -> UAV，以及 `UNORDERED_ACCESS` <-> `PIXEL_SHADER_RESOURCE` | `vkCmdPipelineBarrier`（`COMPUTE_SHADER` -> `COMPUTE_SHADER`，再 -> `FRAGMENT_SHADER`）+ `VkImageMemoryBarrier` |
+| 混合状态（批次 3） | PSO `D3D12_RENDER_TARGET_BLEND_DESC`（`SrcBlend` / `DestBlend` / `BlendOp`） | `VkPipelineColorBlendAttachmentState` |
+| MSAA 采样数（批次 3） | PSO 中的 `DXGI_SAMPLE_DESC` 加多采样资源 | `VkSampleCountFlagBits` 加多采样 `VkImage` |
 
-## Status board
+## 状态板
 
-Status meanings: **done** = both backends implemented, reviewed and green in the gate;
-**in progress** = at least one backend is still missing; **planned** = not started.
+状态含义：**done** = 两个后端均已实现、通过复核且门禁全绿；**in progress** = 至少一个后端仍缺失；**planned** = 尚未开始。
 
-| Demo | Docs page | D3D12 target | Vulkan target | Status |
+| Demo | 文档页 | D3D12 目标 | Vulkan 目标 | 状态 |
 | --- | --- | --- | --- | --- |
 | `min_triangle` | [graphics-pipeline-notes.md](graphics-pipeline-notes.md) | `d3d12_min_triangle` | `vulkan_min_triangle` | done |
 | `resource_binding` | [graphics-pipeline-notes.md](graphics-pipeline-notes.md) | `d3d12_resource_binding` | `vulkan_resource_binding` | done |
@@ -127,31 +114,19 @@ Status meanings: **done** = both backends implemented, reviewed and green in the
 | `texture_sampling` | [texture_sampling.md](texture_sampling.md) | `d3d12_texture_sampling` | `vulkan_texture_sampling` | done |
 | `instancing` | [instancing.md](instancing.md) | `d3d12_instancing` | `vulkan_instancing` | done |
 | `render_to_texture` | [render_to_texture.md](render_to_texture.md) | `d3d12_render_to_texture` | `vulkan_render_to_texture` | done |
-| `compute_shader` | [compute_shader.md](compute_shader.md) | `d3d12_compute_shader` | `vulkan_compute_shader` | done (Vulkan side landed after the D3D12 one; both green in the gate) |
+| `compute_shader` | [compute_shader.md](compute_shader.md) | `d3d12_compute_shader` | `vulkan_compute_shader` | done（Vulkan 侧在 D3D12 之后落地；两侧均通过门禁） |
 | `blending_msaa` | [blending_msaa.md](blending_msaa.md) | `d3d12_blending_msaa` | `vulkan_blending_msaa` | done |
-| `resize_swapchain_rebuild` | [resize_swapchain_rebuild.md](resize_swapchain_rebuild.md) | `d3d12_resize_swapchain_rebuild` | `vulkan_resize_swapchain_rebuild` | in progress (D3D12 done; Vulkan in progress — placeholder target, contract published; Vulkan section of the doc marked pending re-verification) |
-| `compute_buffer_readback` | [compute_buffer_readback.md](compute_buffer_readback.md) | `d3d12_compute_buffer_readback` | `vulkan_compute_buffer_readback` | in progress (D3D12 done; Vulkan placeholder target, verification pending) |
-| `shadow_map` (optional) | page not written yet | `d3d12_shadow_map` | `vulkan_shadow_map` | planned |
-| `gpu_timing` (optional) | page not written yet | `d3d12_gpu_timing` | `vulkan_gpu_timing` | planned |
+| `resize_swapchain_rebuild` | [resize_swapchain_rebuild.md](resize_swapchain_rebuild.md) | `d3d12_resize_swapchain_rebuild` | `vulkan_resize_swapchain_rebuild` | in progress（D3D12 已完成；Vulkan 进行中 —— 占位目标，契约已发布；文档 Vulkan 节标明待复核） |
+| `compute_buffer_readback` | [compute_buffer_readback.md](compute_buffer_readback.md) | `d3d12_compute_buffer_readback` | `vulkan_compute_buffer_readback` | in progress（D3D12 已完成；Vulkan 为占位目标，验证待完成） |
+| `shadow_map`（可选） | 页面尚未编写 | `d3d12_shadow_map` | `vulkan_shadow_map` | planned |
+| `gpu_timing`（可选） | 页面尚未编写 | `d3d12_gpu_timing` | `vulkan_gpu_timing` | planned |
 
-Only demos marked **done** have a page under `docs/`; `min_triangle` and `resource_binding`
-predate the one-page-per-demo convention and are covered by
-[graphics-pipeline-notes.md](graphics-pipeline-notes.md) instead. The current gate numbers
-for every row are in [verification.md](verification.md).
+只有标记为 **done** 的 demo 在 `docs/` 下有自己的页面；`min_triangle` 和 `resource_binding` 早于「每 demo 一页」的约定，因此由 [graphics-pipeline-notes.md](graphics-pipeline-notes.md) 覆盖。每行的当前门禁数字见 [verification.md](verification.md)。
 
-## Conventions every demo follows
+## 所有 demo 遵循的约定
 
-- **Two branches, one content.** `master` is the English main branch (updated first); `zh` is the
-  Chinese secondary branch and follows `master`. The two branches may differ only in comments, docs
-  and log strings — never in code or behaviour.
-- **Same HLSL, same command line.** One `shaders/<demo>.hlsl` compiled twice by `dxc`; every executable
-  supports `--frames N` and uses the window size, frames in flight and clear color from
-  `common/CommonConfig.h`.
-- **Scaffolding is shared, the API stays visible.** `common/DemoRunner.h` runs the window/loop/
-  command-line boilerplate (`RunDemo<Context, Demo>`); a demo only implements `Init`, `DrawFrame` and
-  `Shutdown`, and calls the native D3D12 / Vulkan API directly — no wrapper is hidden on top.
-- **Comments explain why.** Each non-obvious step says what would go wrong without it and which
-  D3D12 ↔ Vulkan piece it corresponds to.
-- **Verification is repeatable.** `scripts/verify.ps1` builds and runs every demo with `--frames 120`,
-  and `docs/verification.md` holds the results table; pixel comparisons use the shared screenshot
-  readback from `CaptureBackBuffer`.
+- **两个分支，一份内容。** `master` 是英文主线（先更新）；`zh` 是中文副线，跟随 `master`。两个分支只允许在注释、文档和日志文本上不同——代码和行为绝不能不同。
+- **同一份 HLSL，同一套命令行。** 每个 `shaders/<demo>.hlsl` 被 `dxc` 编译两次；每个可执行文件支持 `--frames N`，并使用 `common/CommonConfig.h` 中的窗口尺寸、帧在途数和清屏色。
+- **骨架共享，API 保持可见。** `common/DemoRunner.h` 处理窗口/循环/命令行样板（`RunDemo<Context, Demo>`）；demo 只实现 `Init`、`DrawFrame`、`Shutdown`，直接调用原生 D3D12 / Vulkan API——不在上面隐藏封装层。
+- **注释解释「为什么」。** 每个不直观的步骤都说明省略它会导致什么问题，以及它对应 D3D12 ↔ Vulkan 的哪一部分。
+- **验证可重复。** `scripts/verify.ps1` 用 `--frames 120` 构建并运行所有 demo，`docs/verification.md` 保存结果表；像素比较使用 `CaptureBackBuffer` 的共享截图回读。

@@ -1,21 +1,21 @@
 // ---------------------------------------------------------------------------
-// depth_test.hlsl — shared by both D3D12 and Vulkan (compiled once into DXIL and SPIR-V).
+// depth_test.hlsl —— D3D12 与 Vulkan 共用（一次编译为 DXIL，一次编译为 SPIR-V）。
 //
-// This example adds the three things needed to draw a rotating 3D cube instead of a flat triangle:
-//   1. A vertex buffer + index buffer (8 vertices, 36 uint16 indices) instead of SV_VertexID.
-//   2. An MVP matrix (model * view * projection) so the cube is projected into clip space.
-//   3. A D32_FLOAT depth buffer so the GPU keeps the nearest fragment per pixel (depth test + write).
+// 本示例增加了绘制旋转 3D 立方体（而非平面三角形）所需的三样东西：
+//   1. 顶点缓冲 + 索引缓冲（8 个顶点、36 个 uint16 索引），不再用 SV_VertexID。
+//   2. MVP 矩阵（model * view * projection），把立方体投影到裁剪空间。
+//   3. D32_FLOAT 深度缓冲，使 GPU 每像素保留最近片元（深度测试 + 写入）。
 //
-// Constants:
-//   b0 "Transform" holds { float4x4 mvp } (64 bytes).
-//     D3D12 : root constants (SetGraphicsRoot32BitConstants, 16 DWORDs; no CBV descriptor needed)
-//     Vulkan: push constant block (vkCmdPushConstants, 64 bytes; SPIRV_PUSH_CONSTANTS adds the attribute)
-//   SPIRV_PUSH_CONSTANTS is defined only for the SPIR-V pass, exactly like resource_binding.hlsl,
-//   because [[vk::push_constant]] is a Vulkan-only attribute the DXIL compiler does not understand.
+// 常量：
+//   b0 "Transform" 保存 { float4x4 mvp }（64 字节）。
+//     D3D12 : 根常量（SetGraphicsRoot32BitConstants，16 个 DWORD；不需要 CBV 描述符）
+//     Vulkan: push constant 块（vkCmdPushConstants，64 字节；SPIRV_PUSH_CONSTANTS 添加属性）
+//   SPIRV_PUSH_CONSTANTS 只为 SPIR-V 编译定义，与 resource_binding.hlsl 一致，
+//   因为 [[vk::push_constant]] 是 Vulkan 专用属性，DXIL 编译器不认识。
 //
-// Matrix convention: the CPU (CommonMath.h) stores float4x4 row-major and uploads the same 64 bytes
-// to both backends. HLSL's default column-major layout reads them transposed, so multiplying the row
-// vector on the left — mul(float4(pos, 1), mvp) — equals the CPU's column-vector M * v.
+// 矩阵约定：CPU（CommonMath.h）按行主序存储 float4x4，并把同样的 64 字节上传给两个后端。
+// HLSL 默认列主序布局会转置读取，因此左乘行向量 —— mul(float4(pos, 1), mvp) ——
+// 等价于 CPU 的列向量 M * v。
 // ---------------------------------------------------------------------------
 
 struct VSInput {
@@ -41,13 +41,13 @@ ConstantBuffer<TransformData> Transform : register(b0);
 
 VSOutput VSMain(VSInput input) {
     VSOutput output;
-    // Row-vector multiply: see the matrix convention note at the top of this file.
+    // 行向量相乘：见文件顶部的矩阵约定说明。
     output.position = mul(float4(input.position, 1.0f), Transform.mvp);
     output.color = input.color;
     return output;
 }
 
 float4 PSMain(VSOutput input) : SV_Target {
-    // No lighting or texturing yet: the per-vertex RGB color simply passes through.
+    // 暂不支持光照或纹理：逐顶点 RGB 颜色直接透传。
     return float4(input.color, 1.0f);
 }

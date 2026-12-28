@@ -5,180 +5,142 @@
 > - **代码**：注释用中文；标识符、API 名、宏、结构体名、日志文本与命令行参数一律保留英文，避免照抄 API 名出错。
 > - **文档**：`docs/*.md` 正文用中文，但 API 名、宏、结构体名、函数名和文件名保留英文原样。
 > - **命令与产物路径**：与 `master` 完全一致（例如 `build.bat clean`、`out/debug/bin/...`、`out/<tag>/debug/...`、`scripts/verify.ps1`），不设 zh 专属目录。
-> - **基线同步**：本分支先整体对齐 `master` 的公共骨架、CMake、`build.bat`、`scripts` 与 docs 基线以保证可独立构建；逐 demo 的中文注释与中文文档正文随后补齐。除语言与本节说明外，代码行为、命令和路径均与 `master` 保持一致。
+> - **基线同步**：本分支整体对齐 `master` 的公共骨架、CMake、`build.bat`、`scripts` 与 docs 基线；逐 demo 的中文注释与中文文档正文正在按批次补齐。除语言与本节说明外，代码行为、命令和路径均与 `master` 保持一致。
 
-A minimal, runnable side-by-side study of **Direct3D 12** and **Vulkan**: one shader, one picture.
-Every topic is a pair of demos — `d3d12_<demo>` and `vulkan_<demo>` — that do the same thing from the
-same HLSL and the same command line, so the two APIs can be read line for line. The set currently
-covers the minimal triangle, resource binding, depth testing, texture sampling, instancing,
-render-to-texture, a compute-shader pass, blending with MSAA, swap-chain resizing, and compute-buffer
-readback validation.
+一套最小可运行、可对照阅读的 **Direct3D 12** 与 **Vulkan** 学习示例：同一种着色器，同一幅画面。
+每个主题是一对 demo —— `d3d12_<demo>` 和 `vulkan_<demo>`——使用同一份 HLSL 和同一套命令行参数完成同样的事，因此可以逐行对照阅读两个 API。当前覆盖：最小三角形、资源绑定、深度测试、纹理采样、实例化、离屏渲染到纹理、计算着色器、混合与 MSAA、交换链缩放重建，以及计算缓冲回读数值校验。
 
-## Contents
+## 目录
 
-Every demo below ships as a **pair** of executables — `d3d12_<demo>.exe` and `vulkan_<demo>.exe` —
-built from the same HLSL shader and driven by the same command line. The order matches the reading
-order in [docs/learning-path.md](docs/learning-path.md); that page also says which demos are still
-in progress.
+下面每个 demo 都以**一对**可执行文件发布 —— `d3d12_<demo>.exe` 和 `vulkan_<demo>.exe`——由同一份 HLSL 构建，并接受同一套命令行参数。顺序与 [docs/learning-path.md](docs/learning-path.md) 的阅读顺序一致；该页还会标明哪些 demo 仍在推进中。
 
-| Directory | Docs page | Description |
+| 目录 | 文档页 | 说明 |
 | --- | --- | --- |
-| `source/common/` | [graphics-pipeline-notes.md](docs/graphics-pipeline-notes.md) | Platform-independent shared code (GLFW window, logging, HRESULT assertions, shader loading, command-line parsing, `DemoRunner.h` main loop, `CommonMath.h`/`Vertex.h`, `--screenshot`/`--self-test`/`--freeze-time`) + shared constants |
-| `source/common/d3d12/` | [graphics-pipeline-notes.md](docs/graphics-pipeline-notes.md) | D3D12 foundation: debug layer, device, command queue, swap chain, RTVs, frame slots and synchronization |
-| `source/common/vulkan/` | [graphics-pipeline-notes.md](docs/graphics-pipeline-notes.md) | Vulkan foundation: instance, validation layers, surface, device, swap chain, render pass, command buffers, synchronization |
-| `source/min_triangle/` | [graphics-pipeline-notes.md](docs/graphics-pipeline-notes.md) | Minimal triangle: `TriangleDemo.h` + a thin `main.cpp` each under `d3d12/` and `vulkan/` (root signature/pipeline layout -> PSO -> draw; the shared loop is in `common/DemoRunner.h`) — **D3D12 + Vulkan** |
-| `source/resource_binding/` | [graphics-pipeline-notes.md](docs/graphics-pipeline-notes.md) | Resource binding: vertex buffer + per-frame constants + descriptor table/descriptor set; `ResourceBindingDemo.h` owns the pipeline, `main.cpp` is a thin entry point, `ShaderBinding.*` owns the resources — **D3D12 + Vulkan** |
-| `source/depth_test/` | [depth_test.md](docs/depth_test.md) | Depth test: rotating 3D cube with a D32_FLOAT depth buffer, back-face culling and MVP constants — **D3D12 + Vulkan** |
-| `source/texture_sampling/` | [texture_sampling.md](docs/texture_sampling.md) | Texture sampling: rotating textured cube with a procedural 64x64 RGBA8 texture, staging upload, SRV/image view and a LINEAR+WRAP sampler — **D3D12 + Vulkan** |
-| `source/instancing/` | [instancing.md](docs/instancing.md) | Instancing: 5x5x5 grid of 125 cubes in ONE `DrawIndexedInstanced(36, 125)` / `vkCmdDrawIndexed(36, 125)` call; per-instance float4x4 model + colour in an 80-byte-step instance buffer bound as input slot 1, with one shared RotateY matrix per frame — **D3D12 + Vulkan** |
-| `source/render_to_texture/` | [render_to_texture.md](docs/render_to_texture.md) | Render-to-texture: pass 1 draws the cube into an offscreen RGBA8_UNORM texture with its own D32_FLOAT depth, pass 2 presents it with a `SV_VertexID` fullscreen triangle sampling the offscreen SRV (render-target -> shader-resource -> render-target barriers / `initialLayout`-`finalLayout`) — **D3D12 + Vulkan** |
-| `source/compute_shader/` | [compute_shader.md](docs/compute_shader.md) | Compute shader: `compute_plasma.hlsl` (`[numthreads(8,8,1)]`, `Dispatch` / `vkCmdDispatch` 160x90x1) fills an RGBA8_UNORM UAV/storage-image with animated plasma + coordinate rulers, then the unmodified `render_to_texture_present.hlsl` samples it as an SRV (UAV -> shader-resource -> UAV barriers) — **D3D12 + Vulkan** |
-| `source/compute_buffer_readback/` | [compute_buffer_readback.md](docs/compute_buffer_readback.md) | Compute buffer readback: deterministic 1024 x float4 input in an UPLOAD StructuredBuffer -> compute shader (`compute_readback.hlsl`, `[numthreads(64,1,1)]`, 8 elements/thread, `Dispatch(2,1,1)`, `out = in * 2 + float4(1,2,3,4)`) -> DEFAULT UAV StructuredBuffer -> UAV barrier + `CopyBufferRegion` to READBACK heap -> fence wait -> Map/Unmap -> CPU compares all 1024 elements against `common::ComputeReadbackExpected()` with tolerance 0; `--expect-failure` drops +1 on the last element's X and must exit non-zero (negative control); present pass draws the output buffer as 32x32 colour blocks — **D3D12 done, Vulkan still a placeholder** |
-| `source/blending_msaa/` | [blending_msaa.md](docs/blending_msaa.md) | Blending + MSAA: opaque rotating cube (blend OFF, depth write ALL) then 5 semi-transparent view-aligned quads drawn far->near (SRC_ALPHA/INV_SRC_ALPHA + ADD, depth write ZERO, shared `blending_msaa.hlsl`), all rendered into 4x MSAA RGBA8_UNORM + D32_FLOAT targets and resolved to the single-sampled back buffer (ResolveSubresource with explicit barriers; Vulkan: `vkCmdResolveImage` after a multisampled render pass) — **D3D12 + Vulkan** |
-| `source/resize_swapchain_rebuild/` | [resize_swapchain_rebuild.md](docs/resize_swapchain_rebuild.md) | Swap-chain resize: resizable window (`WM_ENTERSIZEMOVE` defers, `WM_SIZE` remembers, `WM_EXITSIZEMOVE` commits once; minimized 0x0 skipped); `Resize()` waits for the GPU, releases RTVs + back buffers, calls `ResizeBuffers(0, w, h, DXGI_FORMAT_UNKNOWN, 0)`, rebuilds RTVs and the D32_FLOAT depth/DSV, then updates viewport/scissor/projection; PSO, root signature and shaders are reused from `depth_test.hlsl` unchanged. `--resize-test` scripts 1280x720 -> 960x540 -> 1600x900 -> 1280x720 (10 frames each) with per-size back-buffer capture/self-test; `--resize-out-dir <dir>` saves one PPM per size — **D3D12 done; Vulkan in progress (placeholder target, contract published)** |
-| `shaders/` | each demo page | HLSL sources built with `dxc` twice: `triangle.hlsl`, `resource_binding.hlsl`, `depth_test.hlsl`, `texture_sampling.hlsl`, `instancing.hlsl`, `render_to_texture_scene.hlsl` + `render_to_texture_present.hlsl`, `compute_plasma.hlsl`, `blending_msaa.hlsl`, `compute_readback.hlsl` + `compute_readback_present.hlsl` (DXIL for D3D12, SPIR-V for Vulkan); `resize_swapchain_rebuild` reuses `depth_test.hlsl` |
-| `ThirdParty/` | — | Local third-party libraries (prebuilt GLFW binaries + volk sources), each with its own LICENSE |
-| `VERSION` | — | Version number computed by `vcalc` from git history, read at CMake configure time |
-| `docs/` | [verification.md](docs/verification.md) | Design notes, how the two APIs map to each other, per-demo pages, and the regression/pixel-gate results |
+| `source/common/` | [graphics-pipeline-notes.md](docs/graphics-pipeline-notes.md) | 平台无关的共享代码（GLFW 窗口、日志、HRESULT 断言、着色器加载、命令行解析、`DemoRunner.h` 主循环、`CommonMath.h`/`Vertex.h`、`--screenshot`/`--self-test`/`--freeze-time`）+ 共享常量 |
+| `source/common/d3d12/` | [graphics-pipeline-notes.md](docs/graphics-pipeline-notes.md) | D3D12 基础设施：debug layer、device、命令队列、swap chain、RTV、帧槽与同步 |
+| `source/common/vulkan/` | [graphics-pipeline-notes.md](docs/graphics-pipeline-notes.md) | Vulkan 基础设施：instance、validation layer、surface、device、swap chain、render pass、命令缓冲、同步 |
+| `source/min_triangle/` | [graphics-pipeline-notes.md](docs/graphics-pipeline-notes.md) | 最小三角形：`d3d12/` 和 `vulkan/` 下各有一个 `TriangleDemo.h` + 薄 `main.cpp`（根签名/管线布局 -> PSO -> 绘制；共享循环位于 `common/DemoRunner.h`）—— **D3D12 + Vulkan** |
+| `source/resource_binding/` | [graphics-pipeline-notes.md](docs/graphics-pipeline-notes.md) | 资源绑定：顶点缓冲 + 逐帧常量 + 描述符表/描述符集；`ResourceBindingDemo.h` 负责管线，`main.cpp` 是薄入口，`ShaderBinding.*` 负责资源 —— **D3D12 + Vulkan** |
+| `source/depth_test/` | [depth_test.md](docs/depth_test.md) | 深度测试：带 `D32_FLOAT` 深度缓冲、背面剔除和 MVP 常量的旋转 3D 立方体 —— **D3D12 + Vulkan** |
+| `source/texture_sampling/` | [texture_sampling.md](docs/texture_sampling.md) | 纹理采样：程序生成的 64x64 RGBA8 纹理 + staging 上传 + SRV/图像视图 + `LINEAR`+`WRAP` 采样器，贴图旋转立方体 —— **D3D12 + Vulkan** |
+| `source/instancing/` | [instancing.md](docs/instancing.md) | 实例化：5x5x5 共 125 个立方体，通过一次 `DrawIndexedInstanced(36, 125)` / `vkCmdDrawIndexed(36, 125)` 调用绘制；逐实例 float4x4 模型矩阵 + 颜色放在 80 字节步长的 instance buffer（输入槽 1），每帧共享一个 RotateY 矩阵 —— **D3D12 + Vulkan** |
+| `source/render_to_texture/` | [render_to_texture.md](docs/render_to_texture.md) | 渲染到纹理：pass 1 把立方体画进带独立 D32_FLOAT 深度的离屏 RGBA8_UNORM 纹理，pass 2 用 `SV_VertexID` 全屏三角形采样该离屏 SRV 呈现（render-target -> shader-resource -> render-target barrier / `initialLayout`-`finalLayout`）—— **D3D12 + Vulkan** |
+| `source/compute_shader/` | [compute_shader.md](docs/compute_shader.md) | 计算着色器：`compute_plasma.hlsl`（`[numthreads(8,8,1)]`、`Dispatch` / `vkCmdDispatch` 160x90x1）把动态等离子 + 坐标刻度写入 RGBA8_UNORM UAV/storage image，再由未修改的 `render_to_texture_present.hlsl` 作为 SRV 采样呈现（UAV -> shader-resource -> UAV barrier）—— **D3D12 + Vulkan** |
+| `source/compute_buffer_readback/` | [compute_buffer_readback.md](docs/compute_buffer_readback.md) | 计算缓冲回读：确定性的 1024 x float4 输入放在 UPLOAD StructuredBuffer -> 计算着色器（`compute_readback.hlsl`，`[numthreads(64,1,1)]`，每线程 8 个元素，`Dispatch(2,1,1)`，`out = in * 2 + float4(1,2,3,4)`）-> DEFAULT UAV StructuredBuffer -> UAV barrier + `CopyBufferRegion` 拷贝到 READBACK 堆 -> fence 等待 -> Map/Unmap -> CPU 以容差 0 逐元素比较 `common::ComputeReadbackExpected()`；`--expect-failure` 让最后一个元素的 X 少加 1，必须返回非零退出码（反向对照）；呈现 pass 把输出缓冲画成 32x32 色块 —— **D3D12 已完成，Vulkan 仍为占位** |
+| `source/blending_msaa/` | [blending_msaa.md](docs/blending_msaa.md) | 混合 + MSAA：不透明旋转立方体（关闭 blend，深度写入 ALL），再按由远到近绘制 5 个半透明朝向视口的四边形（`SRC_ALPHA`/`INV_SRC_ALPHA` + `ADD`，深度写入 ZERO，共用 `blending_msaa.hlsl`），全部渲染到 4x MSAA RGBA8_UNORM + D32_FLOAT 目标并解析到单采样后备缓冲（D3D12：`ResolveSubresource` 加显式 barrier；Vulkan：多采样 render pass 后 `vkCmdResolveImage`）—— **D3D12 + Vulkan** |
+| `source/resize_swapchain_rebuild/` | [resize_swapchain_rebuild.md](docs/resize_swapchain_rebuild.md) | 交换链缩放重建：可缩放窗口（`WM_ENTERSIZEMOVE` 延迟、`WM_SIZE` 记录、`WM_EXITSIZEMOVE` 一次提交；最小化 0x0 跳过）；`Resize()` 等待 GPU、释放 RTV + 后备缓冲、调用 `ResizeBuffers(0, w, h, DXGI_FORMAT_UNKNOWN, 0)`、重建 RTV 与 D32_FLOAT 深度/DSV，并更新 viewport/scissor/投影；PSO、根签名和着色器复用未修改的 `depth_test.hlsl`。`--resize-test` 脚本化执行 1280x720 -> 960x540 -> 1600x900 -> 1280x720（每个尺寸 10 帧），逐尺寸捕获后备缓冲/自检；`--resize-out-dir <dir>` 每个尺寸保存一张 PPM —— **D3D12 已完成；Vulkan 进行中（占位目标，契约已发布）** |
+| `shaders/` | 各 demo 页面 | 由 `dxc` 编译两次的 HLSL 源：`triangle.hlsl`、`resource_binding.hlsl`、`depth_test.hlsl`、`texture_sampling.hlsl`、`instancing.hlsl`、`render_to_texture_scene.hlsl` + `render_to_texture_present.hlsl`、`compute_plasma.hlsl`、`blending_msaa.hlsl`、`compute_readback.hlsl` + `compute_readback_present.hlsl`（D3D12 用 DXIL，Vulkan 用 SPIR-V）；`resize_swapchain_rebuild` 复用 `depth_test.hlsl` |
+| `ThirdParty/` | — | 本地第三方库（预编译 GLFW 二进制 + volk 源码），各自带有 LICENSE |
+| `VERSION` | — | 由 `vcalc` 根据 git 历史计算的版本号，在 CMake 配置时读取 |
+| `docs/` | [verification.md](docs/verification.md) | 设计笔记、两个 API 的对应关系、逐 demo 页面，以及回归/像素门禁结果 |
 
-For more details see [docs/graphics-pipeline-notes.md](docs/graphics-pipeline-notes.md);
-for third-party components and licenses see [ThirdPartyNotices.md](ThirdPartyNotices.md).
+更多细节见 [docs/graphics-pipeline-notes.md](docs/graphics-pipeline-notes.md)；第三方组件与许可证见 [ThirdPartyNotices.md](ThirdPartyNotices.md)。
 
-## Requirements
+## 环境要求
 
 - Windows 10/11 x64
-- Visual Studio 2026 (with MSVC v145 and the Windows SDK)
-- Vulkan SDK 1.4.x with the `VULKAN_SDK` environment variable set (the build uses its `dxc.exe`)
+- Visual Studio 2026（含 MSVC v145 和 Windows SDK）
+- Vulkan SDK 1.4.x，并设置 `VULKAN_SDK` 环境变量（构建使用其中的 `dxc.exe`）
 - CMake 3.25+
-- Ninja (ships with the VS installation; `build.bat` locates it automatically)
-- A GPU driver supporting D3D12 and Vulkan 1.1+
+- Ninja（随 VS 安装；`build.bat` 会自动定位）
+- 支持 D3D12 和 Vulkan 1.1+ 的 GPU 驱动
 
-The third-party libraries (GLFW, volk) are already in `ThirdParty/`, so configuring and building
-**never needs network access**:
+第三方库（GLFW、volk）已放在 `ThirdParty/` 中，因此配置和构建**完全不需要网络**：
 
-| Component | Form | Path |
+| 组件 | 形式 | 路径 |
 | --- | --- | --- |
-| GLFW 3.5.1 | Official prebuilt binaries (`glfw3.dll` + `glfw3dll.lib` + headers) | `ThirdParty/GLFW/` |
-| volk 1.4.363 | Sources (`volk.c` / `volk.h`), built as a static library of this project | `ThirdParty/volk/` |
+| GLFW 3.5.1 | 官方预编译二进制（`glfw3.dll` + `glfw3dll.lib` + 头文件） | `ThirdParty/GLFW/` |
+| volk 1.4.363 | 源码（`volk.c` / `volk.h`），作为本项目的静态库构建 | `ThirdParty/volk/` |
 
-`glfw3.dll` is copied next to the executables after every build, so you can double-click them to run.
+每次构建后 `glfw3.dll` 会被复制到可执行文件旁边，因此可以直接双击运行。
 
-## Building
+## 构建
 
-The easiest way is `build.bat` in the repository root (locates VS, calls vcvars64, builds Debug by default):
+最简单的方式是使用仓库根目录的 `build.bat`（自动定位 VS、调用 vcvars64，默认构建 Debug）：
 
 ```powershell
 .\build.bat                    # Debug
 .\build.bat release            # Release
-.\build.bat clean              # wipe out/debug and rebuild from scratch (Debug by default)
+.\build.bat clean              # 删除 out/debug 并从零重建（默认 Debug）
 .\build.bat clean release
-.\build.bat clean orion        # isolated tree: out/orion/debug
+.\build.bat clean orion        # 隔离构建树：out/orion/debug
 .\build.bat release orion      # out/orion/release
 ```
 
-`clean` removes only the configuration being built, never all of `out/`. The optional tag gives each
-person/build job its own tree (see Outputs below), which is what makes parallel builds safe.
+`clean` 只删除当前正在构建的配置，不会清空整个 `out/`。可选的 tag 为每个人/构建任务提供独立构建树（见下方「产物」），从而支持安全并行构建。
 
-Equivalent manual commands (run from an **x64 Developer Command Prompt**, or use `build.bat`):
+等价的手动命令（在 **x64 Developer Command Prompt** 中运行，或直接使用 `build.bat`）：
 
 ```powershell
-cmake --preset debug           # configure Debug; output goes to out/debug/
+cmake --preset debug           # 配置 Debug；输出到 out/debug/
 cmake --build --preset debug
 
-cmake --preset release         # configure Release; output goes to out/release/
+cmake --preset release         # 配置 Release；输出到 out/release/
 cmake --build --preset release
 ```
 
-The generator is **Ninja** (not MSBuild). That is how `compile_commands.json` can be exported,
-and each source file has only one Debug entry, so the language server never picks up Release
-compile options. Debug and Release are two separate directories and never overwrite each other's
-cache. All build output stays under `out/`, keeping the repository root clean.
+生成器是 **Ninja**（不是 MSBuild）。这样可以导出 `compile_commands.json`，而且每个源文件只有一个 Debug 条目，语言服务器不会误用 Release 编译选项。Debug 和 Release 是两个独立目录，不会互相覆盖缓存。所有构建输出都在 `out/` 下，仓库根目录保持干净。
 
-Outputs:
+产物：
 
 ```
 out/debug/bin/d3d12_<demo>.exe                 # Debug
 out/debug/bin/vulkan_<demo>.exe
-out/release/bin/...                            # same names for Release
-out/<tag>/debug/bin/...                        # tagged build, see below
+out/release/bin/...                            # Release 同名文件
+out/<tag>/debug/bin/...                        # 带 tag 的构建，见下文
 ```
 
-`<demo>` is every demo in the Contents table — 20 executables today (10 pairs). A tagged build keeps
-its own tree (`build.bat clean orion` -> `out/orion/debug`), so two people can build at the same time
-without deleting each other's binaries; `pwsh scripts/verify.ps1 -BuildTag orion` uses the same tree.
-The default `out/debug` is unchanged.
+`<demo>` 是「目录」表中的每个 demo —— 当前共 20 个可执行文件（10 对）。带 tag 的构建保留独立构建树（`build.bat clean orion` -> `out/orion/debug`），因此两个人可以同时构建而不会删除对方的二进制文件；`pwsh scripts/verify.ps1 -BuildTag orion` 使用同一构建树。默认的 `out/debug` 保持不变。
 
-## Running
+## 运行
 
 ```powershell
 .\out\debug\bin\d3d12_min_triangle.exe
 .\out\debug\bin\vulkan_min_triangle.exe
 
-.\out\debug\bin\d3d12_depth_test.exe                 # depth test, D3D12
-.\out\debug\bin\vulkan_depth_test.exe                # depth test, Vulkan
-.\out\debug\bin\d3d12_compute_shader.exe             # compute pass, D3D12
-.\out\debug\bin\vulkan_compute_shader.exe            # compute pass, Vulkan
+.\out\debug\bin\d3d12_depth_test.exe                 # 深度测试，D3D12
+.\out\debug\bin\vulkan_depth_test.exe                # 深度测试，Vulkan
+.\out\debug\bin\d3d12_compute_shader.exe             # 计算 pass，D3D12
+.\out\debug\bin\vulkan_compute_shader.exe            # 计算 pass，Vulkan
 
-.\out\debug\bin\vulkan_min_triangle.exe --frames 120   # exits automatically after 120 frames, handy for scripted verification
+.\out\debug\bin\vulkan_min_triangle.exe --frames 120   # 渲染 120 帧后自动退出，适合脚本验证
 ```
 
-Every executable accepts `--frames N`; `--screenshot <file.ppm>` writes the last frame,
-`--self-test` fails when the frame is just the clear colour, and `--freeze-time <s>` pins the
-animation to a fixed phase so two backends can be compared pixel by pixel.
+所有可执行文件都支持 `--frames N`；`--screenshot <file.ppm>` 写出最后一帧，`--self-test` 在画面只有清屏色时失败，`--freeze-time <s>` 把动画固定在某个相位，便于逐像素比较两个后端。
 
-Press ESC or close the window to exit.
+按 ESC 或关闭窗口退出。
 
-## Version number
+## 版本号
 
-The version is not written by hand; `vcalc` derives it from git history: the oldest commit is
-`0.0.0.0`, and every later commit bumps one digit according to its own change type
-(`breaking` / `api` / `fix` / `chore`). The answers live in `.git/vcalc/`; only the `VERSION`
-file is committed.
+版本号不是手写的；`vcalc` 从 git 历史推导：最早的提交为 `0.0.0.0`，之后的每次提交按自身变更类型（`breaking` / `api` / `fix` / `chore`）递增一位。答案保存在 `.git/vcalc/` 中；版本库只提交 `VERSION` 文件。
 
 ```powershell
-vcalc list        # show the version computed for every commit (asks for each change type the first time)
-vcalc write       # write the latest version into ./VERSION
+vcalc list        # 显示每个提交计算出的版本号（首次会询问各提交的变更类型）
+vcalc write       # 把最新版本写入 ./VERSION
 ```
 
-`CMakeLists.txt` reads `VERSION` and passes it to `project()`, printing `-- Project version: x.y.z.w`
-at configure time.
+`CMakeLists.txt` 读取 `VERSION` 并传给 `project()`，配置时打印 `-- Project version: x.y.z.w`。
 
-## Language server (clice / clangd)
+## 语言服务器（clice / clangd）
 
-`CMAKE_EXPORT_COMPILE_COMMANDS=ON` produces `out/debug/compile_commands.json`. Because the build
-tree is not in the `build/` location clangd looks in by default, the Debug build also **copies one
-copy to the repository root**, so the editor finds it as soon as you open the project, with no
-path configuration needed:
+`CMAKE_EXPORT_COMPILE_COMMANDS=ON` 会生成 `out/debug/compile_commands.json`。由于构建树不在 clangd 默认查找的 `build/` 位置，Debug 构建还会**在仓库根目录复制一份**，因此打开项目后编辑器立刻就能找到，无需配置路径：
 
 ```
 E:\git_project\LearningGraphicsAPIs\compile_commands.json
 ```
 
-You can also point at the original in the build directory:
-`E:\git_project\LearningGraphicsAPIs\out\debug\compile_commands.json`.
-Release builds never overwrite the copy at the root (it is only produced by Debug), so `_DEBUG`
-blocks do not turn gray in the editor.
+也可以指向构建目录中的原始文件：`E:\git_project\LearningGraphicsAPIs\out\debug\compile_commands.json`。Release 构建不会覆盖根目录副本（它只由 Debug 生成），因此编辑器中的 `_DEBUG` 块不会变灰。
 
-To step through the code in VS, open the repository root with "Open Folder" (VS reads
-`CMakePresets.json`); no `.sln` is needed.
+若要在 VS 中单步调试，用「打开文件夹」打开仓库根目录即可（VS 会读取 `CMakePresets.json`）；不需要 `.sln`。
 
-## Notes
+## 注意事项
 
-- The repository **does not keep any VS project files** (`.sln` / `.vcxproj` are generated
-  artifacts and are already excluded in `.gitignore`). To change the configuration, edit
-  `CMakeLists.txt`.
-- GLFW is used as a DLL: `glfw3.dll` must sit next to the executable (CMake copies it automatically).
-  The official binaries come in only one CRT flavor (`/MD`); linking the static library from a
-  Debug configuration triggers `LNK4098`, hence the DLL.
-- The window is fixed at 1280x720 and not resizable for every demo except
-  `resize_swapchain_rebuild`, whose window is resizable and rebuilds its swap chain, RTVs and
-  size-dependent depth target (the PSO, root signature and shaders stay alive across the resize).
-- `compile_commands.json` is produced by the Ninja / Makefile generators; the Visual Studio
-  generator does **not** support it, so do not reconfigure with `-G "Visual Studio ..."` or it will
-  stop being updated.
-- `out/` and the `compile_commands.json` at the root are build artifacts, already excluded in
-  `.gitignore`; do not commit them.
+- 仓库**不保留任何 VS 工程文件**（`.sln` / `.vcxproj` 是生成产物，已在 `.gitignore` 中排除）。要修改配置请编辑 `CMakeLists.txt`。
+- GLFW 以 DLL 方式使用：`glfw3.dll` 必须与可执行文件放在一起（CMake 会自动复制）。官方二进制只有一种 CRT 变体（`/MD`）；Debug 配置链接静态库会触发 `LNK4098`，因此使用 DLL。
+- 除 `resize_swapchain_rebuild` 外，所有 demo 的窗口固定为 1280x720 且不可缩放；`resize_swapchain_rebuild` 的窗口可缩放，并在缩放时重建 swap chain、RTV 和尺寸相关深度目标（PSO、根签名和着色器在缩放期间保持不变）。
+- `compile_commands.json` 由 Ninja / Makefile 生成器产生；Visual Studio 生成器**不**支持它，因此不要用 `-G "Visual Studio ..."` 重新配置，否则它不再更新。
+- `out/` 和根目录的 `compile_commands.json` 是构建产物，已在 `.gitignore` 中排除；不要提交。
 
-## License
+## 许可证
 
-MIT, see [LICENSE.txt](LICENSE.txt).
+MIT，见 [LICENSE.txt](LICENSE.txt)。

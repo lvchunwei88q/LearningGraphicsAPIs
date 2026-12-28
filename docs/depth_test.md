@@ -1,117 +1,117 @@
-# `depth_test` — an indexed 3D cube with a real depth buffer
+# `depth_test` —— 带索引的 3D 立方体 + 真正的深度缓冲
 
-What you will see: a colored cube spinning slowly around its Y axis while tilting around X, drawn with back-face culling and a D32 depth buffer so only the faces turned toward the camera are visible.
-Targets: `d3d12_depth_test`, `vulkan_depth_test` — HLSL: `shaders/depth_test.hlsl` — Sources: `source/depth_test/d3d12/`, `source/depth_test/vulkan/`.
+你会看到：一个彩色立方体绕 Y 轴缓慢自转、同时绕 X 轴倾斜，开启背面剔除并使用 D32 深度缓冲，因此只有朝向相机的面可见。
+目标：`d3d12_depth_test`、`vulkan_depth_test` —— HLSL：`shaders/depth_test.hlsl` —— 源码：`source/depth_test/d3d12/`、`source/depth_test/vulkan/`。
 
-## What it shows
+## 展示什么
 
-- **Index buffer + indexed draw** — 8 cube corners are stored once in a vertex buffer and the 12 triangles reuse them through 36 `uint16` indices. The flat demos drew every vertex on every triangle (or generated them from `SV_VertexID`); a cube with 36 separate vertices would triple the vertex data and break the shared-corner color gradient.
-- **A real depth buffer** — the color buffer alone has no idea which fragment is in front: the face drawn last would paint over everything. A `D32` depth attachment (cleared to `1.0`, `LESS` compare, depth writes on) keeps the nearest fragment per pixel, so hidden faces are rejected in hardware regardless of triangle order.
-- **An MVP transform** — each vertex is multiplied by `projection * view * world` on the GPU, turning the three 2D demos into 3D. The matrix is built with `common/CommonMath.h` so both backends upload the same 64 bytes.
-- **Back-face culling** — the 6 faces are wound counter-clockwise (CCW) when seen from outside; the rasterizer culls the clockwise back faces before the fragment shader runs (`CullMode = BACK` + `FrontCounterClockwise = TRUE` on D3D12, `VK_CULL_MODE_BACK_BIT` + `VK_FRONT_FACE_COUNTER_CLOCKWISE` on Vulkan).
+- **索引缓冲 + 索引绘制** —— 8 个立方体角点在顶点缓冲中只存一份，12 个三角形通过 36 个 `uint16` 索引复用它们。前面的平面示例每个三角形都单独写顶点（或用 `SV_VertexID` 生成）；若立方体使用 36 个独立顶点，顶点数据会多出两倍，而且共享角点处的颜色渐变会断掉。
+- **真正的深度缓冲** —— 只有颜色缓冲无法分辨哪个片元在前：后画的面会盖住先画的一切。`D32` 深度附件（清为 `1.0`、`LESS` 比较、开启深度写入）为每个像素保留最近的片元，因此被遮挡的面由硬件剔除，与三角形绘制顺序无关。
+- **MVP 变换** —— 每个顶点在 GPU 上乘以 `projection * view * world`，把前面三个 2D 示例带进 3D。矩阵由 `common/CommonMath.h` 构建，两个后端上传相同的 64 字节。
+- **背面剔除** —— 6 个面从外侧看都是逆时针（CCW）绕序；光栅化器在片元着色器运行前剔除顺时针背面（D3D12：`CullMode = BACK` + `FrontCounterClockwise = TRUE`；Vulkan：`VK_CULL_MODE_BACK_BIT` + `VK_FRONT_FACE_COUNTER_CLOCKWISE`）。
 
-The point of this demo is **the depth attachment**: every other piece (index buffer, MVP, culling) exists to make a 3D object whose front faces must be told apart from its back faces by depth.
+本示例的重点是**深度附件**：索引缓冲、MVP、剔除等其他内容都只是为了构造一个 3D 物体，让它的正面和背面必须靠深度来区分。
 
-## How to run
+## 怎么跑
 
 ```powershell
 .\out\debug\bin\d3d12_depth_test.exe --frames 120
 .\out\debug\bin\vulkan_depth_test.exe --frames 120
 ```
 
-- Expected on screen: one cube centered in a black window, half-size 1 unit, seen from `(2.6, 2.0, 3.4)` with a 0.9 rad vertical FOV. It rotates about Y at 0.8 rad/s and about X at 0.8 × 0.6 rad/s (both derived from `info.time`), so the three visible faces change continuously.
-- Controls: `ESC` or close the window to exit; `--frames N` exits automatically after N frames (`0` = run until closed). `--screenshot <out.ppm>` saves the last frame (1280x720 PPM P6), `--self-test` checks that the frame is not just the clear color. `--freeze-time <seconds>` pins `info.time` on every frame (delta time 0), so the cube holds one pose and screenshots from the two backends become directly comparable:
+- 屏幕上预期：黑色窗口中央有一个立方体，半边长 1 个单位，从 `(2.6, 2.0, 3.4)` 处以 0.9 rad 垂直视场角观察。它绕 Y 轴以 0.8 rad/s 旋转，绕 X 轴以 0.8 × 0.6 rad/s 倾斜（两者都由 `info.time` 推导），因此三个可见面持续变化。
+- 操作：按 `ESC` 或关闭窗口退出；`--frames N` 渲染 N 帧后自动退出（`0` 表示一直运行到关闭）。`--screenshot <out.ppm>` 保存最后一帧（1280x720 PPM P6），`--self-test` 检查画面不只是清屏色。`--freeze-time <seconds>` 每帧固定 `info.time`（delta time 为 0），使立方体保持同一姿态，两个后端的截图可直接比较：
   ```powershell
   .\out\debug\bin\d3d12_depth_test.exe --frames 30 --freeze-time 0.723 --screenshot d3d.ppm
   .\out\debug\bin\vulkan_depth_test.exe --frames 30 --freeze-time 0.723 --screenshot vk.ppm
   ```
-- Exit code `0` on success; a failure prints `[ERROR] ...` to stdout and returns `1`.
-- Requirements: none beyond the repository README.
+- 成功时退出码为 `0`；失败会向 stdout 打印 `[ERROR] ...` 并返回 `1`。
+- 依赖：除仓库 README 的要求外没有其他依赖。
 
-## Key D3D12 steps
+## D3D12 关键步骤
 
-1. `CreateGraphicsPipelineState` → root signature: `CreateRootSignature` with one `D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS` parameter (`ShaderRegister = 0`, `Num32BitValues = 16` = 64 bytes, `D3D12_SHADER_VISIBILITY_VERTEX`), serialized by `D3D12SerializeRootSignature` with `D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT`. No CBV descriptor heap and no 256-byte upload buffer: the matrix travels inline in the command stream.
-2. `CreateCommittedResource` (depth) — `D3D12_HEAP_TYPE_DEFAULT`, `D3D12_RESOURCE_DIMENSION_TEXTURE2D`, format `DXGI_FORMAT_D32_FLOAT`, `D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL`, initial state `D3D12_RESOURCE_STATE_DEPTH_WRITE`, with `D3D12_CLEAR_VALUE{ .Format = DXGI_FORMAT_D32_FLOAT, .DepthStencil = {1.0f, 0} }`.
-3. `CreateDescriptorHeap` + `CreateDepthStencilView` — a `D3D12_DESCRIPTOR_HEAP_TYPE_DSV` heap (one descriptor, not shader-visible) and a `D3D12_DEPTH_STENCIL_VIEW_DESC` with `Format = DXGI_FORMAT_D32_FLOAT`, `ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2D`, `Flags = D3D12_DSV_FLAG_NONE`. Created once in `Init`; the window is fixed-size, so nothing is rebuilt per frame.
-4. `CreateCommittedResource` (geometry) — vertex buffer (`sizeof(common::VertexPC) * 8 = 192` bytes) and index buffer (36 × `uint16` = 72 bytes) in the `D3D12_HEAP_TYPE_UPLOAD` heap with initial state `D3D12_RESOURCE_STATE_GENERIC_READ`; `Map` → `memcpy` → `Unmap`. `D3D12_VERTEX_BUFFER_VIEW.StrideInBytes = 24`; `D3D12_INDEX_BUFFER_VIEW.Format = DXGI_FORMAT_R16_UINT`.
-5. `CreateGraphicsPipelineState` — a `D3D12_GRAPHICS_PIPELINE_STATE_DESC` whose `InputLayout` is the `D3D12_INPUT_LAYOUT_DESC` returned by `common::VertexPCInputLayout()` (`POSITION` R32G32B32_FLOAT @ 0, `COLOR` R32G32B32_FLOAT @ 12), `RasterizerState.CullMode = D3D12_CULL_MODE_BACK`, `RasterizerState.FrontCounterClockwise = TRUE`, `DepthStencilState.DepthEnable = TRUE`, `DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ALL`, `DepthFunc = D3D12_COMPARISON_FUNC_LESS`, `DSVFormat = DXGI_FORMAT_D32_FLOAT`, `RTVFormats[0] = DXGI_FORMAT_R8G8B8A8_UNORM`.
-6. Per frame in `RenderFrame` — the command list was created once in `Init` (`CreateCommandList`, direct type, closed at creation) and is reset here; `ResourceBarrier` back buffer `PRESENT → RENDER_TARGET`; `OMSetRenderTargets(1, &rtv, FALSE, &dsv)` (third argument = the DSV); `ClearRenderTargetView(rtv, common::kClearColor, ...)`; `ClearDepthStencilView(dsv, D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, ...)`; `RSSetViewports` / `RSSetScissorRects`; `SetGraphicsRootSignature`; `SetPipelineState`; compute `mvp = Multiply(projection, Multiply(view, world))`; `SetGraphicsRoot32BitConstants(0, 16, &mvp, 0)`; `IASetVertexBuffers(0, 1, &m_vertexBufferView)`; `IASetIndexBuffer(&m_indexBufferView)`; `IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST)`; `DrawIndexedInstanced(36, 1, 0, 0, 0)`; `ResourceBarrier` back buffer `RENDER_TARGET → PRESENT`; the frame ends with `m_context->EndFrame(slot, m_cmdList.Get())` which executes the list and presents.
-7. Cleanup — `Shutdown` resets `m_cmdList`, `m_pipelineState`, `m_rootSignature`, `m_vertexBuffer`, `m_indexBuffer`, `m_depthBuffer`, `m_dsvHeap` (after `DemoRunner`'s `WaitForGpu()`), before `Context::Shutdown`.
+1. `CreateGraphicsPipelineState` → 根签名：`CreateRootSignature` 创建含一个 `D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS` 参数（`ShaderRegister = 0`、`Num32BitValues = 16` = 64 字节、`D3D12_SHADER_VISIBILITY_VERTEX`）的根签名，由 `D3D12SerializeRootSignature` 序列化，并带 `D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT`。没有 CBV 描述符堆，也没有 256 字节 upload buffer：矩阵内联在命令流中传递。
+2. `CreateCommittedResource`（深度）—— `D3D12_HEAP_TYPE_DEFAULT`、`D3D12_RESOURCE_DIMENSION_TEXTURE2D`、格式 `DXGI_FORMAT_D32_FLOAT`、`D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL`、初始状态 `D3D12_RESOURCE_STATE_DEPTH_WRITE`，并带 `D3D12_CLEAR_VALUE{ .Format = DXGI_FORMAT_D32_FLOAT, .DepthStencil = {1.0f, 0} }`。
+3. `CreateDescriptorHeap` + `CreateDepthStencilView` —— 创建 `D3D12_DESCRIPTOR_HEAP_TYPE_DSV` 堆（1 个描述符，不对 shader 可见）和 `D3D12_DEPTH_STENCIL_VIEW_DESC`（`Format = DXGI_FORMAT_D32_FLOAT`、`ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2D`、`Flags = D3D12_DSV_FLAG_NONE`）。只在 `Init` 中创建一次；窗口尺寸固定，无需逐帧重建。
+4. `CreateCommittedResource`（几何）—— 顶点缓冲（`sizeof(common::VertexPC) * 8 = 192` 字节）和索引缓冲（36 × `uint16` = 72 字节）放在 `D3D12_HEAP_TYPE_UPLOAD` 堆，初始状态 `D3D12_RESOURCE_STATE_GENERIC_READ`；`Map` → `memcpy` → `Unmap`。`D3D12_VERTEX_BUFFER_VIEW.StrideInBytes = 24`；`D3D12_INDEX_BUFFER_VIEW.Format = DXGI_FORMAT_R16_UINT`。
+5. `CreateGraphicsPipelineState` —— `D3D12_GRAPHICS_PIPELINE_STATE_DESC` 的 `InputLayout` 来自 `common::VertexPCInputLayout()`（`POSITION` 为 `R32G32B32_FLOAT` @ 0，`COLOR` 为 `R32G32B32_FLOAT` @ 12）；`RasterizerState.CullMode = D3D12_CULL_MODE_BACK`、`FrontCounterClockwise = TRUE`；`DepthStencilState.DepthEnable = TRUE`、`DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ALL`、`DepthFunc = D3D12_COMPARISON_FUNC_LESS`；`DSVFormat = DXGI_FORMAT_D32_FLOAT`、`RTVFormats[0] = DXGI_FORMAT_R8G8B8A8_UNORM`。
+6. 每帧 `RenderFrame` —— 命令列表在 `Init` 中创建一次（`CreateCommandList`，direct 类型，创建后立即关闭），此处重置；`ResourceBarrier` 把后备缓冲从 `PRESENT` 转到 `RENDER_TARGET`；`OMSetRenderTargets(1, &rtv, FALSE, &dsv)`（第三个参数是 DSV）；`ClearRenderTargetView(rtv, common::kClearColor, ...)`；`ClearDepthStencilView(dsv, D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, ...)`；`RSSetViewports` / `RSSetScissorRects`；`SetGraphicsRootSignature`；`SetPipelineState`；计算 `mvp = Multiply(projection, Multiply(view, world))`；`SetGraphicsRoot32BitConstants(0, 16, &mvp, 0)`；`IASetVertexBuffers(0, 1, &m_vertexBufferView)`；`IASetIndexBuffer(&m_indexBufferView)`；`IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST)`；`DrawIndexedInstanced(36, 1, 0, 0, 0)`；`ResourceBarrier` 把后备缓冲从 `RENDER_TARGET` 转回 `PRESENT`；帧末用 `m_context->EndFrame(slot, m_cmdList.Get())` 执行并呈现。
+7. 清理 —— `Shutdown` 在 `Context::Shutdown` 之前重置 `m_cmdList`、`m_pipelineState`、`m_rootSignature`、`m_vertexBuffer`、`m_indexBuffer`、`m_depthBuffer`、`m_dsvHeap`（在 `DemoRunner` 的 `WaitForGpu()` 之后）。
 
-## Key Vulkan steps
+## Vulkan 关键步骤
 
-1. `vkCreateRenderPass` (`CreateRenderPass`) with a `VkRenderPassCreateInfo` holding two `VkAttachmentDescription` entries:
-   - attachment 0, color: swap chain format, `loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR`, `storeOp = VK_ATTACHMENT_STORE_OP_STORE`, `initialLayout = VK_IMAGE_LAYOUT_UNDEFINED`, `finalLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR`;
-   - attachment 1, depth: `VK_FORMAT_D32_SFLOAT`, `loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR`, `storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE`, `initialLayout = VK_IMAGE_LAYOUT_UNDEFINED`, `finalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL`.
+1. `vkCreateRenderPass`（`CreateRenderPass`）—— `VkRenderPassCreateInfo` 包含两个 `VkAttachmentDescription`：
+   - 附件 0，颜色：swap chain 格式、`loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR`、`storeOp = VK_ATTACHMENT_STORE_OP_STORE`、`initialLayout = VK_IMAGE_LAYOUT_UNDEFINED`、`finalLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR`；
+   - 附件 1，深度：`VK_FORMAT_D32_SFLOAT`、`loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR`、`storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE`、`initialLayout = VK_IMAGE_LAYOUT_UNDEFINED`、`finalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL`。
 
-   `VkAttachmentReference colorRef {attachment = 0, COLOR_ATTACHMENT_OPTIMAL}` and `depthRef {attachment = 1, DEPTH_STENCIL_ATTACHMENT_OPTIMAL}`; the `VkSubpassDescription` points `pColorAttachments` at `colorRef` and `pDepthStencilAttachment` at `depthRef`; the `VkSubpassDependency` from `VK_SUBPASS_EXTERNAL` covers `COLOR_ATTACHMENT_OUTPUT` and `EARLY/LATE_FRAGMENT_TESTS`.
-2. `vkGetSwapchainImagesKHR` + `vkCreateImageView` (`CreateColorImageViews`, `VkImageViewCreateInfo`) — one `VK_IMAGE_ASPECT_COLOR_BIT` view per swap chain image, made by the demo because `vk::Context`'s own render pass has only the color attachment (see "Things that bite").
-3. `vkCreateImage` (`CreateDepthResources`, `VkImageCreateInfo` + `VkMemoryAllocateInfo`) — `VK_IMAGE_TYPE_2D`, `VK_FORMAT_D32_SFLOAT`, extent = `context->Extent()`, `mipLevels = 1`, `arrayLayers = 1`, `samples = VK_SAMPLE_COUNT_1_BIT`, `tiling = VK_IMAGE_TILING_OPTIMAL`, `usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT`, `initialLayout = VK_IMAGE_LAYOUT_UNDEFINED`. Memory: `vkGetImageMemoryRequirements` → `vkAllocateMemory` with the first `VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT` type → `vkBindImageMemory`. View: `vkCreateImageView` with `viewType = VK_IMAGE_VIEW_TYPE_2D`, `format = VK_FORMAT_D32_SFLOAT`, `subresourceRange.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT`.
-4. `vkCreateFramebuffer` (`CreateFramebuffers`, `VkFramebufferCreateInfo`) — `attachmentCount = 2`, `pAttachments = {color view, depth view}` (order must match the render pass indices 0/1), `width/height` = swap chain extent, `layers = 1`, one framebuffer per swap chain image.
-5. `vkCreateBuffer` (`CreateGeometryBuffers` → `CreateHostBuffer`, `VkBufferCreateInfo`) — vertex buffer (`VK_BUFFER_USAGE_VERTEX_BUFFER_BIT`, 192 bytes) and index buffer (`VK_BUFFER_USAGE_INDEX_BUFFER_BIT`, 72 bytes), both `VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT`; `vkMapMemory` → `memcpy` → `vkUnmapMemory`. Pipeline vertex input: `VkPipelineVertexInputStateCreateInfo` fed by `common::VertexBindingDescription(sizeof(common::VertexPC))` (stride 24) and `common::VertexPCAttributes()` (location 0 `VK_FORMAT_R32G32B32_SFLOAT` @ 0, location 1 `VK_FORMAT_R32G32B32_SFLOAT` @ 12).
-6. `vkCreateShaderModule` + `vkCreatePipelineLayout` (`VkPipelineLayoutCreateInfo`) + `vkCreateGraphicsPipelines` (`CreatePipeline`, `VkGraphicsPipelineCreateInfo`) — stages are `VkPipelineShaderStageCreateInfo` entries reading `depth_test.vs.spv` / `depth_test.ps.spv` with entry point `"main"`; `VkPipelineInputAssemblyStateCreateInfo.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST`; `VkPipelineViewportStateCreateInfo` with a negative-height `VkViewport` (`y = extent.height`, `height = -extent.height`); `VkPipelineRasterizationStateCreateInfo.cullMode = VK_CULL_MODE_BACK_BIT`, `.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE`; `VkPipelineDepthStencilStateCreateInfo.depthTestEnable = VK_TRUE`, `.depthWriteEnable = VK_TRUE`, `.depthCompareOp = VK_COMPARE_OP_LESS`, `.stencilTestEnable = VK_FALSE`; `VkPipelineMultisampleStateCreateInfo` (1 sample); `VkPipelineColorBlendStateCreateInfo` with a `VkPipelineColorBlendAttachmentState` (`blendEnable = VK_FALSE`); pipeline layout carries one `VkPushConstantRange { VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(TransformData) = 64 }`. The pipeline is created against the demo's own `m_renderPass`, so the depth attachment format (`VK_FORMAT_D32_SFLOAT`) is fixed here as well.
-7. Per frame in `RenderFrame` (`vkBeginCommandBuffer` with a `VkCommandBufferBeginInfo` … `vkEndCommandBuffer`) — `VkClearValue clears[2]` = {`common::kClearColor`, `{depth = 1.0f, stencil = 0}}`; `VkRenderPassBeginInfo` with `renderPass = m_renderPass`, `framebuffer = m_framebuffers[frame.imageIndex]`, `clearValueCount = 2`; `vkCmdBeginRenderPass`; `vkCmdBindPipeline`; compute the same `mvp`; `vkCmdPushConstants(cmd, m_pipelineLayout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(transform), &transform)`; `vkCmdBindVertexBuffers(cmd, 0, 1, &m_vertexBuffer, &vertexOffset)`; `vkCmdBindIndexBuffer(cmd, m_indexBuffer, 0, VK_INDEX_TYPE_UINT16)`; `vkCmdDrawIndexed(cmd, 36, 1, 0, 0, 0)`; `vkCmdEndRenderPass`.
-8. Cleanup (`Shutdown`) — reverse of creation: `vkDestroyPipeline`, `vkDestroyPipelineLayout`, vertex/index `vkDestroyBuffer` + `vkFreeMemory`, `vkDestroyFramebuffer` (all), `vkDestroyImageView` (depth), `vkDestroyImage`, `vkFreeMemory`, `vkDestroyImageView` (the demo's color views), `vkDestroyRenderPass` — all before `Context::Shutdown` destroys the swap chain.
+   `VkAttachmentReference colorRef {attachment = 0, COLOR_ATTACHMENT_OPTIMAL}`，`depthRef {attachment = 1, DEPTH_STENCIL_ATTACHMENT_OPTIMAL}`；`VkSubpassDescription` 的 `pColorAttachments` 指向 `colorRef`、`pDepthStencilAttachment` 指向 `depthRef`；来自 `VK_SUBPASS_EXTERNAL` 的 `VkSubpassDependency` 覆盖 `COLOR_ATTACHMENT_OUTPUT` 和 `EARLY/LATE_FRAGMENT_TESTS`。
+2. `vkGetSwapchainImagesKHR` + `vkCreateImageView`（`CreateColorImageViews`、`VkImageViewCreateInfo`）—— 每张 swap chain 图像创建一个 `VK_IMAGE_ASPECT_COLOR_BIT` 视图，由 demo 自行创建，因为 `vk::Context` 自带的 render pass 只有颜色附件（见「踩坑」）。
+3. `vkCreateImage`（`CreateDepthResources`、`VkImageCreateInfo` + `VkMemoryAllocateInfo`）—— `VK_IMAGE_TYPE_2D`、`VK_FORMAT_D32_SFLOAT`、extent = `context->Extent()`、`mipLevels = 1`、`arrayLayers = 1`、`samples = VK_SAMPLE_COUNT_1_BIT`、`tiling = VK_IMAGE_TILING_OPTIMAL`、`usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT`、`initialLayout = VK_IMAGE_LAYOUT_UNDEFINED`。内存：`vkGetImageMemoryRequirements` → 用第一个 `VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT` 类型调用 `vkAllocateMemory` → `vkBindImageMemory`。视图：`vkCreateImageView`，`viewType = VK_IMAGE_VIEW_TYPE_2D`、`format = VK_FORMAT_D32_SFLOAT`、`subresourceRange.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT`。
+4. `vkCreateFramebuffer`（`CreateFramebuffers`、`VkFramebufferCreateInfo`）—— `attachmentCount = 2`、`pAttachments = {color view, depth view}`（顺序必须与 render pass 索引 0/1 一致）、`width/height` 为 swap chain extent、`layers = 1`；每张 swap chain 图像一个 framebuffer。
+5. `vkCreateBuffer`（`CreateGeometryBuffers` → `CreateHostBuffer`、`VkBufferCreateInfo`）—— 顶点缓冲（`VK_BUFFER_USAGE_VERTEX_BUFFER_BIT`，192 字节）和索引缓冲（`VK_BUFFER_USAGE_INDEX_BUFFER_BIT`，72 字节），都使用 `VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT`；`vkMapMemory` → `memcpy` → `vkUnmapMemory`。管线顶点输入：`VkPipelineVertexInputStateCreateInfo` 由 `common::VertexBindingDescription(sizeof(common::VertexPC))`（步长 24）和 `common::VertexPCAttributes()` 提供（location 0 `VK_FORMAT_R32G32B32_SFLOAT` @ 0，location 1 `VK_FORMAT_R32G32B32_SFLOAT` @ 12）。
+6. `vkCreateShaderModule` + `vkCreatePipelineLayout`（`VkPipelineLayoutCreateInfo`）+ `vkCreateGraphicsPipelines`（`CreatePipeline`、`VkGraphicsPipelineCreateInfo`）—— 阶段是读取 `depth_test.vs.spv` / `depth_test.ps.spv`、入口点为 `"main"` 的 `VkPipelineShaderStageCreateInfo`；`VkPipelineInputAssemblyStateCreateInfo.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST`；`VkPipelineViewportStateCreateInfo` 使用负高度 `VkViewport`（`y = extent.height`、`height = -extent.height`）；`VkPipelineRasterizationStateCreateInfo.cullMode = VK_CULL_MODE_BACK_BIT`、`.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE`；`VkPipelineDepthStencilStateCreateInfo.depthTestEnable = VK_TRUE`、`.depthWriteEnable = VK_TRUE`、`.depthCompareOp = VK_COMPARE_OP_LESS`、`.stencilTestEnable = VK_FALSE`；`VkPipelineMultisampleStateCreateInfo`（1 sample）；`VkPipelineColorBlendStateCreateInfo` 带一个 `VkPipelineColorBlendAttachmentState`（`blendEnable = VK_FALSE`）；管线布局携带一个 `VkPushConstantRange { VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(TransformData) = 64 }`。管线针对 demo 自己的 `m_renderPass` 创建，因此深度附件格式（`VK_FORMAT_D32_SFLOAT`）也在这里固定。
+7. 每帧 `RenderFrame`（`vkBeginCommandBuffer` 带 `VkCommandBufferBeginInfo` … `vkEndCommandBuffer`）—— `VkClearValue clears[2]` = {`common::kClearColor`, `{depth = 1.0f, stencil = 0}}`；`VkRenderPassBeginInfo` 设置 `renderPass = m_renderPass`、`framebuffer = m_framebuffers[frame.imageIndex]`、`clearValueCount = 2`；`vkCmdBeginRenderPass`；`vkCmdBindPipeline`；计算同样的 `mvp`；`vkCmdPushConstants(cmd, m_pipelineLayout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(transform), &transform)`；`vkCmdBindVertexBuffers(cmd, 0, 1, &m_vertexBuffer, &vertexOffset)`；`vkCmdBindIndexBuffer(cmd, m_indexBuffer, 0, VK_INDEX_TYPE_UINT16)`；`vkCmdDrawIndexed(cmd, 36, 1, 0, 0, 0)`；`vkCmdEndRenderPass`。
+8. 清理（`Shutdown`）—— 创建的反序：`vkDestroyPipeline`、`vkDestroyPipelineLayout`、顶点/索引缓冲的 `vkDestroyBuffer` + `vkFreeMemory`、`vkDestroyFramebuffer`（全部）、`vkDestroyImageView`（深度）、`vkDestroyImage`、`vkFreeMemory`、`vkDestroyImageView`（demo 的颜色视图）、`vkDestroyRenderPass` —— 全部在 `Context::Shutdown` 销毁 swap chain 之前完成。
 
-## D3D12 ↔ Vulkan mapping table
+## D3D12 ↔ Vulkan 对照表
 
-| Step | D3D12 | Vulkan |
+| 步骤 | D3D12 | Vulkan |
 | --- | --- | --- |
-| Per-frame matrix binding | root signature with `D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS` (b0, 16 DWORDs) + `SetGraphicsRoot32BitConstants(0, 16, &mvp, 0)` | `VkPushConstantRange { VK_SHADER_STAGE_VERTEX_BIT, 0, 64 }` + `vkCmdPushConstants(cmd, m_pipelineLayout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(transform), &transform)` |
-| Depth resource | `CreateCommittedResource`: `DXGI_FORMAT_D32_FLOAT`, `D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL`, initial state `D3D12_RESOURCE_STATE_DEPTH_WRITE` | `vkCreateImage`: `VK_FORMAT_D32_SFLOAT`, `VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT`, `VK_IMAGE_TILING_OPTIMAL` + `vkBindImageMemory` (`VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT`) |
-| Depth view | `D3D12_DESCRIPTOR_HEAP_TYPE_DSV` heap + `CreateDepthStencilView` (`D3D12_DSV_DIMENSION_TEXTURE2D`) | `vkCreateImageView` (`VK_IMAGE_VIEW_TYPE_2D`, `VK_IMAGE_ASPECT_DEPTH_BIT`) |
-| Declaring the depth target | PSO `DSVFormat = DXGI_FORMAT_D32_FLOAT` + `OMSetRenderTargets(1, &rtv, FALSE, &dsv)` | render pass attachment 1 + `VkSubpassDescription::pDepthStencilAttachment` + `VkFramebuffer` `pAttachments = {color, depth}` |
-| Clearing depth to 1.0 | `ClearDepthStencilView(dsv, D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, ...)` | `VkClearValue.depthStencil.depth = 1.0f` + attachment `loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR` |
-| Depth test state | `DepthStencilState.DepthEnable = TRUE`, `DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ALL`, `DepthFunc = D3D12_COMPARISON_FUNC_LESS` | `VkPipelineDepthStencilStateCreateInfo.depthTestEnable = VK_TRUE`, `depthWriteEnable = VK_TRUE`, `depthCompareOp = VK_COMPARE_OP_LESS` |
-| Depth lifetime | resource stays in `D3D12_RESOURCE_STATE_DEPTH_WRITE` (no transition needed) | `initialLayout = VK_IMAGE_LAYOUT_UNDEFINED` → `finalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL`, `storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE` |
-| Vertex buffer | `D3D12_VERTEX_BUFFER_VIEW` (`StrideInBytes = sizeof(common::VertexPC)` = 24) + `IASetVertexBuffers(0, 1, &m_vertexBufferView)` | `VkVertexInputBindingDescription` + `VkVertexInputAttributeDescription` (`common::VertexPCAttributes()`) + `vkCmdBindVertexBuffers(cmd, 0, 1, &m_vertexBuffer, &vertexOffset)` |
-| Index buffer | `D3D12_INDEX_BUFFER_VIEW` (`Format = DXGI_FORMAT_R16_UINT`) + `IASetIndexBuffer(&m_indexBufferView)` | `vkCmdBindIndexBuffer(cmd, m_indexBuffer, 0, VK_INDEX_TYPE_UINT16)` |
-| Indexed draw | `DrawIndexedInstanced(36, 1, 0, 0, 0)` | `vkCmdDrawIndexed(cmd, 36, 1, 0, 0, 0)` |
-| Culling and front face | `RasterizerState.CullMode = D3D12_CULL_MODE_BACK`, `FrontCounterClockwise = TRUE` | `cullMode = VK_CULL_MODE_BACK_BIT`, `frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE` |
-| Upload path | `D3D12_HEAP_TYPE_UPLOAD` + `Map` / `memcpy` / `Unmap` (`D3D12_RESOURCE_STATE_GENERIC_READ`) | `VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT \| VK_MEMORY_PROPERTY_HOST_COHERENT_BIT` + `vkMapMemory` / `memcpy` / `vkUnmapMemory` |
-| Render pass / attachments | `ResourceBarrier` `PRESENT → RENDER_TARGET`, `ClearRenderTargetView`, `ClearDepthStencilView`, `ResourceBarrier` `RENDER_TARGET → PRESENT` | `vkCmdBeginRenderPass` (2 `VkClearValue`s, layout transitions handled by the render pass), `vkCmdEndRenderPass` |
-| Shader bytecode | `LoadBinaryFile(SHADER_DIR "/depth_test.vs.cso")` → `D3D12_GRAPHICS_PIPELINE_STATE_DESC.VS/PS` | `LoadBinaryFile(SHADER_DIR "/depth_test.vs.spv")` → `VkShaderModuleCreateInfo` with `pName = "main"` |
+| 每帧矩阵绑定 | 含 `D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS`（b0，16 个 DWORD）的根签名 + `SetGraphicsRoot32BitConstants(0, 16, &mvp, 0)` | `VkPushConstantRange { VK_SHADER_STAGE_VERTEX_BIT, 0, 64 }` + `vkCmdPushConstants(cmd, m_pipelineLayout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(transform), &transform)` |
+| 深度资源 | `CreateCommittedResource`：`DXGI_FORMAT_D32_FLOAT`、`D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL`、初始状态 `D3D12_RESOURCE_STATE_DEPTH_WRITE` | `vkCreateImage`：`VK_FORMAT_D32_SFLOAT`、`VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT`、`VK_IMAGE_TILING_OPTIMAL` + `vkBindImageMemory`（`VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT`） |
+| 深度视图 | `D3D12_DESCRIPTOR_HEAP_TYPE_DSV` 堆 + `CreateDepthStencilView`（`D3D12_DSV_DIMENSION_TEXTURE2D`） | `vkCreateImageView`（`VK_IMAGE_VIEW_TYPE_2D`、`VK_IMAGE_ASPECT_DEPTH_BIT`） |
+| 声明深度目标 | PSO `DSVFormat = DXGI_FORMAT_D32_FLOAT` + `OMSetRenderTargets(1, &rtv, FALSE, &dsv)` | render pass 附件 1 + `VkSubpassDescription::pDepthStencilAttachment` + `VkFramebuffer` 的 `pAttachments = {color, depth}` |
+| 深度清为 1.0 | `ClearDepthStencilView(dsv, D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, ...)` | `VkClearValue.depthStencil.depth = 1.0f` + 附件 `loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR` |
+| 深度测试状态 | `DepthStencilState.DepthEnable = TRUE`、`DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ALL`、`DepthFunc = D3D12_COMPARISON_FUNC_LESS` | `VkPipelineDepthStencilStateCreateInfo.depthTestEnable = VK_TRUE`、`depthWriteEnable = VK_TRUE`、`depthCompareOp = VK_COMPARE_OP_LESS` |
+| 深度生命周期 | 资源保持 `D3D12_RESOURCE_STATE_DEPTH_WRITE`（无需转换） | `initialLayout = VK_IMAGE_LAYOUT_UNDEFINED` → `finalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL`，`storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE` |
+| 顶点缓冲 | `D3D12_VERTEX_BUFFER_VIEW`（`StrideInBytes = sizeof(common::VertexPC)` = 24）+ `IASetVertexBuffers(0, 1, &m_vertexBufferView)` | `VkVertexInputBindingDescription` + `VkVertexInputAttributeDescription`（`common::VertexPCAttributes()`）+ `vkCmdBindVertexBuffers(cmd, 0, 1, &m_vertexBuffer, &vertexOffset)` |
+| 索引缓冲 | `D3D12_INDEX_BUFFER_VIEW`（`Format = DXGI_FORMAT_R16_UINT`）+ `IASetIndexBuffer(&m_indexBufferView)` | `vkCmdBindIndexBuffer(cmd, m_indexBuffer, 0, VK_INDEX_TYPE_UINT16)` |
+| 索引绘制 | `DrawIndexedInstanced(36, 1, 0, 0, 0)` | `vkCmdDrawIndexed(cmd, 36, 1, 0, 0, 0)` |
+| 剔除与正面 | `RasterizerState.CullMode = D3D12_CULL_MODE_BACK`、`FrontCounterClockwise = TRUE` | `cullMode = VK_CULL_MODE_BACK_BIT`、`frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE` |
+| 上传路径 | `D3D12_HEAP_TYPE_UPLOAD` + `Map` / `memcpy` / `Unmap`（`D3D12_RESOURCE_STATE_GENERIC_READ`） | `VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT \| VK_MEMORY_PROPERTY_HOST_COHERENT_BIT` + `vkMapMemory` / `memcpy` / `vkUnmapMemory` |
+| Render pass / 附件 | `ResourceBarrier` `PRESENT → RENDER_TARGET`、`ClearRenderTargetView`、`ClearDepthStencilView`、`ResourceBarrier` `RENDER_TARGET → PRESENT` | `vkCmdBeginRenderPass`（2 个 `VkClearValue`，布局转换由 render pass 完成）、`vkCmdEndRenderPass` |
+| 着色器字节码 | `LoadBinaryFile(SHADER_DIR "/depth_test.vs.cso")` → `D3D12_GRAPHICS_PIPELINE_STATE_DESC.VS/PS` | `LoadBinaryFile(SHADER_DIR "/depth_test.vs.spv")` → `VkShaderModuleCreateInfo`，`pName = "main"` |
 
-## Things that bite
+## 踩坑
 
-- **The cube renders inside-out (same hexagon silhouette, different interior: the near faces are culled and the inside of the far faces shows)** — the Vulkan `frontFace` was first set to `VK_FRONT_FACE_CLOCKWISE` on the theory that the negative-height viewport reverses winding. It does not. The chain, in order:
-  1. **Projection matrix:** `CommonMath.h`'s `Perspective()` keeps clip-space Y pointing up — it does not flip Y for either API. Both backends use the same matrix and the same vertex/index data (the faces are wound CCW when seen from outside).
-  2. **D3D12:** `FrontCounterClockwise = TRUE` is evaluated in D3D's y-down screen-space winding convention, which already contains the Y-down mirror once — so the CCW-from-outside faces are the front faces; `D3D12_CULL_MODE_BACK` drops the other three.
-  3. **Vulkan:** NDC has Y pointing down, so this demo (like every Vulkan demo in the repo) uses `VkViewport` with a negative height (`y = extent.height`, `height = -extent.height`) to flip Y back and show the same picture as D3D12. That viewport flip cancels Vulkan's Y-down NDC convention, so the rasterizer ends up judging the faces in the same un-mirrored winding as D3D12's test: the matching pair is `cullMode = VK_CULL_MODE_BACK_BIT` with `frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE`.
-  4. **Evidence (measured, not assumed):** with `frontFace = VK_FRONT_FACE_CLOCKWISE` the Vulkan frame differs from the D3D12 frame on 17.5% of pixels, and matches a CPU reference rasterizer with reversed culling to 0.0001% (1 px) — i.e. it was exactly the inside-out cube. With `COUNTER_CLOCKWISE` the same-time Vulkan frame differs from D3D12 on 0.01–0.06% of pixels (silhouette rounding only). With `cullMode = VK_CULL_MODE_NONE` the whole issue is invisible — the winding only shows up once culling is on.
-  The frozen contract originally said `CLOCKWISE`; it was corrected to `COUNTER_CLOCKWISE` based on this evidence (D3D12 side unchanged: `FrontCounterClockwise = TRUE` was already right).
-- **The depth test silently does nothing** — the color buffer looks like the cube painted in draw order (the last face overwrites everything). On Vulkan the cause is a render pass whose `VkSubpassDescription` has no `pDepthStencilAttachment` (attachment 1 is then ignored even though the framebuffer binds the depth view). On D3D12 the cause is `OMSetRenderTargets` called without the DSV, or `DepthEnable`/`DepthWriteMask` left at zero in the PSO, or `DSVFormat` not matching the resource format. Both validation layers flag most of these; check the attachment wiring first.
-- **Validation error about attachment format mismatch / framebuffer creation fails** — the `VkFramebuffer` attachment list is `{depth view, color view}` instead of `{color view, depth view}`; the ORDER must match the render pass attachment indices used by `VkAttachmentReference::attachment` (0 = color, 1 = depth).
-- **`VK_FORMAT_D32_FLOAT` does not compile** — the Vulkan format is named `VK_FORMAT_D32_SFLOAT`; `D32_FLOAT` is the D3D spelling (`DXGI_FORMAT_D32_FLOAT`). Same format, two names.
-- **`depth_test` draws into its own render pass, not `vk::Context`'s** — `VkContext::RenderPass()` has exactly one attachment (color). Using it while binding a depth view in a framebuffer fails validation, and `RenderPass()` has no depth attachment to clear. The demo builds `m_renderPass`, `m_colorViews` and `m_framebuffers` itself from the same swap chain images; `DepthTestDemo.h` explains this at the top.
-- **`--frames 30` screenshots from the two backends do not show the same pose** — `info.time` is wall-clock (`glfwGetTime()`), so without `--freeze-time` the two processes reach frame 30 at different times and the cube is at a different rotation angle: D3D12 takes ~0.9 s to reach frame 30, Vulkan ~15.9 s when it still captured every frame, and a pixel comparison of those two screenshots shows ~19.9% differing pixels from phase alone — not a backend defect. Use `--freeze-time <seconds>` (same value on both sides) for any screenshot comparison; without it a cross-backend diff is a smoke signal at best.
-- **Vulkan capture mode was slow (fixed in 37c6844)** — before the `--freeze-time` / final-frame capture change, `--screenshot` / `--self-test` made Vulkan capture and wait on every frame: `--frames 120` took ~61.8 s (about 0.5 s per frame) versus ~3 s without capture. Capturing only the last frame brings it down to ~1 s for 30 frames; if you ever see capture time scale with `--frames` again, the capture path is running per frame.
-- **`vkCreateSwapchainKHR(): pCreateInfo->flags has ... VK_SWAPCHAIN_CREATE_MUTABLE_FORMAT_BIT_KHR`** — validation layer warning that appears on Vulkan only, from `vk::Context` with zero-initialized flags. Known false positive on the shared whitelist (`docs/verification.md`), not a defect of this demo.
+- **立方体被渲染成内外翻转（六边形轮廓相同，内部不同：近面被剔除，只看到远面的内侧）** —— Vulkan 的 `frontFace` 起初设成 `VK_FRONT_FACE_CLOCKWISE`，误以为负高度视口会反转绕序。实际不会。推理链如下：
+  1. **投影矩阵：** `CommonMath.h` 的 `Perspective()` 保持裁剪空间 Y 向上——它不会为任何 API 翻转 Y。两个后端使用同一矩阵和同一份顶点/索引数据（从外侧看各面均为 CCW）。
+  2. **D3D12：** `FrontCounterClockwise = TRUE` 是在 D3D 的 y 向下屏幕空间绕序约定下判断的，该约定已经包含一次 Y 向下镜像——所以从外侧看 CCW 的面就是正面，`D3D12_CULL_MODE_BACK` 剔除另外三个面。
+  3. **Vulkan：** NDC 的 Y 向下，因此本示例（与仓库中所有 Vulkan 示例一样）使用负高度 `VkViewport`（`y = extent.height`、`height = -extent.height`）把 Y 翻回来，使画面与 D3D12 相同。该视口翻转抵消了 Vulkan 的 Y 向下 NDC 约定，于是光栅化器判断面绕序时与 D3D12 的测试一样都处于未镜像的方向：正确匹配是 `cullMode = VK_CULL_MODE_BACK_BIT` 配 `frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE`。
+  4. **实测证据：** 使用 `frontFace = VK_FRONT_FACE_CLOCKWISE` 时，Vulkan 帧与 D3D12 帧有 17.5% 像素不同，且与反向剔除的 CPU 参考光栅化器仅差 0.0001%（1 px）—— 正好是内外翻转的立方体。使用 `COUNTER_CLOCKWISE` 后，同一时刻 Vulkan 帧与 D3D12 只差约 0.01–0.06%（仅轮廓边缘取整）。关闭剔除（`cullMode = VK_CULL_MODE_NONE`）时整个问题不可见——只有开启剔除后绕序才会暴露。
+  最初的冻结契约写的是 `CLOCKWISE`，依据上述证据改为 `COUNTER_CLOCKWISE`（D3D12 侧不变：`FrontCounterClockwise = TRUE` 本来就正确）。
+- **深度测试静默失效** —— 颜色缓冲看起来像按绘制顺序覆盖（最后画的面盖住一切）。在 Vulkan 上原因是 render pass 的 `VkSubpassDescription` 没有 `pDepthStencilAttachment`（即使 framebuffer 绑定了深度视图，附件 1 也会被忽略）。在 D3D12 上原因是 `OMSetRenderTargets` 没传 DSV，或 PSO 中 `DepthEnable`/`DepthWriteMask` 仍为 0，或 `DSVFormat` 与资源格式不匹配。多数情况 validation layer 会报错；先检查附件接线。
+- **报附件格式不匹配 / framebuffer 创建失败** —— `VkFramebuffer` 附件列表写成了 `{depth view, color view}` 而不是 `{color view, depth view}`；顺序必须与 render pass 附件索引（`VkAttachmentReference::attachment`，0 = 颜色，1 = 深度）一致。
+- **`VK_FORMAT_D32_FLOAT` 编译不过** —— Vulkan 格式名是 `VK_FORMAT_D32_SFLOAT`；`D32_FLOAT` 是 D3D 写法（`DXGI_FORMAT_D32_FLOAT`）。同一格式，两个名字。
+- **`depth_test` 用自己的 render pass，而不是 `vk::Context` 的** —— `VkContext::RenderPass()` 只有一个附件（颜色）。在 framebuffer 中绑定深度视图时使用它会被 validation 拒绝，而且 `RenderPass()` 没有可以清屏的深度附件。demo 用同一批 swap chain 图像自行构建 `m_renderPass`、`m_colorViews` 和 `m_framebuffers`；`DepthTestDemo.h` 顶部有说明。
+- **两个后端 `--frames 30` 截图姿态不同** —— `info.time` 是墙上时钟（`glfwGetTime()`），没有 `--freeze-time` 时两个进程到达第 30 帧的时刻不同，立方体旋转角度不同；这类截图比较会出现约 19.9% 的相位差像素，并非后端缺陷。任何截图比较都要使用 `--freeze-time <seconds>`（两侧取相同值）。
+- **Vulkan 捕获模式曾经很慢（已在 37c6844 修复）** —— 在 `--freeze-time` / 末帧捕获改动之前，`--screenshot` / `--self-test` 会让 Vulkan 每帧都捕获并等待：`--frames 120` 约 61.8 s，而无捕获约 3 s。只捕获最后一帧后，30 帧截图约 1 s；如果捕获耗时再次随 `--frames` 线性增长，说明捕获路径又在逐帧运行。
+- **`vkCreateSwapchainKHR(): pCreateInfo->flags has ... VK_SWAPCHAIN_CREATE_MUTABLE_FORMAT_BIT_KHR`** —— 仅 Vulkan 出现的 validation layer 警告，来自 `vk::Context` 零初始化的 flags。共享白名单中的已知误报（见 `docs/verification.md`），不是本 demo 的缺陷。
 
-## Verification
+## 验证
 
-| Check | D3D12 | Vulkan |
+以下为 zh 分支（commit 基线 + 中文注释，tag `zhmgr`）实测结果：
+
+| 检查项 | D3D12 | Vulkan |
 | --- | --- | --- |
-| Build (`build.bat clean`) | PASS — built clean in T8 (commit `4922cd7`) | PASS — `build.bat` (MSVC 14.52 / Ninja) after `source/depth_test/vulkan/*` was added: `Build OK`; full clean rebuild is run by the gate (`scripts/verify.ps1`) |
-| `--frames 120` exit code | 0 | 0 |
-| `[ERROR]` lines in stdout | 0 | 0 |
-| `[WARN]` / validation lines | 0 | 1 — whitelisted `vkCreateSwapchainKHR` MUTABLE_FORMAT false positive (see `docs/verification.md`) |
-| Last log line | `[INFO] Rendered 120 frames in total` / `[INFO] D3D12 resources released` | `[INFO] Rendered 120 frames in total` / `[INFO] Vulkan resources released` |
-| `--screenshot` output | 1280x720 PPM P6, 2764816 bytes | 1280x720 PPM P6, 2764816 bytes |
-| `--self-test` | PASS — 170120 pixels differ from the clear color (`--frames 30 --freeze-time 0.723 --self-test`); 169856 in the T8 wall-clock run | PASS — 170120 pixels differ from the clear color (`--frames 30 --freeze-time 0.723 --self-test`); 166176 in the earlier wall-clock `--frames 120` run |
-| Screenshot comparison (`99.5%` of pixels with `ΔRGB ≤ 8`) | `d3d12_depth_test --frames 30 --freeze-time 0.723 --screenshot d3d.ppm` | `vulkan_depth_test --frames 30 --freeze-time 0.723 --screenshot vk.ppm` → **0 differing pixels (0.000%)**, byte-identical PPM files (same SHA-256 `DE0748E7…0E9121`, 2764816 bytes), 1 s each — **PASS** |
-| Scratch measurement before `--freeze-time` (T10, `37c6844`): time pinned by external tooling, PPM diff with `ΔRGB > 8` | D3D12 frame at t ≈ 0.723 s as reference | Vulkan pinned to the same phase: 0.0105% differing pixels (96 px, maxΔRGB 255, meanAbs 0.0277) at t = 0.723 s; 0.0219% at 0.724 s, 0.0339% at 0.725 s, 0.0458% at 0.726 s, 0.0575% at 0.727 s — all silhouette-edge pixels; old `CLOCKWISE` build differed from D3D12 on 17.5% |
-| CPU reference rasterizer check (same 8 vertices / 36 indices / `CommonMath.h` matrices; front face = CCW seen from outside; z-buffer `LESS`; perspective-correct color) | D3D12 frame vs CPU reference at its own phase: **0.034%** differing (313 px, silhouette edge) | old `CLOCKWISE` Vulkan frame vs CPU reference with reversed culling ("inside-out" build): **0.0001%** (1 px) → proved the old frame was the inside-out cube. New `COUNTER_CLOCKWISE` frame at t = 0.723 s vs D3D12: **0.0105%** (0.034% at the CPU reference's own phase) |
+| 构建（`build.bat clean zhmgr`） | PASS —— exit 0，95 步构建，日志无 `[ERROR]`/`[WARN]` | PASS —— 同一次构建产出 `vulkan_depth_test.exe` |
+| `--frames 120` 退出码 | 0 | 0 |
+| stdout 中 `[ERROR]` 行数 | 0 | 0 |
+| `[WARN]` / validation 行 | 0 | 1 —— 白名单 `vkCreateSwapchainKHR` MUTABLE_FORMAT 误报（见 `docs/verification.md`） |
+| 最后日志行 | `[INFO] Rendered 120 frames in total` / `[INFO] D3D12 resources released` | `[INFO] Rendered 120 frames in total` / `[INFO] Vulkan resources released` |
+| `--screenshot` 输出 | 1280x720 PPM P6，2,764,816 字节 | 1280x720 PPM P6，2,764,816 字节 |
+| `--self-test`（`--frames 30 --freeze-time 0.723`） | PASS —— 170120 个像素与清屏色不同 | PASS —— 170120 个像素与清屏色不同 |
+| 截图比较（`--frames 30 --freeze-time 0.723`，99.5% 像素 `ΔRGB ≤ 8`） | `d3d.ppm`：SHA-256 `DE0748E749065E1673C37BD1F3C26F24F871EB394A7F6704A5314C33240E9121` | **0 个不同像素（0.000%）**，与 D3D12 的 PPM 逐字节一致（`vk.ppm`，SHA-256 同为 `DE0748E7…0E9121`，2,764,816 字节）—— **PASS** |
 
-Result: PASS — at a frozen time both backends produce byte-identical frames (0 differing pixels); before `--freeze-time` existed, the same-phase scratch comparison agreed to within 0.06% (silhouette-edge rounding only), and the D3D12 frame matches an independent CPU reference rasterizer to 0.034%.
-Tooling: `scripts/verify.ps1` runs the build + `--frames` table for all demos (baseline in [verification.md](verification.md)). The screenshot rows are two plain commands (`--frames 30 --freeze-time 0.723 --screenshot …` on each backend) + a PPM diff; the scratch rows were measured before `--freeze-time` landed with external tooling (PPM diff with ΔRGB > 8 threshold, phase probe by silhouette bounding box, CPU rasterizer in JS). A raw `--frames 30` pair **without** `--freeze-time` lands at different points of the rotation (~19.9% differing pixels from phase alone) — a smoke signal only, not regression evidence.
+结果：PASS —— 冻结时刻两个后端生成逐字节一致的帧（0 个不同像素）；两个后端 `--frames 120` 均为 exit 0 / 0 `[ERROR]`，D3D12 无警告，Vulkan 仅 1 条白名单内的已知误报。
+工具：`scripts/verify.ps1` 负责构建与全部 demo 的 `--frames` 门禁；上面的截图比较用两条 `--frames 30 --freeze-time 0.723 --screenshot …` 命令加 PPM 比较即可复现。
 
 ---
 
-### Checklist before committing this page
+### 提交本页前的自查清单
 
-- [x] Headings are exactly: What it shows / How to run / Key D3D12 steps / Key Vulkan steps / D3D12 ↔ Vulkan mapping table / Things that bite / Verification.
-- [x] The demo name matches the directory `source/depth_test/`, the shader `shaders/depth_test.hlsl`, and the targets `d3d12_depth_test` / `vulkan_depth_test`.
-- [x] Every API name in the page appears verbatim in the source.
-- [x] The verification numbers are copied from a real run, not estimated.
-- [ ] `docs/learning-path.md` links to this page and no longer marks the demo as pending. (Status board is updated by the manager / release of batch 1.)
+- [x] 七个章节保持不变：展示什么 / 怎么跑 / D3D12 关键步骤 / Vulkan 关键步骤 / D3D12 ↔ Vulkan 对照表 / 踩坑 / 验证。
+- [x] demo 名与目录 `source/depth_test/`、着色器 `shaders/depth_test.hlsl`、目标 `d3d12_depth_test` / `vulkan_depth_test` 一致。
+- [x] 页面中的 API 名都在源码中原样出现。
+- [x] 验证数字来自 zh 分支实测，不是估算。
+- [x] `docs/learning-path.md` 链接到本页，状态板不再把该 demo 标为 pending。

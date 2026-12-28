@@ -1,6 +1,6 @@
-// Vulkan depth test entry point.
-// All shared scaffolding (command line, window, context, frame loop, timing, exceptions) lives in
-// common/DemoRunner.h; the example itself lives in DepthTestDemo.h next to this file.
+// Vulkan depth_test 入口点。
+// 所有公共骨架（命令行、窗口、context、帧循环、计时、异常）位于
+// common/DemoRunner.h；示例本身位于同目录的 DepthTestDemo.h。
 #include <volk.h>
 
 #include "VkContext.h"

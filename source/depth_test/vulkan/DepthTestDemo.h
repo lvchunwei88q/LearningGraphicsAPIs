@@ -1,34 +1,34 @@
 // ---------------------------------------------------------------------------
-// [Depth test] Vulkan example: a rotating colored cube drawn with indexed drawing,
-// an MVP transform and a real D32_FLOAT depth buffer.
+// [深度测试] Vulkan 示例：索引绘制、带 MVP 变换和真实 D32_FLOAT 深度缓冲的旋转彩色立方体。
 //
-// What is new compared with min_triangle / resource_binding:
-//   1. Indexed geometry: 8 vertices in a vertex buffer + 36 uint16 indices in an index buffer
-//      (IASetIndexBuffer <-> vkCmdBindIndexBuffer, DrawIndexedInstanced <-> vkCmdDrawIndexed).
-//   2. A depth attachment: VkImage (D32_FLOAT) + VkImageView, declared in the render pass
-//      (subpass.pDepthStencilAttachment) and attached to every VkFramebuffer next to the color
-//      view. D3D12 declares the same thing as a DSV cleared with ClearDepthStencilView and a
-//      depth-stencil state inside the PSO.
-//   3. Depth state in the pipeline: test ON, write ON, compare LESS (D3D12:
-//      DepthEnable = TRUE, DepthWriteMask = ALL, DepthFunc = LESS).
-//   4. Back-face culling with a negative-height viewport: the cube's faces are CCW when viewed from
-//      outside; D3D12 selects them with FrontCounterClockwise = TRUE + CullMode = BACK, and Vulkan
-//      matches it with frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE + cullMode = VK_CULL_MODE_BACK_BIT.
-//      The negative-height Y flip does not turn those faces into back faces (Perspective() keeps clip
-//      Y up; the flip cancels Vulkan's Y-down NDC instead); CLOCKWISE renders the cube inside-out.
-//      Full reasoning + measured numbers are in CreatePipeline step 6.3.
-//   5. Per-frame constants: { float4x4 mvp } pushed as a 64-byte push constant block
-//      (D3D12: SetGraphicsRoot32BitConstants with 16 DWORDs, cbuffer Transform : register(b0)).
+// 相比 min_triangle / resource_binding 新增：
+//   1. 索引几何：顶点缓冲中的 8 个顶点 + 索引缓冲中的 36 个 uint16 索引
+//      （IASetIndexBuffer <-> vkCmdBindIndexBuffer，DrawIndexedInstanced <-> vkCmdDrawIndexed）。
+//   2. 深度附件：VkImage（D32_FLOAT）+ VkImageView，在 render pass 中声明
+//      （subpass.pDepthStencilAttachment），并附加到每个 VkFramebuffer 中颜色视图旁边。
+//      D3D12 对应的是 DSV（用 ClearDepthStencilView 清屏）以及 PSO 内的深度模板状态。
+//   3. 管线中的深度状态：开启测试、开启写入、LESS 比较（D3D12：
+//      DepthEnable = TRUE、DepthWriteMask = ALL、DepthFunc = LESS）。
+//   4. 配合负高度视口的背面剔除：立方体各面从外侧看是 CCW；D3D12 用
+//      FrontCounterClockwise = TRUE + CullMode = BACK 选中它们，Vulkan 用
+//      frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE + cullMode = VK_CULL_MODE_BACK_BIT 对齐。
+//      负高度 Y 翻转不会把这些面变成背面（Perspective() 保持裁剪空间 Y 向上；
+//      该翻转只是抵消 Vulkan 的 Y 向下 NDC）；配 CLOCKWISE 会把立方体画成内外翻转。
+//      完整推理与实测数字见 CreatePipeline 第 6.3 步。
+//   5. 每帧常量：{ float4x4 mvp } 作为 64 字节 push constant 块推送
+//      （D3D12：SetGraphicsRoot32BitConstants 传 16 个 DWORD，cbuffer Transform : register(b0)）。
 //
-// The shared boilerplate (window, instance, device, swap chain, frame loop, sync, capture) lives
-// in common/vulkan/VkContext.h + common/DemoRunner.h. The D3D12 twin is
-// source/depth_test/d3d12/DepthTestDemo.h; read them side by side.
+// 公共骨架（窗口、instance、device、swap chain、帧循环、同步、捕获）位于
+// common/vulkan/VkContext.h + common/DemoRunner.h。D3D12 孪生实现在
+// source/depth_test/d3d12/DepthTestDemo.h；请对照阅读。
 //
-// Why this demo builds its own render pass / framebuffers instead of asking vk::Context:
-//   VkContext's render pass has exactly one attachment (the swap chain color image), which is
-//   all min_triangle and resource_binding need. Adding a depth attachment there would change
-//   every Vulkan demo's render pass. A render pass is per-pass state, so the depth_test demo
-//   creates its own with two attachments (color + depth) and attaches it to its own framebuffers
+// 为什么本示例自行构建 render pass / framebuffer，而不是直接使用 vk::Context：
+//   VkContext 的 render pass 只有一个附件（swap chain 颜色图像），
+//   这已满足 min_triangle 和 resource_binding 的需要。在那里增加深度附件会影响
+//   每个 Vulkan 示例的 render pass。render pass 是逐 pass 的状态，因此 depth_test 示例
+//   自行创建带两个附件（颜色 + 深度）的 render pass，并把基于同一批 swap chain 图像
+//   构建的 framebuffer 附加给它。这样深度配置就展示在它所教学的位置。
+// ---------------------------------------------------------------------------
 //   built from the same swap chain images. This keeps the depth setup visible where it is taught.
 // ---------------------------------------------------------------------------
 #pragma once
@@ -54,21 +54,21 @@
 
 namespace demo {
 
-// Push constant block: must match `ConstantBuffer<TransformData> Transform : register(b0)` in
-// shaders/depth_test.hlsl, 64 bytes. D3D12 passes the same 64 bytes as root constants.
+// Push constant 块：必须与 shaders/depth_test.hlsl 中的
+// `ConstantBuffer<TransformData> Transform : register(b0)` 匹配，共 64 字节。
 struct TransformData {
     common::float4x4 mvp;
 };
 static_assert(sizeof(TransformData) == 64, "TransformData must stay 64 bytes (matches HLSL float4x4 mvp)");
 
-// Demo contract expected by common::RunDemo: Init(context) / DrawFrame(context, info) / Shutdown(context).
+// common::RunDemo 约定的 Demo 接口：Init(context) / DrawFrame(context, info) / Shutdown(context)。
 class DepthTestDemo {
 public:
     void Init(vk::Context& context) {
         m_context = &context;
 
-        // The order follows the resource dependencies:
-        //   render pass -> (swap chain views + depth view) -> framebuffers -> geometry -> pipeline.
+        // 顺序遵循资源依赖关系：
+        //   render pass ->（swap chain 视图 + 深度视图）-> framebuffer -> 几何 -> 管线。
         CreateRenderPass();
         CreateColorImageViews();
         CreateDepthResources();
@@ -77,21 +77,21 @@ public:
         CreatePipeline();
     }
 
-    // info.time drives the cube's rotation; both backends compute the MVP the same way (CommonMath.h),
-    // so the two windows are in the same pose on every frame.
+    // info.time 驱动立方体旋转；两个后端以同样方式计算 MVP（CommonMath.h），
+    // 因此两个窗口每一帧的姿态一致。
     void DrawFrame(vk::Context&, const common::FrameInfo& info) {
         RenderFrame(info.time);
     }
 
-    // Called by DemoRunner after WaitIdle(); the context itself is shut down afterwards by the runner.
+    // 由 DemoRunner 在 WaitIdle() 之后调用；随后 runner 会关闭 context 本身。
     void Shutdown(vk::Context&) {
         VkDevice device = m_context->Device();
         if (device == VK_NULL_HANDLE) {
             return;
         }
 
-        // Destruction is the exact reverse of creation: the pipeline references the pipeline layout
-        // and the render pass; framebuffers reference the image views; buffers free their memory.
+        // 销毁顺序与创建顺序严格相反：管线引用管线布局和 render pass；
+        // framebuffer 引用图像视图；缓冲释放各自内存。
         if (m_pipeline) vkDestroyPipeline(device, m_pipeline, nullptr);
         if (m_pipelineLayout) vkDestroyPipelineLayout(device, m_pipelineLayout, nullptr);
 
@@ -106,7 +106,7 @@ public:
         if (m_depthView) vkDestroyImageView(device, m_depthView, nullptr);
         if (m_depthImage) vkDestroyImage(device, m_depthImage, nullptr);
         if (m_depthMemory) vkFreeMemory(device, m_depthMemory, nullptr);
-        // Our swap chain image views must die before the swap chain they wrap (Context::Shutdown).
+        // 我们创建的 swap chain 图像视图必须先于它们包装的 swap chain 销毁（Context::Shutdown）。
         for (VkImageView view : m_colorViews) {
             if (view) vkDestroyImageView(device, view, nullptr);
         }
@@ -128,15 +128,15 @@ public:
 
 private:
     // =======================================================================
-    // 1. Render pass with TWO attachments: color (swap chain) + depth (D32_FLOAT).
-    //    D3D12 has no direct counterpart: it records the same decisions as
-    //    ClearRenderTargetView + ClearDepthStencilView, a DEPTH_WRITE barrier and
-    //    the DSV format in the PSO.
+    // 1. 有两个附件的 render pass：颜色（swap chain）+ 深度（D32_FLOAT）。
+    //    D3D12 没有直接对应物：它在 ClearRenderTargetView + ClearDepthStencilView、
+    //    DEPTH_WRITE barrier 以及 PSO 的 DSV 格式中表达同样的决策。
+    // =======================================================================
     // =======================================================================
     void CreateRenderPass() {
         VkDevice device = m_context->Device();
 
-        // Attachment 0: the swap chain image the result is presented from (same as VkContext's pass).
+        // 附件 0：用于呈现结果的 swap chain 图像（与 VkContext 的 pass 相同）。
         VkAttachmentDescription color{};
         color.format = m_context->SwapChainFormat();
         color.samples = VK_SAMPLE_COUNT_1_BIT;
@@ -147,15 +147,15 @@ private:
         color.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
         color.finalLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
 
-        // Attachment 1 (new): the depth buffer.
-        //   loadOp = CLEAR        -> the pass starts by writing the clear value 1.0 (farthest) into every texel,
-        //                            just like ClearDepthStencilView(..., D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0).
-        //   storeOp = DONT_CARE   -> depth is only used inside this pass; nobody reads it afterwards,
-        //                            so the driver may discard it (saves memory bandwidth).
-        //   initialLayout = UNDEFINED -> contents from the previous frame are irrelevant (they are cleared),
-        //                            so the pass does not have to preserve them.
-        //   finalLayout = DEPTH_STENCIL_ATTACHMENT_OPTIMAL -> the layout the image stays in after the pass.
-        //   No stencil aspects are used, so stencilLoad/StoreOp are DONT_CARE.
+        // 附件 1（新增）：深度缓冲。
+        //   loadOp = CLEAR        -> pass 开始时把清屏值 1.0（最远）写入每个纹素，
+        //                            对应 ClearDepthStencilView(..., D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0)。
+        //   storeOp = DONT_CARE   -> 深度只在本 pass 内使用，之后无人读取，
+        //                            因此驱动可以丢弃它（节省内存带宽）。
+        //   initialLayout = UNDEFINED -> 上一帧内容无关紧要（会被清掉），
+        //                            因此 pass 无需保留旧内容。
+        //   finalLayout = DEPTH_STENCIL_ATTACHMENT_OPTIMAL -> pass 结束后图像保持的布局。
+        //   不使用 stencil aspect，所以 stencilLoad/StoreOp 为 DONT_CARE。
         VkAttachmentDescription depth{};
         depth.format = kDepthFormat;
         depth.samples = VK_SAMPLE_COUNT_1_BIT;
@@ -166,7 +166,7 @@ private:
         depth.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
         depth.finalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
 
-        // Where the attachments are expected to be while the subpass runs.
+        // 子 pass 运行期间各附件应处的布局。
         VkAttachmentReference colorRef{};
         colorRef.attachment = 0;
         colorRef.layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
@@ -175,18 +175,18 @@ private:
         depthRef.attachment = 1; // index into the attachment array below
         depthRef.layout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
 
-        // The subpass: one color target plus (this is the only new field) the depth-stencil attachment.
-        // Without pDepthStencilAttachment the pass would silently ignore attachment 1 and depth testing
-        // would never happen even though a depth view is attached to the framebuffer.
+        // 子 pass：一个颜色目标，再加上（本示例唯一新增的字段）深度模板附件。
+        // 如果没有 pDepthStencilAttachment，pass 会静默忽略附件 1，
+        // 即使 framebuffer 绑定了深度视图，深度测试也永远不会发生。
         VkSubpassDescription subpass{};
         subpass.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
         subpass.colorAttachmentCount = 1;
         subpass.pColorAttachments = &colorRef;
         subpass.pDepthStencilAttachment = &depthRef;
 
-        // Same "external -> subpass 0" dependency as VkContext, now also covering the depth tests:
-        // the color write happens at COLOR_ATTACHMENT_OUTPUT, depth writes at EARLY/LATE_FRAGMENT_TESTS.
-        // D3D12 expresses the same ordering with a single ResourceBarrier before the draw.
+        // 与 VkContext 相同的「external -> subpass 0」依赖，现在还覆盖深度测试：
+        // 颜色写在 COLOR_ATTACHMENT_OUTPUT，深度写在 EARLY/LATE_FRAGMENT_TESTS。
+        // D3D12 用绘制前的一次 ResourceBarrier 表达相同的顺序约束。
         VkSubpassDependency dependency{};
         dependency.srcSubpass = VK_SUBPASS_EXTERNAL;
         dependency.dstSubpass = 0;
@@ -212,11 +212,11 @@ private:
     }
 
     // =======================================================================
-    // 2. Color image views: one per swap chain image.
-    //    vk::Context keeps its own views private because its render pass created them for a
-    //    color-only pass; a VkImageView is just a description of how to read an image, so we
-    //    query the same swap chain images and make a second set of views for our render pass.
-    //    (No GPU resource is duplicated here - only the lightweight view objects.)
+    // 2. 颜色图像视图：每张 swap chain 图像一个。
+    //    vk::Context 把自己的视图设为私有，因为它的 render pass 是为纯颜色 pass 创建的；
+    //    VkImageView 只是如何读取图像的一份描述，因此我们查询同一批 swap chain 图像，
+    //    为我们的 render pass 再创建一组视图。
+    //    （这里没有复制任何 GPU 资源 —— 只是轻量级的视图对象。）
     // =======================================================================
     void CreateColorImageViews() {
         VkDevice device = m_context->Device();
@@ -242,9 +242,9 @@ private:
     }
 
     // =======================================================================
-    // 3. Depth buffer: VkImage (D32_FLOAT) + VkImageView (aspect = DEPTH).
-    //    D3D12 counterpart: CreateCommittedResource(D3D12_HEAP_TYPE_DEFAULT, initial state
-    //    DEPTH_WRITE, format DXGI_FORMAT_D32_FLOAT) + CreateDepthStencilView.
+    // 3. 深度缓冲：VkImage（D32_FLOAT）+ VkImageView（aspect = DEPTH）。
+    //    D3D12 对应：CreateCommittedResource(D3D12_HEAP_TYPE_DEFAULT，初始状态
+    //    DEPTH_WRITE，格式 DXGI_FORMAT_D32_FLOAT) + CreateDepthStencilView。
     // =======================================================================
     void CreateDepthResources() {
         VkDevice device = m_context->Device();
@@ -265,9 +265,9 @@ private:
         imageInfo.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
         VK_CHECK(vkCreateImage(device, &imageInfo, nullptr, &m_depthImage));
 
-        // Depth memory should live in DEVICE_LOCAL memory (the GPU's own VRAM), unlike the
-        // host-visible buffers we use for vertices/indices. vkGetImageMemoryRequirements tells us
-        // which of the driver's memory type bits are legal for this image.
+        // 深度内存应位于 DEVICE_LOCAL 内存（GPU 自己的显存），不同于顶点/索引用到的
+        // host-visible 缓冲。vkGetImageMemoryRequirements 会告诉我们驱动中哪些内存类型位
+        // 对该图像合法。
         VkMemoryRequirements requirements{};
         vkGetImageMemoryRequirements(device, m_depthImage, &requirements);
         VkMemoryAllocateInfo allocInfo{};
@@ -278,8 +278,8 @@ private:
         VK_CHECK(vkAllocateMemory(device, &allocInfo, nullptr, &m_depthMemory));
         VK_CHECK(vkBindImageMemory(device, m_depthImage, m_depthMemory, 0));
 
-        // The view is what the render pass / framebuffer actually references. A depth image is
-        // only legal to view through VK_IMAGE_ASPECT_DEPTH_BIT (a color view of it would be rejected).
+        // 视图才是 render pass / framebuffer 真正引用的对象。深度图像只能通过
+        // VK_IMAGE_ASPECT_DEPTH_BIT 创建视图（用颜色视图会被拒绝）。
         VkImageViewCreateInfo viewInfo{};
         viewInfo.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
         viewInfo.image = m_depthImage;
@@ -294,11 +294,11 @@ private:
     }
 
     // =======================================================================
-    // 4. Framebuffers: one per swap chain image, each binding {color view, depth view}.
-    //    The attachment order here MUST match the render pass attachment indices:
-    //      index 0 = color (colorRef.attachment == 0)
-    //      index 1 = depth (depthRef.attachment == 1)
-    //    Swapping them makes validation complain about a format mismatch and drawing fails.
+    // 4. Framebuffer：每张 swap chain 图像一个，各自绑定 {颜色视图, 深度视图}。
+    //    这里的附件顺序必须与 render pass 的附件索引一致：
+    //      索引 0 = 颜色（colorRef.attachment == 0）
+    //      索引 1 = 深度（depthRef.attachment == 1）
+    //    顺序对调会让 validation 报格式不匹配，绘制失败。
     // =======================================================================
     void CreateFramebuffers() {
         VkDevice device = m_context->Device();
@@ -320,10 +320,10 @@ private:
     }
 
     // =======================================================================
-    // 5. Geometry buffers: 8 vertices (24 bytes each) + 36 uint16 indices (72 bytes).
-    //    Both are tiny and never change, so - like resource_binding's vertex buffer - they are
-    //    host-visible + coherent: the CPU writes once and the GPU reads them directly, no
-    //    staging copy. (D3D12: upload heap with initial state GENERIC_READ.)
+    // 5. 几何缓冲：8 个顶点（每个 24 字节）+ 36 个 uint16 索引（72 字节）。
+    //    数据量很小且从不改变，因此和 resource_binding 的顶点缓冲一样，使用
+    //    host-visible + coherent：CPU 写一次，GPU 直接读取，无需 staging 拷贝。
+    //    （D3D12：UPLOAD 堆，初始状态 GENERIC_READ。）
     // =======================================================================
     void CreateGeometryBuffers() {
         VkDevice device = m_context->Device();
@@ -343,7 +343,7 @@ private:
     }
 
     // =======================================================================
-    // 6. Pipeline layout (push constants) + VkPipeline (= PSO) with depth state and culling.
+    // 6. 管线布局（push constants）+ VkPipeline（相当于 PSO），包含深度状态与剔除。
     // =======================================================================
     void CreatePipeline() {
         VkDevice device = m_context->Device();
@@ -374,9 +374,9 @@ private:
         stages[1].module = ps;
         stages[1].pName = "main";
 
-        // 6.1 Vertex input: binding 0, stride 24 bytes (common::VertexPC: float3 position + float3 color),
-        //     two attributes: location 0 = POSITION (vec3), location 1 = COLOR (vec3).
-        //     D3D12 counterpart: D3D12_INPUT_LAYOUT_DESC with two D3D12_INPUT_ELEMENT_DESC.
+        // 6.1 顶点输入：binding 0，步长 24 字节（common::VertexPC：float3 position + float3 color），
+        //     两个属性：location 0 = POSITION（vec3），location 1 = COLOR（vec3）。
+        //     D3D12 对应：包含两个 D3D12_INPUT_ELEMENT_DESC 的 D3D12_INPUT_LAYOUT_DESC。
         const VkVertexInputBindingDescription bindingDesc = common::VertexBindingDescription(sizeof(common::VertexPC));
         const auto attrDescs = common::VertexPCAttributes();
 
@@ -387,13 +387,13 @@ private:
         vertexInput.vertexAttributeDescriptionCount = static_cast<uint32_t>(attrDescs.size());
         vertexInput.pVertexAttributeDescriptions = attrDescs.data();
 
-        // Triangle list: every 3 indices form one triangle; 36 indices = 12 triangles = 6 cube faces.
+        // 三角形列表：每 3 个索引组成一个三角形；36 个索引 = 12 个三角形 = 立方体 6 个面。
         VkPipelineInputAssemblyStateCreateInfo inputAssembly{};
         inputAssembly.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
         inputAssembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
 
-        // 6.2 Viewport with NEGATIVE height: the idiomatic Vulkan Y flip (HLSL/D3D clip space is Y up,
-        //     Vulkan NDC is Y down). See the rasterization state below for its effect on winding.
+        // 6.2 负高度视口：Vulkan 中地道的 Y 翻转方式（HLSL/D3D 裁剪空间 Y 向上，
+        //     Vulkan NDC Y 向下）。它对绕序的影响见下方光栅化状态。
         VkViewport viewport{};
         viewport.x = 0.0f;
         viewport.y = static_cast<float>(extent.height);
@@ -413,23 +413,23 @@ private:
         viewportState.scissorCount = 1;
         viewportState.pScissors = &scissor;
 
-        // 6.3 Rasterization: cull back faces + winding, step by step (why COUNTER_CLOCKWISE matches D3D12).
-        //     (1) The cube's faces are wound counter-clockwise (CCW) when seen from outside; both
-        //         backends use the same index list and the same CommonMath.h matrices.
-        //     (2) CommonMath.h's Perspective() keeps clip-space Y pointing up: it does NOT flip Y for
-        //         either API.
-        //     (3) D3D12's FrontCounterClockwise = TRUE is evaluated in D3D's y-down screen-space winding
-        //         convention, which already contains the Y-down mirror once; the CCW-from-outside faces
-        //         are therefore the front faces there (CullMode = BACK drops the others).
-        //     (4) Vulkan's NDC has Y pointing down, so this demo - like every Vulkan demo in the
-        //         repo - uses a negative-height viewport to flip Y back and show the same picture as
-        //         D3D12. That viewport flip cancels Vulkan's Y-down NDC convention, so the rasterizer
-        //         ends up judging the faces in the same un-mirrored winding as D3D12's test: the
-        //         matching pair is
-        //             frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE, cullMode = VK_CULL_MODE_BACK_BIT.
-        //     (5) Measured, not assumed: with frontFace = CLOCKWISE the cube renders inside-out (the
-        //         near faces are culled and the inside of the far faces shows: 17.5% of pixels differ
-        //         from the D3D12 frame, and the frame matches a CPU reference rasterizer with reversed
+        // 6.3 光栅化：背面剔除 + 绕序，逐步说明（为什么 COUNTER_CLOCKWISE 与 D3D12 一致）。
+        //     (1) 从外部看，立方体各面按逆时针（CCW）绕序；两个后端
+        //         使用相同的索引列表和相同的 CommonMath.h 矩阵。
+        //     (2) CommonMath.h 的 Perspective() 保持裁剪空间 Y 向上：它不会为
+        //         任何 API 翻转 Y。
+        //     (3) D3D12 的 FrontCounterClockwise = TRUE 是在 D3D 的 y 向下屏幕空间绕序
+        //         约定下判断的，该约定已经包含一次 Y 向下镜像；因此从外部看 CCW 的面
+        //         在那里就是正面（CullMode = BACK 剔除另外三个面）。
+        //     (4) Vulkan 的 NDC Y 向下，因此本示例（与仓库中所有 Vulkan 示例一样）
+        //         使用负高度视口把 Y 翻回来，使画面与 D3D12 一致。该视口翻转抵消了
+        //         Vulkan 的 Y 向下 NDC 约定，于是光栅化器判断面绕序时采用的实际上是与
+        //         D3D12 测试相同的未镜像方向：匹配组合为
+        //             frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE，cullMode = VK_CULL_MODE_BACK_BIT。
+        //     (5) 来自实测而非假设：配 frontFace = CLOCKWISE 时立方体会内外翻转（
+        //         近面被剔除、只看到远面的内侧：与 D3D12 帧有 17.5% 像素不同，
+        //         且与反向剔除的 CPU 参考光栅化器仅差 0.0001%）。配 COUNTER_CLOCKWISE 时
+        //         同一时刻的 Vulkan 帧与 D3D12 只差约 0.01-0.03%（仅轮廓边缘取整误差）。
         //         culling to 0.0001%). With COUNTER_CLOCKWISE the same-time Vulkan frame differs from
         //         D3D12 by only 0.01-0.03% (silhouette-edge rounding).
         VkPipelineRasterizationStateCreateInfo raster{};
@@ -444,14 +444,14 @@ private:
         multisample.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
         multisample.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
 
-        // 6.4 Depth/stencil state: the heart of this demo.
-        //     depthTestEnable  = TRUE  -> each fragment's depth is compared against the depth buffer.
-        //     depthWriteEnable = TRUE  -> a fragment that passes writes its depth back, so later
-        //                                 fragments behind it are rejected. (Without the write, the
-        //                                 buffer stays at the clear value 1.0 and triangle order decides
-        //                                 what is visible.)
-        //     depthCompareOp   = LESS  -> smaller depth = closer to the camera wins (near = 0, far = 1 in
-        //                                 both Vulkan and D3D12 -> D3D12_COMPARISON_FUNC_LESS).
+        // 6.4 深度/模板状态：本示例的核心。
+        //     depthTestEnable  = TRUE  -> 每个片元的深度都会与深度缓冲比较。
+        //     depthWriteEnable = TRUE  -> 通过测试的片元会写回深度，使之后位于其后的
+        //                                 片元被拒绝。（若不写回，缓冲会停在清屏值 1.0，
+        //                                 可见结果将由三角形绘制顺序决定。）
+        //     depthCompareOp   = LESS  -> 深度更小（离相机更近）者胜出（Vulkan 和 D3D12
+        //                                 都是近 = 0、远 = 1 -> D3D12_COMPARISON_FUNC_LESS）。
+        //     Stencil 未使用：stencilTestEnable = FALSE。
         //     Stencil is unused: stencilTestEnable = FALSE.
         VkPipelineDepthStencilStateCreateInfo depthStencil{};
         depthStencil.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
@@ -463,7 +463,7 @@ private:
         depthStencil.minDepthBounds = 0.0f;
         depthStencil.maxDepthBounds = 1.0f;
 
-        // 6.5 Blending: none, just overwrite (single opaque object).
+        // 6.5 混合：不启用，直接覆盖（单个不透明物体）。
         VkPipelineColorBlendAttachmentState blendAttachment{};
         blendAttachment.blendEnable = VK_FALSE;
         blendAttachment.srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
@@ -481,10 +481,10 @@ private:
         blend.attachmentCount = 1;
         blend.pAttachments = &blendAttachment;
 
-        // 6.6 Pipeline layout = D3D12 root signature: one push constant range covering Transform (b0),
-        //     64 bytes, read by the vertex shader only.
-        //     The D3D12 side has no descriptor tables either: Transform is a root constant
-        //     (SetGraphicsRoot32BitConstants), the direct counterpart of vkCmdPushConstants.
+        // 6.6 管线布局 = D3D12 根签名：一个覆盖 Transform（b0）的 push constant 范围，
+        //     64 字节，仅由顶点着色器读取。
+        //     D3D12 侧也没有描述符表：Transform 是根常量
+        //     （SetGraphicsRoot32BitConstants），直接对应 vkCmdPushConstants。
         VkPushConstantRange pushRange{};
         pushRange.stageFlags = VK_SHADER_STAGE_VERTEX_BIT;
         pushRange.offset = 0;
@@ -496,8 +496,8 @@ private:
         layoutInfo.pPushConstantRanges = &pushRange;
         VK_CHECK(vkCreatePipelineLayout(device, &layoutInfo, nullptr, &m_pipelineLayout));
 
-        // 6.7 Assemble VkPipeline (= PSO). Note renderPass = our depth-enabled pass and the DSV
-        //     format it checks against is the render pass depth attachment's format (D32_FLOAT).
+        // 6.7 组装 VkPipeline（相当于 PSO）。注意 renderPass 是我们带深度的 pass，
+        //     它校验的 DSV 格式就是 render pass 深度附件的格式（D32_FLOAT）。
         VkGraphicsPipelineCreateInfo info{};
         info.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
         info.stageCount = 2;
@@ -523,7 +523,7 @@ private:
     }
 
     // =======================================================================
-    // Per frame: compute the MVP on the CPU, then record one indexed draw into the depth pass.
+    // 每帧：在 CPU 上计算 MVP，然后向带深度的 render pass 录制一次索引绘制。
     // =======================================================================
     void RenderFrame(float time) {
         const vk::Frame frame = m_context->BeginFrame();
@@ -531,9 +531,9 @@ private:
             return; // swap chain invalid, skip this frame (does not happen with a fixed-size window)
         }
 
-        // Transform: the same formula, in the same association order, as the D3D12 side, so both
-        // windows show the same pose down to the last bit of the uploaded matrix.
-        // MVP = P * (V * W) (column-vector convention, so the rightmost matrix applies first).
+        // 变换：与 D3D12 侧使用相同的公式和相同的结合顺序，使两个窗口的画面姿态
+        // 精确一致，直到上传矩阵的最后一位。
+        // MVP = P * (V * W)（列向量约定，因此最右侧矩阵先作用）。
         const common::float4x4 world = ComputeModelMatrix(time);
         const common::float4x4 view = ComputeViewMatrix();
         const common::float4x4 projection = ComputeProjectionMatrix();
@@ -545,8 +545,8 @@ private:
         begin.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
         VK_CHECK(vkBeginCommandBuffer(cmd, &begin));
 
-        // Two clear values in attachment order: [0] = color, [1] = depth (1.0 = farthest, "empty").
-        // D3D12 does the same with ClearRenderTargetView + ClearDepthStencilView before drawing.
+        // 两个清屏值按附件顺序排列：[0] = 颜色，[1] = 深度（1.0 = 最远，即「空」）。
+        // D3D12 在绘制前用 ClearRenderTargetView + ClearDepthStencilView 完成同样的事。
         VkClearValue clears[2]{};
         clears[0].color.float32[0] = common::kClearColor[0];
         clears[0].color.float32[1] = common::kClearColor[1];
@@ -567,17 +567,17 @@ private:
         vkCmdBeginRenderPass(cmd, &pass, VK_SUBPASS_CONTENTS_INLINE);
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pipeline);
 
-        // Push this frame's MVP into the pipeline layout's push constant range (D3D12:
-        // SetGraphicsRoot32BitConstants on root parameter 0 with 16 DWORDs).
+        // 把本帧 MVP 推入管线布局的 push constant 范围（D3D12：
+        // 在根参数 0 上调用 SetGraphicsRoot32BitConstants，传 16 个 DWORD）。
         vkCmdPushConstants(cmd, m_pipelineLayout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(transform), &transform);
 
-        // Bind the vertex buffer (binding 0, offset 0) and the index buffer (uint16 indices).
+        // 绑定顶点缓冲（binding 0，偏移 0）和索引缓冲（uint16 索引）。
         VkDeviceSize vertexOffset = 0;
         vkCmdBindVertexBuffers(cmd, 0, 1, &m_vertexBuffer, &vertexOffset);
         vkCmdBindIndexBuffer(cmd, m_indexBuffer, 0, VK_INDEX_TYPE_UINT16);
 
-        // 36 indices -> 12 triangles. Each vertex is transformed once by the vertex shader and
-        // reused by the faces that share it - that is the point of indexed drawing.
+        // 36 个索引 -> 12 个三角形。每个顶点只被顶点着色器变换一次，
+        // 并被共享它的各个面复用 —— 这正是索引绘制的意义。
         vkCmdDrawIndexed(cmd, kIndexCount, 1, 0, 0, 0);
         vkCmdEndRenderPass(cmd);
 
@@ -586,27 +586,27 @@ private:
     }
 
     // -----------------------------------------------------------------------
-    // CPU-side transforms. All three use common/CommonMath.h so D3D12 and Vulkan build the
-    // exact same 64 bytes; CommonMath stores row-major, the shader's row-vector mul(v, mvp)
-    // compensates for HLSL's column-major read (see the header comment of depth_test.hlsl).
-    // The numbers are identical to the D3D12 side (source/depth_test/d3d12/DepthTestDemo.h).
+    // CPU 侧变换。三者都使用 common/CommonMath.h，使 D3D12 与 Vulkan 构造
+    // 完全相同的 64 字节；CommonMath 按行主序存储，着色器的行向量写法 mul(v, mvp)
+    // 补偿了 HLSL 的列主序读取（见 depth_test.hlsl 的头部注释）。
+    // 数值与 D3D12 侧（source/depth_test/d3d12/DepthTestDemo.h）完全相同。
     // -----------------------------------------------------------------------
 
-    // The cube spins around Y while tilting around X; both angles derive from time (the same
-    // glfwGetTime() clock on both backends), so the animation is frame-rate independent.
+    // 立方体绕 Y 旋转并绕 X 倾斜；两个角度都由时间推导（两个后端使用同一个
+    // glfwGetTime() 时钟），因此动画与帧率无关。
     common::float4x4 ComputeModelMatrix(float time) const {
         const float angle = time * 0.8f;
         return common::Multiply(common::RotateY(angle), common::RotateX(angle * 0.6f));
     }
 
-    // Camera: a right-handed LookAt from an elevated three-quarter view looking at the origin.
+    // 相机：右手系 LookAt，从偏高四分之三视角看向原点。
     common::float4x4 ComputeViewMatrix() const {
         return common::LookAt(common::float3{2.6f, 2.0f, 3.4f},
                               common::float3{0.0f, 0.0f, 0.0f},
                               common::float3{0.0f, 1.0f, 0.0f});
     }
 
-    // Perspective with the window's current aspect ratio; [0, 1] depth range works for both APIs.
+    // 按窗口当前宽高比生成透视矩阵；[0, 1] 深度范围对两个 API 都适用。
     common::float4x4 ComputeProjectionMatrix() const {
         const VkExtent2D extent = m_context->Extent();
         const float aspect = static_cast<float>(extent.width) / static_cast<float>(extent.height);
@@ -614,7 +614,7 @@ private:
     }
 
     // -----------------------------------------------------------------------
-    // Small helpers
+    // 小工具函数
     // -----------------------------------------------------------------------
     static uint32_t FindMemoryType(VkPhysicalDevice physical, uint32_t typeBits, VkMemoryPropertyFlags want) {
         VkPhysicalDeviceMemoryProperties props{};
@@ -627,7 +627,7 @@ private:
         throw std::runtime_error("Vulkan: no memory type satisfies the requested buffer properties");
     }
 
-    // Host-visible + coherent buffer: CPU writes through the mapped pointer, GPU reads directly.
+    // Host-visible + coherent 缓冲：CPU 通过映射指针写入，GPU 直接读取。
     static void CreateHostBuffer(VkDevice device, VkPhysicalDevice physical, VkDeviceSize size,
                                  VkBufferUsageFlags usage, VkBuffer& outBuffer, VkDeviceMemory& outMemory,
                                  void** outMapped) {
@@ -654,18 +654,18 @@ private:
     }
 
     // -----------------------------------------------------------------------
-    // Scene data (frozen contract shared with the D3D12 side)
+    // 场景数据（与 D3D12 侧共享的冻结契约）
     // -----------------------------------------------------------------------
-    // Vulkan spells the 32-bit float depth format VK_FORMAT_D32_SFLOAT (the Vulkan 1.4 headers dropped
-    // the older VK_FORMAT_D32_FLOAT alias); D3D12 calls the same thing DXGI_FORMAT_D32_FLOAT (kDepthFormat there).
-    // Only the depth aspect is viewed/attached, so no stencil component is involved.
+    // Vulkan 中 32 位浮点深度格式写作 VK_FORMAT_D32_SFLOAT（Vulkan 1.4 头文件移除了
+    // 旧的 VK_FORMAT_D32_FLOAT 别名）；D3D12 中对应 DXGI_FORMAT_D32_FLOAT（那边的 kDepthFormat）。
+    // 只使用深度 aspect，不涉及 stencil 分量。
     static constexpr VkFormat kDepthFormat = VK_FORMAT_D32_SFLOAT;
     static constexpr uint32_t kIndexCount = 36; // 6 faces * 2 triangles * 3 indices
 
-    // 8 cube corners, positions in [-1, 1]^3. Each corner gets an RGB color derived from its
-    // position (x -> red, y -> green, z -> blue, kept in [0.25, 1.0] so no corner is invisible
-    // against the black clear color), which makes the faces distinguishable while rotating.
-    // Copied verbatim from the D3D12 side (frozen contract).
+    // 8 个立方体角点，位置在 [-1, 1]^3 内。每个角点的 RGB 颜色由其位置推导
+    // （x -> 红，y -> 绿，z -> 蓝，并保持在 [0.25, 1.0]，避免某个角点在黑色清屏色上
+    // 看不见），这样旋转时各个面可以区分。
+    // 从 D3D12 侧逐字复制（冻结契约）。
     static inline const common::VertexPC kCubeVertices[8] = {
         {{-1.0f, -1.0f, -1.0f}, {0.25f, 0.25f, 0.25f}}, // 0: back-bottom-left
         {{ 1.0f, -1.0f, -1.0f}, {1.00f, 0.25f, 0.25f}}, // 1: back-bottom-right
@@ -677,12 +677,12 @@ private:
         {{-1.0f,  1.0f,  1.00f}, {0.25f, 1.00f, 1.00f}}, // 7: front-top-left
     };
 
-    // 36 uint16 indices: 12 triangles covering the 6 faces. Every face is wound counter-clockwise
-    // when viewed from OUTSIDE the cube (right-handed cross(b-a, c-a) points along the outward normal).
-    // The D3D12 PSO sets FrontCounterClockwise = TRUE, so these are the front faces there; the Vulkan
-    // pipeline uses the matching frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE + VK_CULL_MODE_BACK_BIT
-    // (the negative-height viewport does not change which side is front - see CreatePipeline step 6.3).
-    // Copied verbatim from the D3D12 side (frozen contract).
+    // 36 个 uint16 索引：12 个三角形覆盖 6 个面。从立方体外部观察时每个面均按
+    // 逆时针（CCW）绕序（右手系 cross(b-a, c-a) 指向外法线）。
+    // D3D12 的 PSO 设置 FrontCounterClockwise = TRUE，因此那边这些是正面；Vulkan
+    // 管线使用匹配的 frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE + VK_CULL_MODE_BACK_BIT
+    // （负高度视口不会改变哪一侧是正面 —— 见 CreatePipeline 第 6.3 步）。
+    // 从 D3D12 侧逐字复制（冻结契约）。
     static inline const uint16_t kCubeIndices[36] = {
         4, 5, 6, 4, 6, 7, // +Z face
         1, 0, 3, 1, 3, 2, // -Z face
