@@ -188,9 +188,37 @@ gate yet):
 Pixel comparison between backends needs a static picture: with `--frames 30` the
 `resource_binding` demos animate their constants from wall-clock time, so two runs of the
 *same* backend already differ by ~4% of the pixels. `min_triangle` is static and its
-D3D12 and Vulkan captures were pixel-identical (0 differing pixels out of 921600). Any
-demo meant to be compared pixel by pixel must freeze its animation (fixed time step or a
-`--freeze` style switch); do not judge an animated demo by a screenshot diff.
+D3D12 and Vulkan captures were pixel-identical (0 differing pixels out of 921600).
+
+## Cross-backend pixel comparison with `--freeze-time` (T10)
+
+`--freeze-time <seconds>` gives every frame the same `FrameInfo::time`, so an animated demo
+can be captured at an identical phase on both backends. The switch lives in
+`common/AppCommon.h` / `common/DemoRunner.h`, therefore every demo supports it without
+demo-side code.
+
+Measured on `37c6844` with `depth_test` (rotating cube, the demo that started this rule):
+
+| Command (both backends) | Differing pixels of 921600 |
+| --- | --- |
+| `--frames 30 --freeze-time 0.35 --screenshot <abs.ppm>` | 0 (0.00%) |
+| `--frames 30 --freeze-time 0.723 --screenshot <abs.ppm>` | 0 (0.00%) |
+| `--frames 30 --freeze-time 1.15 --screenshot <abs.ppm>` | 0 (0.00%) |
+
+Three independent phases, bit-identical output: the D3D12 and Vulkan `depth_test` paths
+agree on geometry, winding, depth test and colour, not just "within tolerance". This is
+what pins down the contract detail `frontFace = COUNTER_CLOCKWISE` + `cullMode = BACK` (the
+reasoning chain is in `docs/depth_test.md` and in `DepthTestDemo.h`).
+
+Without `--freeze-time` the same comparison is meaningless: capturing `depth_test` once per
+backend at `--frames 30` gave **19.9%** differing pixels, and `max channel delta 255` -
+that number is a phase difference, not a defect, and it must never be written down as a
+regression.
+
+Capture cost, same commit (`--frames 120 --self-test --screenshot <abs.ppm>`): D3D12 2.4 s,
+Vulkan 2.9 s. Before T10 the Vulkan capture path copied the back buffer every frame and the
+same run took 61.8 s (~0.5 s/frame); the copy now happens only on the final frame, so
+screenshot runs are no longer something to avoid.
 
 ## Extending the gate
 
