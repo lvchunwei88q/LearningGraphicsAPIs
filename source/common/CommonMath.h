@@ -12,8 +12,14 @@
 // Conventions (written down once so no demo gets them backwards):
 //   * Vectors are column vectors: a transform is applied as v' = M * v.
 //   * float4x4 stores values mathematically row-major: m[row][col], rows 0..3, cols 0..3.
-//   * When uploading to HLSL, declare the constant as `row_major float4x4` (or upload the
-//     same bytes and use `mul(M, v)`) so the shader reads the matrix exactly as stored here.
+//   * Uploading to HLSL: upload the 64 bytes of float4x4 unchanged and declare the shader matrix
+//     with its default column-major layout, then multiply as a row vector:
+//         cbuffer Transform : register(b0) { float4x4 mvp; };
+//         output.position = mul(float4(pos, 1), mvp);
+//     The default column-major layout reads those row-major bytes transposed (M^T), and
+//     mul(v, M^T) = (M * v)^T — mathematically identical to TransformPoint(M, v) on the CPU.
+//     (If you instead declared `row_major float4x4`, you would have to multiply as mul(M, v).
+//     Do not mix the two: this project uses the default-column-major + mul(v, M) form.)
 //   * Angles are radians.
 //   * Clip-space depth range is [0, 1] for BOTH D3D12 and Vulkan (Vulkan's default is 0..1
 //     and D3D12's is 0..1), so one Perspective() matrix serves both. Vulkan demos already use

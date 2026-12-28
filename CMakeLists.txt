@@ -214,6 +214,35 @@ add_graphics_demo(resource_binding
         ${SOURCE_DIR}/resource_binding/vulkan/ResourceBindingDemo.h
         ${SOURCE_DIR}/resource_binding/vulkan/ShaderBinding.cpp)
 
+# Depth test: rotating 3D cube with a D32_FLOAT depth buffer, back-face culling and MVP constants.
+# The shared HLSL is shaders/depth_test.hlsl; the Vulkan sources live in source/depth_test/vulkan/*
+# (Vulkan side). Until they exist, a generated placeholder main keeps the vulkan_depth_test target
+# buildable; once source/depth_test/vulkan/main.cpp is present, a re-configure (build.bat) swaps in
+# the real sources automatically, so this file does not need to be edited when the Vulkan demo lands.
+set(DEPTH_TEST_VULKAN_SOURCES "")
+if (EXISTS ${SOURCE_DIR}/depth_test/vulkan/main.cpp)
+    file(GLOB DEPTH_TEST_VULKAN_SOURCES CONFIGURE_DEPENDS
+        ${SOURCE_DIR}/depth_test/vulkan/*.cpp
+        ${SOURCE_DIR}/depth_test/vulkan/*.h)
+else()
+    set(DEPTH_TEST_VULKAN_PLACEHOLDER ${CMAKE_BINARY_DIR}/generated/depth_test_vulkan_placeholder.cpp)
+    file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/generated)
+    # Generated into the build tree only; never committed and never copied to source/.
+    file(WRITE ${DEPTH_TEST_VULKAN_PLACEHOLDER}
+        "// Generated placeholder from CMakeLists.txt: source/depth_test/vulkan/main.cpp is not present yet.\n"
+        "// It only exists so the vulkan_depth_test target links while the Vulkan demo is in progress.\n"
+        "int main() { return 0; }\n")
+    set(DEPTH_TEST_VULKAN_SOURCES ${DEPTH_TEST_VULKAN_PLACEHOLDER})
+endif()
+add_graphics_demo(depth_test
+    SHADER_SET depth_test
+    HLSL ${SHADER_DIR}/depth_test.hlsl
+    D3D12_SOURCES
+        ${SOURCE_DIR}/depth_test/d3d12/main.cpp
+        ${SOURCE_DIR}/depth_test/d3d12/DepthTestDemo.h
+    VULKAN_SOURCES
+        ${DEPTH_TEST_VULKAN_SOURCES})
+
 # Build all HLSL outputs first; every demo executable depends on this target.
 add_custom_target(shaders DEPENDS ${SHADER_OUTPUTS})
 foreach(_demo_target IN LISTS GRAPHICS_DEMO_TARGETS)

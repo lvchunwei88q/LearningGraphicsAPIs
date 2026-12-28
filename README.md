@@ -14,6 +14,7 @@ descriptors are bound to the pipeline.
 | `source/common/vulkan/` | Vulkan foundation: instance, validation layers, surface, device, swap chain, render pass, command buffers, synchronization |
 | `source/min_triangle/` | Minimal triangle test: `TriangleDemo.h` + a thin `main.cpp` each under `d3d12/` and `vulkan/` (root signature/pipeline layout -> PSO -> draw; the shared loop is in `common/DemoRunner.h`) |
 | `source/resource_binding/` | Resource binding test: vertex buffer + per-frame constants + descriptor table/descriptor set; `ResourceBindingDemo.h` owns the pipeline, `main.cpp` is a thin entry point, `ShaderBinding.*` owns the resources |
+| `source/depth_test/` | Depth test test: rotating 3D cube with a D32_FLOAT depth buffer, back-face culling and MVP constants (D3D12 implemented; Vulkan counterpart pending its source files) |
 | `shaders/triangle.hlsl` | HLSL for the minimal triangle; built with `dxc` into DXIL (D3D12) and SPIR-V (Vulkan) |
 | `shaders/resource_binding.hlsl` | HLSL for the resource binding test (vertex input + b0 constants + b1 constant buffer) |
 | `ThirdParty/` | Local third-party libraries (prebuilt GLFW binaries + volk sources), each with its own LICENSE |

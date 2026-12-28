@@ -1,10 +1,14 @@
 // ---------------------------------------------------------------------------
-// Vertex.h: the shared vertex format for the learning examples, plus tiny helpers
+// Vertex.h: the shared vertex formats for the learning examples, plus tiny helpers
 // that translate the same data layout into each backend's input descriptions.
 //
 // Layouts (kept deliberately small, matching the shaders in shaders/*.hlsl):
-//   VertexPC   : position (float2) + color (float3)        = 20 bytes
-//   VertexPCU  : position (float2) + color (float3) + uv   = 28 bytes
+//   VertexPC   : position (float3) + color (float3)                = 24 bytes
+//   VertexPCU  : position (float3) + color (float3) + uv (float2)  = 32 bytes
+//
+// The 3D position is shared by depth_test and every following 3D example; the 2D
+// resource_binding demo keeps its own demo::Vertex (float2 position) so that its
+// original 20-byte layout and behavior stay untouched.
 //
 // The backend helpers are only compiled when the matching graphics header has
 // already been included (d3d12.h for D3D12, volk.h/vulkan.h for Vulkan). That way
@@ -18,21 +22,21 @@
 
 namespace common {
 
-// Position + color, matching the existing resource_binding vertex (20 bytes).
+// Position + color (24 bytes): the frozen depth_test vertex format.
 struct VertexPC {
-    float position[2];
+    float position[3];
     float color[3];
 };
 
-// Position + color + UV, for texture demos (28 bytes).
+// Position + color + UV (32 bytes), for texture demos.
 struct VertexPCU {
-    float position[2];
+    float position[3];
     float color[3];
     float uv[2];
 };
 
-static_assert(sizeof(VertexPC) == 20, "VertexPC must stay tightly packed at 20 bytes");
-static_assert(sizeof(VertexPCU) == 28, "VertexPCU must stay tightly packed at 28 bytes");
+static_assert(sizeof(VertexPC) == 24, "VertexPC must stay tightly packed at 24 bytes");
+static_assert(sizeof(VertexPCU) == 32, "VertexPCU must stay tightly packed at 32 bytes");
 
 } // namespace common
 
@@ -46,7 +50,7 @@ namespace common {
 
 inline D3D12_INPUT_LAYOUT_DESC VertexPCInputLayout() {
     static const D3D12_INPUT_ELEMENT_DESC elements[] = {
-        {"POSITION", 0, DXGI_FORMAT_R32G32_FLOAT, 0,
+        {"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0,
          static_cast<UINT>(offsetof(VertexPC, position)), D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0},
         {"COLOR", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0,
          static_cast<UINT>(offsetof(VertexPC, color)), D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0},
@@ -56,7 +60,7 @@ inline D3D12_INPUT_LAYOUT_DESC VertexPCInputLayout() {
 
 inline D3D12_INPUT_LAYOUT_DESC VertexPCUInputLayout() {
     static const D3D12_INPUT_ELEMENT_DESC elements[] = {
-        {"POSITION", 0, DXGI_FORMAT_R32G32_FLOAT, 0,
+        {"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0,
          static_cast<UINT>(offsetof(VertexPCU, position)), D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0},
         {"COLOR", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0,
          static_cast<UINT>(offsetof(VertexPCU, color)), D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0},
@@ -89,14 +93,14 @@ inline VkVertexInputBindingDescription VertexBindingDescription(std::uint32_t st
 
 inline std::array<VkVertexInputAttributeDescription, 2> VertexPCAttributes() {
     return {{
-        {0, 0, VK_FORMAT_R32G32_SFLOAT, static_cast<std::uint32_t>(offsetof(VertexPC, position))},
+        {0, 0, VK_FORMAT_R32G32B32_SFLOAT, static_cast<std::uint32_t>(offsetof(VertexPC, position))},
         {1, 0, VK_FORMAT_R32G32B32_SFLOAT, static_cast<std::uint32_t>(offsetof(VertexPC, color))},
     }};
 }
 
 inline std::array<VkVertexInputAttributeDescription, 3> VertexPCUAttributes() {
     return {{
-        {0, 0, VK_FORMAT_R32G32_SFLOAT, static_cast<std::uint32_t>(offsetof(VertexPCU, position))},
+        {0, 0, VK_FORMAT_R32G32B32_SFLOAT, static_cast<std::uint32_t>(offsetof(VertexPCU, position))},
         {1, 0, VK_FORMAT_R32G32B32_SFLOAT, static_cast<std::uint32_t>(offsetof(VertexPCU, color))},
         {2, 0, VK_FORMAT_R32G32_SFLOAT, static_cast<std::uint32_t>(offsetof(VertexPCU, uv))},
     }};
