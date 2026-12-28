@@ -1,8 +1,8 @@
-// D3D12 compute_shader entry point.
-// Shared scaffolding (command line, window, context, frame loop, timing, --screenshot/--self-test)
-// lives in common/DemoRunner.h; this example's code is next to this file:
-//   ComputeShaderResources.h — one-time setup (compute/present root signatures + PSOs, UAV texture with u0/t0 views)
-//   ComputeShaderDemo.h      — per-frame recording: Dispatch(160,90,1) plasma -> barrier -> fullscreen present
+// D3D12 compute_shader 入口。
+// 共享脚手架（命令行、窗口、context、帧循环、计时、--screenshot/--self-test）
+// 位于 common/DemoRunner.h；本示例代码与本文件同级：
+//   ComputeShaderResources.h — 一次性设置（compute/present 根签名 + PSO、带 u0/t0 视图的 UAV 纹理）
+//   ComputeShaderDemo.h      — 逐帧录制：Dispatch(160,90,1) plasma -> 屏障 -> 全屏 present
 #include "ComputeShaderDemo.h"
 
 #include "DemoRunner.h"

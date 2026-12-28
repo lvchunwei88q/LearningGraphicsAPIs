@@ -1,8 +1,8 @@
-// Vulkan compute_shader entry point.
-// Shared scaffolding (command line, window, context, frame loop, timing, --screenshot/--self-test)
-// lives in common/DemoRunner.h; the example code is next to this file:
-//   ComputeShaderResources.h — one-time creation (storage/sampled image, sampler, compute + present sets, pipelines)
-//   ComputeShaderDemo.h      — per-frame recording (dispatch -> barrier -> fullscreen present -> barrier)
+// Vulkan compute_shader 入口。
+// 共享脚手架（命令行、窗口、context、帧循环、计时、--screenshot/--self-test）
+// 位于 common/DemoRunner.h；示例代码与本文件同级：
+//   ComputeShaderResources.h — 一次性创建（storage/sampled 图像、采样器、compute + present 集、管线）
+//   ComputeShaderDemo.h      — 逐帧录制（dispatch -> 屏障 -> 全屏 present -> 屏障）
 #include <volk.h>
 
 #include "VkContext.h"

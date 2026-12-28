@@ -1,37 +1,37 @@
 // ---------------------------------------------------------------------------
-// compute_plasma.hlsl — shared compute shader for D3D12 and Vulkan (cs_6_0 / SPIR-V compute).
+// compute_plasma.hlsl —— D3D12 与 Vulkan 共用的 compute shader（cs_6_0 / SPIR-V compute）。
 //
-// One [numthreads(8,8,1)] compute shader fills an RGBA8_UNORM 1280x720 UAV texture with an
-// animated plasma pattern plus coordinate rulers; the existing fullscreen present pass
-// (shaders/render_to_texture_present.hlsl) then samples that same texture as an SRV and draws it
-// to the back buffer. There is no vertex buffer, no rasterizer input and no viewport in the
+// 一个 [numthreads(8,8,1)] compute shader 把动画 plasma 图案及坐标标尺填进 RGBA8_UNORM
+// 1280x720 UAV 纹理；现有的全屏 present pass（shaders/render_to_texture_present.hlsl）
+// 再把同一张纹理作为 SRV 采样并画到后台缓冲。compute pass 本身没有顶点缓冲、
+// 没有光栅化输入，也没有视口。
 // compute pass itself.
+// 接口：
+//   常量 b0 ComputeParams（16 字节，compute 阶段）：
+//       float time    偏移 0  ：秒（与其他 demo 相同的 FrameInfo::time；--freeze-time 可固定）
+//       float width   偏移 4  ：纹理宽度像素（1280）
+//       float height  偏移 8  ：纹理高度像素（720）
+//       float padding 偏移 12 ：未使用（让块保持干净的 4 个 float）
+//     D3D12 ：根常量（SetComputeRoot32BitConstants，4 个 DWORD）
+//     Vulkan：push constants（vkCmdPushConstants，16 字节，VK_SHADER_STAGE_COMPUTE_BIT）
+//   输出 u0 gOutput：RWTexture2D<float4>，RGBA8_UNORM 1280x720
+//     D3D12 ：描述符表中的 UAV 描述符（根参数 1）
+//     Vulkan：描述符 set 0，binding 0（STORAGE_IMAGE）
+//   为什么用 RGBA8_UNORM：与 render_to_texture 的离屏颜色目标格式相同，因此未修改的
+//   POINT/CLAMP present 着色器无需改变格式即可采样；写入自动钳制到 [0,1]
+//   （无需手动 float clamp），8-bit 量化在平滑的 plasma 渐变上不可见。半浮点目标
+//   （R16G16B16A16_FLOAT）只会增加带宽。
 //
-// Interface:
-//   Constants b0 ComputeParams (16 bytes, compute stage):
-//       float time     offset 0  : seconds (same FrameInfo::time as every other demo; --freeze-time pins it)
-//       float width    offset 4  : texture width in pixels  (1280)
-//       float height   offset 8  : texture height in pixels (720)
-//       float padding  offset 12 : unused (keeps the block a clean 4 floats)
-//     D3D12 : root constants (SetComputeRoot32BitConstants, 4 DWORDs)
-//     Vulkan: push constants (vkCmdPushConstants, 16 bytes, VK_SHADER_STAGE_COMPUTE_BIT)
-//   Output u0 gOutput : RWTexture2D<float4>, RGBA8_UNORM 1280x720
-//     D3D12 : UAV descriptor in a descriptor table (root parameter 1)
-//     Vulkan: descriptor set 0, binding 0 (STORAGE_IMAGE)
-//   Why RGBA8_UNORM: it is the same format as render_to_texture's offscreen color target, so the
-//   unmodified POINT/CLAMP present shader samples it with no format changes; stores are clamped
-//   to [0,1] automatically (no manual float clamp), and 8-bit quantization is invisible on smooth
-//   plasma gradients. A half-float target (R16G16B16A16_FLOAT) would only add bandwidth.
-//
-// Dispatch geometry: 1280 / 8 = 160 and 720 / 8 = 90 are both exact (720 = 8 * 90, no partial
-// group row), so Dispatch(160, 90, 1) launches exactly 160*90*64 = 921,600 threads = 1280*720
-// pixels and every thread is in range; there is NO out-of-bounds row for 1280x720.
-// The bounds guard below is purely defensive for other window sizes: Dispatch GroupsX/GroupsY in
-// C++ use ceil(size / 8), so a size not divisible by 8 would launch extra threads; those threads
-// return immediately and do NOT write (skip, not clamp — no pixel outside the texture is ever
-// addressed). For the fixed 1280x720 window the guard never triggers.
-// Pixel mapping: dispatchThreadId.xy is the integer texel coordinate (0,0) = top-left, x right,
-// y down. The coordinate rulers (bright ticks along the top and left edges + white origin square
+// Dispatch 几何：1280 / 8 = 160、720 / 8 = 90 都整除（720 = 8 * 90，没有不完整组行），
+// 因此 Dispatch(160, 90, 1) 恰好启动 160*90*64 = 921,600 个线程 = 1280*720 像素，
+// 且每个线程都在范围内；1280x720 没有越界行。
+// 下方边界保护纯粹为其他窗口尺寸防御：C++ 中 Dispatch 的 GroupsX/GroupsY 使用
+// ceil(size / 8)，因此不能被 8 整除的尺寸会启动额外线程；这些线程立即返回且不写入
+// （跳过而不是钳制——不会访问纹理外的像素）。固定 1280x720 窗口下保护永不触发。
+// 像素映射：dispatchThreadId.xy 是整数纹素坐标，(0,0) = 左上角，x 向右，
+// y 向下。坐标标尺（顶部和左侧边缘的亮刻度 + 像素 (0,0) 的白色原点方块）
+// 让翻转或交换的 gid->pixel 映射在截图中一眼可见。
+// ---------------------------------------------------------------------------
 // at pixel (0,0)) make a flipped or swapped gid->pixel mapping obvious in a screenshot.
 // ---------------------------------------------------------------------------
 
@@ -45,10 +45,10 @@ struct ComputeParams {
 #if defined(SPIRV_PUSH_CONSTANTS)
 [[vk::push_constant]]
 ConstantBuffer<ComputeParams> Params : register(b0);
-// Explicit set/binding for Vulkan: storage image at set 0 binding 0.
-// [[vk::image_format("rgba8")]] is REQUIRED here: without it dxc's SPIR-V backend types an
-// RWTexture2D<float4> as Rgba32f, which does not match the RGBA8_UNORM storage image view the
-// host creates. With it the SPIR-V image format is Rgba8 (VK_FORMAT_R8G8B8A8_UNORM).
+// 为 Vulkan 显式指定 set/binding：storage image 在 set 0 binding 0。
+// 这里 [[vk::image_format("rgba8")]] 是必需的：没有它，dxc 的 SPIR-V 后端会把
+// RWTexture2D<float4> 类型化为 Rgba32f，与宿主创建的 RGBA8_UNORM storage image 视图不匹配。
+// 加上后 SPIR-V image format 为 Rgba8（VK_FORMAT_R8G8B8A8_UNORM）。
 [[vk::binding(0, 0)]] [[vk::image_format("rgba8")]] RWTexture2D<float4> gOutput : register(u0);
 #else
 ConstantBuffer<ComputeParams> Params : register(b0);
@@ -64,26 +64,26 @@ void CSMain(uint3 dispatchThreadId : SV_DispatchThreadID) {
         return; // out-of-range threads for non-multiple-of-8 sizes
     }
 
-    // Pixel-center UV: (0.5/width, 0.5/height) at top-left, v grows downward.
+    // 像素中心 UV：左上角为 (0.5/width, 0.5/height)，v 向下增长。
     const float2 uv = (float2(pixel) + 0.5f) / float2(Params.width, Params.height);
     const float aspect = Params.width / Params.height;
-    // Aspect-corrected position centered on the screen: |p.y| <= 0.5, |p.x| <= 0.5 * aspect.
+    // 以屏幕为中心的宽高比校正坐标：|p.y| <= 0.5，|p.x| <= 0.5 * aspect。
     const float2 p = float2((uv.x - 0.5f) * aspect, uv.y - 0.5f);
     const float r = length(p);
     const float angle = atan2(p.y, p.x);
     const float t = Params.time;
 
-    // Plasma: concentric rings (r * 36) warped by a four-lobe angular term; time moves the rings
-    // inward/outward (-t * 2.5) and slowly rotates the lobes (+t * 0.7). Three cosine phases 120
-    // degrees apart cycle through rainbow colors; 0.5 + 0.5*cos stays inside [0, 1].
+    // Plasma：同心圆环（r * 36）被四叶角向项扭曲；time 使圆环
+    // 向内/向外移动（-t * 2.5）并缓慢旋转叶瓣（+t * 0.7）。三个相位相差 120 度的
+    // 余弦循环出彩虹色；0.5 + 0.5*cos 保持在 [0, 1]。
     const float v = r * 36.0f - t * 2.5f + 3.0f * sin(angle * 4.0f + t * 0.7f);
     float3 color = 0.5f + 0.5f * cos(v + float3(0.0f, 2.0943951f, 4.1887902f));
 
-    // Coordinate reference rulers (integer math, identical on both backends):
-    //   * top edge   : 3 px wide x 12 px tall yellow ticks every 64 px in x
-    //   * left edge  : 12 px wide x 3 px tall yellow ticks every 64 px in y
-    //   * origin     : 16 x 16 white square at pixel (0,0) = top-left
-    // They double as a pixel coordinate scale in the frozen screenshot.
+    // 坐标参考标尺（整数运算，两个后端完全一致）：
+    //   * 顶边：每 64 px 在 x 方向 3 px 宽 x 12 px 高的黄色刻度
+    //   * 左边：每 64 px 在 y 方向 12 px 宽 x 3 px 高的黄色刻度
+    //   * 原点：像素 (0,0)（左上角）的 16 x 16 白色方块
+    // 它们在冻结截图中同时充当像素坐标标尺。
     const bool topTick = (pixel.y < 12u) && ((pixel.x % 64u) < 3u);
     const bool leftTick = (pixel.x < 12u) && ((pixel.y % 64u) < 3u);
     const bool origin = (pixel.x < 16u) && (pixel.y < 16u);

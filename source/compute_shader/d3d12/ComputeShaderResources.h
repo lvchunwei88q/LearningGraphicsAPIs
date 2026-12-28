@@ -1,41 +1,41 @@
 // ---------------------------------------------------------------------------
-// [Compute Shader] D3D12 resources — creation and one-time setup
+// [Compute Shader] D3D12 资源 —— 创建与一次性设置
 //
-// Split from ComputeShaderDemo.h (same pattern as the previous demos): this file owns everything
-// created once in Init():
-//   1. Compute root signature:
-//        param 0: b0 root constants, 4 DWORDs = 16 bytes (ComputeParams: time, width, height, pad)
-//        param 1: descriptor table with one UAV (u0) for gOutput
-//        flags  : NONE (compute pipelines do not use the input assembler)
-//   2. Present root signature (same as render_to_texture): descriptor table with one SRV (t0)
-//      + static sampler s0 (POINT + CLAMP); no constants. Reused by the present PSO, which is
-//      built from the UNMODIFIED shaders/render_to_texture_present.hlsl (as required by T18).
-//   3. UAV texture: R8G8B8A8_UNORM, context.Width() x context.Height(), DEFAULT heap,
-//      ALLOW_UNORDERED_ACCESS, initial state UNORDERED_ACCESS, no clear value (every pixel is
-//      overwritten by the dispatch each frame).
-//      One descriptor heap (CBV_SRV_UAV, SHADER_VISIBLE, 2 entries) holds TWO views of the SAME
-//      texture:
-//        entry 0: UAV (u0) for the compute shader write
-//        entry 1: SRV (t0) for the present pixel shader read
-//   4. Compute PSO (compute_plasma.cs.cso).
-//   5. Present PSO: uses render_to_texture_present.vs.cso / .ps.cso — the exact same compiled
-//      fullscreen-triangle shader as render_to_texture's pass 2; empty input layout (SV_VertexID),
-//      CULL NONE, depth OFF, DSVFormat UNKNOWN, RTV format = back-buffer format.
+// 从 ComputeShaderDemo.h 拆出（与前面 demo 相同模式）：本文件负责 Init() 中只创建一次的内容：
+//   1. Compute 根签名：
+//        param 0：b0 根常量，4 个 DWORD = 16 字节（ComputeParams：time, width, height, pad）
+//        param 1：含一个 UAV（u0）的描述符表，用于 gOutput
+//        flags  ：NONE（compute 管线不使用输入装配器）
+//   2. Present 根签名（同 render_to_texture）：含一个 SRV（t0）的描述符表
+//      + 静态采样器 s0（POINT + CLAMP）；没有常量。由 present PSO 复用，后者由
+//      未修改的 shaders/render_to_texture_present.hlsl 构建（T18 要求）。
+//   3. UAV 纹理：R8G8B8A8_UNORM，context.Width() x context.Height()，DEFAULT 堆，
+//      ALLOW_UNORDERED_ACCESS，初始状态 UNORDERED_ACCESS，无清屏值（每帧每个像素
+//      都会被 dispatch 覆盖）。
+//      一个描述符堆（CBV_SRV_UAV，SHADER_VISIBLE，2 项）保存同一张纹理的两个视图：
+//        entry 0：UAV（u0），供 compute shader 写入
+//        entry 1：SRV（t0），供 present pixel shader 读取
+//   4. Compute PSO（compute_plasma.cs.cso）。
+//   5. Present PSO：使用 render_to_texture_present.vs.cso / .ps.cso —— 与 render_to_texture
+//      的 pass 2 完全相同的全屏三角形着色器；空输入布局（SV_VertexID），
+//      CULL NONE，关闭深度，DSVFormat UNKNOWN，RTV 格式 = 后台缓冲格式。
 //
-// Resource states across one frame:
-//   UAV texture : UNORDERED_ACCESS -(dispatch writes)-> UNORDERED_ACCESS
-//                 -(barrier)-> PIXEL_SHADER_RESOURCE (present PS samples it as SRV)
-//                 -(barrier)-> UNORDERED_ACCESS (ready for next frame's dispatch)
-//   back buffer : PRESENT -(barrier)-> RENDER_TARGET -(barrier)-> PRESENT
+// 一帧中的资源状态：
+//   UAV 纹理：UNORDERED_ACCESS -(dispatch 写入)-> UNORDERED_ACCESS
+//             -(barrier)-> PIXEL_SHADER_RESOURCE（present PS 作为 SRV 采样）
+//             -(barrier)-> UNORDERED_ACCESS（为下一帧 dispatch 做准备）
+//   后台缓冲：PRESENT -(barrier)-> RENDER_TARGET -(barrier)-> PRESENT
 //
-// D3D12 <-> Vulkan mapping for the compute-specific pieces:
-//   compute root signature b0 16B root constants       <-> vkCmdPushConstants(16 bytes, VK_SHADER_STAGE_COMPUTE_BIT, 0)
-//   UAV descriptor table (u0)                          <-> descriptor set 0 binding 0 (STORAGE_IMAGE, rgba8)
-//   RWTexture2D<float4> gOutput                         <-> image2D with [[vk::image_format("rgba8")]] -> Rgba8
-//   Dispatch(160, 90, 1) with [numthreads(8,8,1)]       <-> vkCmdDispatch(160, 90, 1)
-//   UNORDERED_ACCESS -> PIXEL_SHADER_RESOURCE barrier   <-> VK_IMAGE_LAYOUT_GENERAL / pipeline barrier
-//                                                           (GENERAL -> SHADER_READ_ONLY_OPTIMAL)
-//   present SRV (t0) + static sampler POINT/CLAMP       <-> descriptor set 0 binding 0 SAMPLED_IMAGE + binding 1 SAMPLER
+// Compute 相关部分的 D3D12 <-> Vulkan 对应：
+//   compute 根签名 b0 16B 根常量          <-> vkCmdPushConstants(16 字节, VK_SHADER_STAGE_COMPUTE_BIT, 0)
+//   UAV 描述符表（u0）                     <-> 描述符 set 0 binding 0（STORAGE_IMAGE, rgba8）
+//   RWTexture2D<float4> gOutput            <-> 带 [[vk::image_format("rgba8")]] 的 image2D -> Rgba8
+//   Dispatch(160, 90, 1) 配合 [numthreads(8,8,1)] <-> vkCmdDispatch(160, 90, 1)
+//   UNORDERED_ACCESS -> PIXEL_SHADER_RESOURCE 屏障 <-> VK_IMAGE_LAYOUT_GENERAL / pipeline barrier
+//                                                       (GENERAL -> SHADER_READ_ONLY_OPTIMAL)
+//   present SRV（t0）+ 静态采样器 POINT/CLAMP <-> 描述符 set 0 binding 0 SAMPLED_IMAGE + binding 1 SAMPLER
+//   DrawInstanced(3, 1, 0, 0)              <-> vkCmdDraw(3, 1, 0, 0)
+// ---------------------------------------------------------------------------
 //   DrawInstanced(3, 1, 0, 0)                           <-> vkCmdDraw(3, 1, 0, 0)
 // ---------------------------------------------------------------------------
 #pragma once
@@ -61,12 +61,12 @@ using Microsoft::WRL::ComPtr;
 
 class ComputeShaderResources {
 public:
-    // RGBA8_UNORM: same format as render_to_texture's offscreen target, so the unmodified present
-    // shader works unchanged; stores clamp to [0,1] automatically. See compute_plasma.hlsl.
+    // RGBA8_UNORM：与 render_to_texture 的离屏目标格式相同，因此未修改的 present
+    // 着色器可以直接工作；写入自动钳制到 [0,1]。见 compute_plasma.hlsl。
     static constexpr DXGI_FORMAT kTextureFormat = DXGI_FORMAT_R8G8B8A8_UNORM;
     static constexpr UINT kThreadGroupSize = 8; // must match [numthreads(8, 8, 1)] in compute_plasma.hlsl
 
-    // Must match ComputeParams in shaders/compute_plasma.hlsl (16 bytes, b0).
+    // 必须匹配 shaders/compute_plasma.hlsl 中的 ComputeParams（16 字节，b0）。
     struct ComputeParams {
         float time;
         float width;
@@ -84,8 +84,8 @@ public:
         CreateCommandList();
     }
 
-    // Resets the demo command list for this frame slot. A reset command list forgets root
-    // signatures, PSOs and descriptor heaps, so ComputeShaderDemo.h binds them per pass.
+    // 为当前帧槽重置 demo 命令列表。重置后的命令列表会忘记根签名、PSO 和描述符堆，
+    // 因此 ComputeShaderDemo.h 在每个 pass 中重新绑定。
     ID3D12GraphicsCommandList* BeginRecording(UINT slot) {
         HR(m_cmdList->Reset(m_context->AllocatorOf(slot), nullptr));
         return m_cmdList.Get();
@@ -110,11 +110,11 @@ public:
     ID3D12PipelineState* ComputePipelineState() const { return m_computePipelineState.Get(); }
     D3D12_GPU_DESCRIPTOR_HANDLE UavTableHandle() const { return m_uavGpuHandle; }
     ID3D12Resource* Texture() const { return m_texture.Get(); }
-    // 160 x 90 x 1 for 1280x720 (rounded up so non-multiple-of-8 sizes still cover every texel).
+    // 1280x720 对应 160 x 90 x 1（向上取整，使非 8 倍数尺寸也能覆盖每个纹素）。
     UINT DispatchGroupsX() const { return (m_context->Width() + kThreadGroupSize - 1) / kThreadGroupSize; }
     UINT DispatchGroupsY() const { return (m_context->Height() + kThreadGroupSize - 1) / kThreadGroupSize; }
 
-    // --- present pass (reuses render_to_texture_present.hlsl) ---
+    // --- present pass（复用 render_to_texture_present.hlsl）---
     ID3D12RootSignature* PresentRootSignature() const { return m_presentRootSignature.Get(); }
     ID3D12PipelineState* PresentPipelineState() const { return m_presentPipelineState.Get(); }
     ID3D12DescriptorHeap* DescriptorHeap() const { return m_descriptorHeap.Get(); }
@@ -122,9 +122,9 @@ public:
 
 private:
     // =======================================================================
-    // 1a. Compute root signature:
-    //     b0 root constants (4 DWORDs = 16 bytes) + u0 UAV descriptor table.
-    //     No static samplers, no flags (compute pipelines never use input assembler state).
+    // 1a. Compute 根签名：
+    //     b0 根常量（4 个 DWORD = 16 字节）+ u0 UAV 描述符表。
+    //     无静态采样器，无 flags（compute 管线从不使用输入装配器状态）。
     // =======================================================================
     void CreateComputeRootSignature() {
         D3D12_DESCRIPTOR_RANGE uavRange{};
@@ -162,10 +162,10 @@ private:
     }
 
     // =======================================================================
-    // 1b. Present root signature: identical to render_to_texture's present pass —
-    //     root parameter 0: descriptor table with one SRV (t0), PIXEL stage
-    //     static sampler s0: POINT filtering + CLAMP addressing, PIXEL stage
-    //     No constants: the present shader takes everything from SV_VertexID and the texture.
+    // 1b. Present 根签名：与 render_to_texture 的 present pass 完全相同——
+    //     根参数 0：含一个 SRV（t0）的描述符表，PIXEL 阶段
+    //     静态采样器 s0：POINT 过滤 + CLAMP 寻址，PIXEL 阶段
+    //     没有常量：present 着色器所需的一切都来自 SV_VertexID 和纹理。
     // =======================================================================
     void CreatePresentRootSignature() {
         D3D12_DESCRIPTOR_RANGE srvRange{};
@@ -212,9 +212,9 @@ private:
     }
 
     // =======================================================================
-    // 2. UAV texture + UAV/SRV descriptors (one texture, two views in the same heap)
-    //    The texture starts in UNORDERED_ACCESS (the state the compute pass writes in) and is
-    //    deliberately not cleared: the 160x90 dispatch covers all 1280x720 pixels every frame.
+    // 2. UAV 纹理 + UAV/SRV 描述符（同一堆中的一张纹理，两个视图）
+    //    纹理初始即为 UNORDERED_ACCESS（compute pass 写入的状态），且有意不清屏：
+    //    160x90 的 dispatch 每帧覆盖全部 1280x720 像素。
     // =======================================================================
     void CreateUavTextureAndViews() {
         ID3D12Device* device = m_context->Device();
@@ -239,9 +239,9 @@ private:
             &defaultHeap, D3D12_HEAP_FLAG_NONE, &desc,
             D3D12_RESOURCE_STATE_UNORDERED_ACCESS, nullptr, IID_PPV_ARGS(&m_texture)));
 
-        // One shader-visible CBV/SRV/UAV heap with two descriptors over the same texture:
-        //   [0] UAV (u0) — compute writes it
-        //   [1] SRV (t0) — present reads it
+        // 一个 shader-visible CBV/SRV/UAV 堆，包含同一张纹理的两个描述符：
+        //   [0] UAV（u0）—— compute 写入
+        //   [1] SRV（t0）—— present 读取
         D3D12_DESCRIPTOR_HEAP_DESC heapDesc{};
         heapDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
         heapDesc.NumDescriptors = 2;
@@ -282,9 +282,9 @@ private:
 
     // =======================================================================
     // 3. Compute PSO + present PSO
-    //    Compute PSO: only a CS blob + the compute root signature (no rasterizer/blend/depth state).
-    //    Present PSO: identical to render_to_texture's present pass — it loads the SAME compiled
-    //    render_to_texture_present.vs.cso / .ps.cso files, proving the shader is reused unchanged.
+    //    Compute PSO：只有一个 CS blob + compute 根签名（无光栅化/混合/深度状态）。
+    //    Present PSO：与 render_to_texture 的 present pass 相同——加载同一份已编译的
+    //    render_to_texture_present.vs.cso / .ps.cso，证明着色器被原样复用。
     // =======================================================================
     void CreatePipelineStates() {
         m_csBytecode = common::LoadBinaryFile(SHADER_DIR "/compute_plasma.cs.cso");
@@ -302,12 +302,12 @@ private:
             HR(m_context->Device()->CreateComputePipelineState(&desc, IID_PPV_ARGS(&m_computePipelineState)));
         }
 
-        // -------- present PSO (fullscreen triangle sampling the UAV texture as SRV) --------
+        // -------- present PSO（全屏三角形，把 UAV 纹理作为 SRV 采样）--------
         {
             D3D12_GRAPHICS_PIPELINE_STATE_DESC desc{};
             desc.VS = {m_vsPresentBytecode.data(), m_vsPresentBytecode.size()};
             desc.PS = {m_psPresentBytecode.data(), m_psPresentBytecode.size()};
-            // Empty input layout: the present VS builds the fullscreen triangle from SV_VertexID.
+            // 空输入布局：present VS 用 SV_VertexID 构建全屏三角形。
             desc.InputLayout = {nullptr, 0};
             desc.IBStripCutValue = D3D12_INDEX_BUFFER_STRIP_CUT_VALUE_DISABLED;
 
@@ -337,8 +337,8 @@ private:
             rt.LogicOp = D3D12_LOGIC_OP_NOOP;
             rt.RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
 
-            // Present pass: no depth test, no depth attachment (fullscreen triangle covers every
-            // pixel once and just copies the sampled texel color).
+            // Present pass：无深度测试、无深度附件（全屏三角形每个像素覆盖一次，
+            // 只是拷贝采样到的纹素颜色）。
             desc.DepthStencilState.DepthEnable = FALSE;
             desc.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
             desc.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_ALWAYS;
