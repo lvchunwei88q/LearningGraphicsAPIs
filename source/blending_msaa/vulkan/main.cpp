@@ -5,10 +5,8 @@
 //                             cube/quad buffers, opaque + transparent MSAA pipelines (one shader pair) + present pipeline
 //   BlendingMsaaDemo.h      — per-frame recording: opaque cube -> transparent quads far->near -> resolve -> present
 #include <volk.h>
-
 #include "VkContext.h"
 #include "BlendingMsaaDemo.h"
-
 #include "DemoRunner.h"
 
 int main(int argc, char** argv) {
