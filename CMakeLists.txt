@@ -273,6 +273,38 @@ add_graphics_demo(texture_sampling
     VULKAN_SOURCES
         ${TEXTURE_SAMPLING_VULKAN_SOURCES})
 
+# Instancing: one DrawIndexedInstanced(36, 125) call draws a 5x5x5 grid of cubes; per-instance
+# float4x4 model + color live in an 80-byte instance buffer bound as input slot 1 (step rate 1),
+# while a single RotateY matrix spins the whole field from 128 bytes of b0 constants.
+# Shared HLSL is shaders/instancing.hlsl; the Vulkan sources live in source/instancing/vulkan/*.
+# Same placeholder pattern as depth_test/texture_sampling: until that directory has its main.cpp,
+# a generated stub keeps vulkan_instancing linkable; a re-configure (build.bat) swaps in the real
+# sources once they exist, without editing this file.
+set(INSTANCING_VULKAN_SOURCES "")
+if (EXISTS ${SOURCE_DIR}/instancing/vulkan/main.cpp)
+    file(GLOB INSTANCING_VULKAN_SOURCES CONFIGURE_DEPENDS
+        ${SOURCE_DIR}/instancing/vulkan/*.cpp
+        ${SOURCE_DIR}/instancing/vulkan/*.h)
+else()
+    set(INSTANCING_VULKAN_PLACEHOLDER ${CMAKE_BINARY_DIR}/generated/instancing_vulkan_placeholder.cpp)
+    file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/generated)
+    # Generated into the build tree only; never committed and never copied to source/.
+    file(WRITE ${INSTANCING_VULKAN_PLACEHOLDER}
+        "// Generated placeholder from CMakeLists.txt: source/instancing/vulkan/main.cpp is not present yet.\n"
+        "// It only exists so the vulkan_instancing target links while the Vulkan demo is in progress.\n"
+        "int main() { return 0; }\n")
+    set(INSTANCING_VULKAN_SOURCES ${INSTANCING_VULKAN_PLACEHOLDER})
+endif()
+add_graphics_demo(instancing
+    SHADER_SET instancing
+    HLSL ${SHADER_DIR}/instancing.hlsl
+    D3D12_SOURCES
+        ${SOURCE_DIR}/instancing/d3d12/main.cpp
+        ${SOURCE_DIR}/instancing/d3d12/InstancingResources.h
+        ${SOURCE_DIR}/instancing/d3d12/InstancingDemo.h
+    VULKAN_SOURCES
+        ${INSTANCING_VULKAN_SOURCES})
+
 # Build all HLSL outputs first; every demo executable depends on this target.
 add_custom_target(shaders DEPENDS ${SHADER_OUTPUTS})
 foreach(_demo_target IN LISTS GRAPHICS_DEMO_TARGETS)
