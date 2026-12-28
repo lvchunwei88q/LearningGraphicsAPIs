@@ -127,6 +127,9 @@ verdict.** Reasons this needs to be written down:
 - The build output is redirected to `out/<config>/build-log.txt` and echoed afterwards
   instead of being piped, so no pipeline can replace the exit code with the exit code of
   the last pipe element.
+- The `Run:` list printed after a successful build is read from `out/<config>/bin/*.exe`
+  instead of being typed out by hand, so a new demo shows up in it (and in the gate) with
+  no edit to `build.bat`.
 - `verify.ps1` adds the second half of the guard: after a successful build it asserts that
   every executable it is about to test has an mtime later than the build start. Otherwise
   the gate would happily report `4/4 PASS` on binaries from a previous run - the most

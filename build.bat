@@ -90,10 +90,9 @@ findstr /C:"ninja: build stopped" /C:"FAILED:" /C:"fatal error LNK" /C:"error C"
 
 echo.
 echo Build OK. Run:
-echo   %BUILD_DIR%\bin\d3d12_min_triangle.exe
-echo   %BUILD_DIR%\bin\vulkan_min_triangle.exe
-echo   %BUILD_DIR%\bin\d3d12_resource_binding.exe
-echo   %BUILD_DIR%\bin\vulkan_resource_binding.exe
+rem The list below is read from the output folder instead of being typed out by hand,
+rem so a demo that gets added to CMakeLists.txt shows up here with no edit to this file.
+for /f "delims=" %%F in ('dir /b /o:n "%BUILD_DIR%\bin\*.exe" 2^>nul') do echo   %BUILD_DIR%\bin\%%F
 echo.
 echo compile_commands.json: %BUILD_DIR%\compile_commands.json (+ copy at repo root)
 popd
