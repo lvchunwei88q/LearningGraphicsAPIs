@@ -5,6 +5,7 @@
 // Layouts (kept deliberately small, matching the shaders in shaders/*.hlsl):
 //   VertexPC   : position (float3) + color (float3)                = 24 bytes
 //   VertexPCU  : position (float3) + color (float3) + uv (float2)  = 32 bytes
+//   VertexPT   : position (float3) + uv (float2)                   = 20 bytes
 //
 // The 3D position is shared by depth_test and every following 3D example; the 2D
 // resource_binding demo keeps its own demo::Vertex (float2 position) so that its
@@ -28,15 +29,23 @@ struct VertexPC {
     float color[3];
 };
 
-// Position + color + UV (32 bytes), for texture demos.
+// Position + color + UV (32 bytes), for demos that need both vertex color and texture UV.
 struct VertexPCU {
     float position[3];
     float color[3];
     float uv[2];
 };
 
+// Position + UV (20 bytes): the texture_sampling vertex format (no per-vertex color;
+// the pixel color comes from sampling the texture with this UV).
+struct VertexPT {
+    float position[3];
+    float uv[2];
+};
+
 static_assert(sizeof(VertexPC) == 24, "VertexPC must stay tightly packed at 24 bytes");
 static_assert(sizeof(VertexPCU) == 32, "VertexPCU must stay tightly packed at 32 bytes");
+static_assert(sizeof(VertexPT) == 20, "VertexPT must stay tightly packed at 20 bytes");
 
 } // namespace common
 
@@ -66,6 +75,16 @@ inline D3D12_INPUT_LAYOUT_DESC VertexPCUInputLayout() {
          static_cast<UINT>(offsetof(VertexPCU, color)), D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0},
         {"TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT, 0,
          static_cast<UINT>(offsetof(VertexPCU, uv)), D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0},
+    };
+    return D3D12_INPUT_LAYOUT_DESC{elements, static_cast<UINT>(sizeof(elements) / sizeof(elements[0]))};
+}
+
+inline D3D12_INPUT_LAYOUT_DESC VertexPTInputLayout() {
+    static const D3D12_INPUT_ELEMENT_DESC elements[] = {
+        {"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0,
+         static_cast<UINT>(offsetof(VertexPT, position)), D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0},
+        {"TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT, 0,
+         static_cast<UINT>(offsetof(VertexPT, uv)), D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0},
     };
     return D3D12_INPUT_LAYOUT_DESC{elements, static_cast<UINT>(sizeof(elements) / sizeof(elements[0]))};
 }
@@ -103,6 +122,13 @@ inline std::array<VkVertexInputAttributeDescription, 3> VertexPCUAttributes() {
         {0, 0, VK_FORMAT_R32G32B32_SFLOAT, static_cast<std::uint32_t>(offsetof(VertexPCU, position))},
         {1, 0, VK_FORMAT_R32G32B32_SFLOAT, static_cast<std::uint32_t>(offsetof(VertexPCU, color))},
         {2, 0, VK_FORMAT_R32G32_SFLOAT, static_cast<std::uint32_t>(offsetof(VertexPCU, uv))},
+    }};
+}
+
+inline std::array<VkVertexInputAttributeDescription, 2> VertexPTAttributes() {
+    return {{
+        {0, 0, VK_FORMAT_R32G32B32_SFLOAT, static_cast<std::uint32_t>(offsetof(VertexPT, position))},
+        {1, 0, VK_FORMAT_R32G32_SFLOAT, static_cast<std::uint32_t>(offsetof(VertexPT, uv))},
     }};
 }
 

@@ -243,6 +243,36 @@ add_graphics_demo(depth_test
     VULKAN_SOURCES
         ${DEPTH_TEST_VULKAN_SOURCES})
 
+# Texture sampling: rotating cube with a procedural 64x64 RGBA8 texture, staging upload, SRV and
+# a LINEAR+WRAP sampler. Shared HLSL is shaders/texture_sampling.hlsl; the Vulkan sources live in
+# source/texture_sampling/vulkan/*. Same placeholder pattern as depth_test: until that directory has
+# its main.cpp, a generated stub keeps vulkan_texture_sampling linkable; a re-configure (build.bat)
+# swaps in the real sources once they exist, without editing this file.
+set(TEXTURE_SAMPLING_VULKAN_SOURCES "")
+if (EXISTS ${SOURCE_DIR}/texture_sampling/vulkan/main.cpp)
+    file(GLOB TEXTURE_SAMPLING_VULKAN_SOURCES CONFIGURE_DEPENDS
+        ${SOURCE_DIR}/texture_sampling/vulkan/*.cpp
+        ${SOURCE_DIR}/texture_sampling/vulkan/*.h)
+else()
+    set(TEXTURE_SAMPLING_VULKAN_PLACEHOLDER ${CMAKE_BINARY_DIR}/generated/texture_sampling_vulkan_placeholder.cpp)
+    file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/generated)
+    # Generated into the build tree only; never committed and never copied to source/.
+    file(WRITE ${TEXTURE_SAMPLING_VULKAN_PLACEHOLDER}
+        "// Generated placeholder from CMakeLists.txt: source/texture_sampling/vulkan/main.cpp is not present yet.\n"
+        "// It only exists so the vulkan_texture_sampling target links while the Vulkan demo is in progress.\n"
+        "int main() { return 0; }\n")
+    set(TEXTURE_SAMPLING_VULKAN_SOURCES ${TEXTURE_SAMPLING_VULKAN_PLACEHOLDER})
+endif()
+add_graphics_demo(texture_sampling
+    SHADER_SET texture_sampling
+    HLSL ${SHADER_DIR}/texture_sampling.hlsl
+    D3D12_SOURCES
+        ${SOURCE_DIR}/texture_sampling/d3d12/main.cpp
+        ${SOURCE_DIR}/texture_sampling/d3d12/TextureSamplingResources.h
+        ${SOURCE_DIR}/texture_sampling/d3d12/TextureSamplingDemo.h
+    VULKAN_SOURCES
+        ${TEXTURE_SAMPLING_VULKAN_SOURCES})
+
 # Build all HLSL outputs first; every demo executable depends on this target.
 add_custom_target(shaders DEPENDS ${SHADER_OUTPUTS})
 foreach(_demo_target IN LISTS GRAPHICS_DEMO_TARGETS)
