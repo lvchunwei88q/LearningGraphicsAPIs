@@ -1,79 +1,81 @@
 cmake_minimum_required(VERSION 3.25)
 
-# 版本号由 vcalc 从 git 历史算出来，写在仓库根的 VERSION 里（vcalc write）
-# 这里读进来交给 project()，同时传给所有目标当宏，方便程序里打印
+# The version number is computed by vcalc from git history and written to VERSION at the repo root (vcalc write).
+# Read it here and pass it to project(); it is also exposed as a macro to all targets so the program can print it.
 file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/VERSION" PROJECT_VERSION_STRING LIMIT_COUNT 1)
 string(STRIP "${PROJECT_VERSION_STRING}" PROJECT_VERSION_STRING)
 
 project(LearningGraphicsAPIs VERSION ${PROJECT_VERSION_STRING} LANGUAGES C CXX)
 
-message(STATUS "项目版本: ${PROJECT_VERSION}")
+message(STATUS "Project version: ${PROJECT_VERSION}")
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-# 导出 compile_commands.json 给 clice / clangd 这类语言服务器用
-# 注意：只有 Makefile / Ninja 生成器支持，Visual Studio 生成器会忽略这一项
+# Export compile_commands.json for language servers such as clice / clangd.
+# Note: only the Makefile / Ninja generators support this; the Visual Studio generator ignores it.
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-# 构建树在 out/debug、out/release 下，不在语言服务器默认找的 <工程>/build/ 里，
-# 所以 Debug 构建时再往仓库根复制一份（根目录是源文件的祖先目录，clangd 会自己找到）
+# The build tree lives under out/debug and out/release, not in the <project>/build/ location
+# language servers look in by default, so the Debug build also copies a copy to the repo root
+# (the root is an ancestor of the source files, so clangd finds it by itself).
 if(CMAKE_EXPORT_COMPILE_COMMANDS AND CMAKE_BUILD_TYPE STREQUAL "Debug")
     add_custom_target(copy_compile_commands ALL
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
                 "${CMAKE_BINARY_DIR}/compile_commands.json"
                 "${CMAKE_SOURCE_DIR}/compile_commands.json"
-        COMMENT "复制 compile_commands.json 到仓库根（给 clice/clangd 用）"
+        COMMENT "Copy compile_commands.json to the repository root (for clice/clangd)"
         VERBATIM)
 endif()
 
-# 源码是 UTF-8（含中文注释），不告诉 MSVC 的话在 GBK 代码页下会乱码报错
+# The sources are UTF-8 (including comments); without telling MSVC, the GBK code page garbles them or errors out.
 if (MSVC)
     add_compile_options(/utf-8)
 endif()
 
-# 可执行文件统一输出到 build/bin，两个 demo 共用同一个 common 静态库
+# Executables go to build/bin; the two demos share the same common static library.
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 
 # ---------------------------------------------------------------------------
-# 1. 找 Vulkan SDK（依赖 VULKAN_SDK 环境变量）
+# 1. Locate the Vulkan SDK (relies on the VULKAN_SDK environment variable)
 # ---------------------------------------------------------------------------
 find_package(Vulkan REQUIRED)
-message(STATUS "Vulkan 头文件: ${Vulkan_INCLUDE_DIR}")
+message(STATUS "Vulkan headers: ${Vulkan_INCLUDE_DIR}")
 
 # ---------------------------------------------------------------------------
-# 2. 第三方库：全部放在本地 ThirdParty/ 里，configure 不联网
-#    GLFW 用官方预编译静态库（lib-vc2026），volk 只有 volk.c/volk.h 两个文件
+# 2. Third-party libraries: all kept local in ThirdParty/, no network at configure time.
+#    GLFW uses the official prebuilt binaries (lib-vc2026); volk is just volk.c/volk.h.
 # ---------------------------------------------------------------------------
 set(THIRD_PARTY_DIR ${CMAKE_CURRENT_SOURCE_DIR}/ThirdParty)
 
-# GLFW：官方预编译二进制。这里用 DLL 版本（glfw3dll.lib 导入 + glfw3.dll），
-# 原因是官方只提供一种 CRT 配置（/MD）的库，Debug 配置用 /MDd 去链静态版会报 LNK4098；
-# 改成 DLL 后两边 CRT 各自独立，没有混链问题。
+# GLFW: official prebuilt binaries. The DLL flavor is used here (glfw3dll.lib import + glfw3.dll),
+# because the official libraries come in only one CRT flavor (/MD), and linking the static library
+# from a Debug configuration (/MDd) reports LNK4098. With the DLL, the two CRTs stay independent
+# and there is no mixed-CRT link error.
 add_library(glfw SHARED IMPORTED)
 set_target_properties(glfw PROPERTIES
     IMPORTED_IMPLIB                "${THIRD_PARTY_DIR}/GLFW/lib/glfw3dll.lib"
     IMPORTED_LOCATION              "${THIRD_PARTY_DIR}/GLFW/bin/glfw3.dll"
     INTERFACE_INCLUDE_DIRECTORIES  "${THIRD_PARTY_DIR}/GLFW/include")
 
-# 把 dll 拷到 exe 旁边，省得用户手动复制
+# Copy the DLL next to the executable so users do not have to copy it by hand.
 function(copy_glfw_dll target)
     add_custom_command(TARGET ${target} POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
                 "${THIRD_PARTY_DIR}/GLFW/bin/glfw3.dll"
                 "$<TARGET_FILE_DIR:${target}>"
-        COMMENT "复制 glfw3.dll")
+        COMMENT "Copy glfw3.dll")
 endfunction()
 
-# volk：只有一个 .c，直接编成本工程的静态库
+# volk: a single .c file, compiled directly as a static library of this project.
 add_library(volk STATIC "${THIRD_PARTY_DIR}/volk/volk.c")
 target_include_directories(volk PUBLIC "${THIRD_PARTY_DIR}/volk" ${Vulkan_INCLUDE_DIR})
-# VK_NO_PROTOTYPES：不链接 vulkan-1.lib，所有入口由 volk 运行时从 vulkan-1.dll 里取
+# VK_NO_PROTOTYPES: do not link vulkan-1.lib; all entry points are fetched from vulkan-1.dll at runtime by volk.
 target_compile_definitions(volk PUBLIC VK_NO_PROTOTYPES)
 
 # ---------------------------------------------------------------------------
-# 3. 着色器编译：一份 HLSL，dxc 编出 DXIL(.cso) 和 SPIR-V(.spv)
-#    想加新的着色器，就用 add_shader_set(<名字>) 把 4 个产物一次注册好
+# 3. Shader compilation: one HLSL source, dxc produces DXIL (.cso) and SPIR-V (.spv).
+#    To add a new shader, call add_shader_set(<name>) to register all 4 outputs at once.
 # ---------------------------------------------------------------------------
 set(SHADER_DIR ${CMAKE_CURRENT_SOURCE_DIR}/shaders)
 set(SHADER_OUT_DIR ${CMAKE_BINARY_DIR}/shaders)
@@ -81,12 +83,12 @@ set(SHADER_OUT_DIR ${CMAKE_BINARY_DIR}/shaders)
 find_program(DXC_EXECUTABLE NAMES dxc dxc.exe
     HINTS "$ENV{VULKAN_SDK}/Bin" "$ENV{VULKAN_SDK}/bin")
 if (NOT DXC_EXECUTABLE)
-    message(FATAL_ERROR "找不到 dxc.exe：请确认 VULKAN_SDK 环境变量已设置（本项目用 Vulkan SDK 里的 dxc）")
+    message(FATAL_ERROR "dxc.exe not found: make sure the VULKAN_SDK environment variable is set (this project uses the dxc from the Vulkan SDK)")
 endif()
 message(STATUS "dxc: ${DXC_EXECUTABLE}")
 
-# SPIRV=TRUE 时多加 -spirv；-fspv-entrypoint-name=main 把入口名改成 Vulkan 要求的 "main"；
-# -DSPIRV_PUSH_CONSTANTS 让常量块展开成 [[vk::push_constant]]（DXIL 那边不认这个属性）
+# When SPIRV=TRUE add -spirv; -fspv-entrypoint-name=main renames the entry point to "main" as Vulkan requires;
+# -DSPIRV_PUSH_CONSTANTS expands the constant block into [[vk::push_constant]] (the DXIL compiler does not accept that attribute).
 function(add_dxc_shader OUT_PATH HLSL STAGE ENTRY SPIRV)
     set(ARGS -T ${STAGE} -E ${ENTRY} -Fo ${OUT_PATH})
     if (SPIRV)
@@ -102,7 +104,7 @@ function(add_dxc_shader OUT_PATH HLSL STAGE ENTRY SPIRV)
         VERBATIM)
 endfunction()
 
-# 一份 HLSL → 4 个产物（vs/ps × DXIL/SPIR-V），累积到 SHADER_OUTPUTS
+# One HLSL source -> 4 outputs (vs/ps x DXIL/SPIR-V), accumulated into SHADER_OUTPUTS.
 set(SHADER_OUTPUTS "")
 function(add_shader_set NAME HLSL)
     add_dxc_shader(${SHADER_OUT_DIR}/${NAME}.vs.cso ${HLSL} vs_6_0 VSMain FALSE)
@@ -115,17 +117,27 @@ function(add_shader_set NAME HLSL)
         PARENT_SCOPE)
 endfunction()
 
-add_shader_set(triangle ${SHADER_DIR}/triangle.hlsl)
-add_shader_set(resource_binding ${SHADER_DIR}/resource_binding.hlsl)
+# Compute shader set: one HLSL source -> cs.cso + cs.spv (entry CSMain, profile cs_6_0).
+# The existing add_shader_set only knows the VSMain/PSMain graphics pair, so compute-only
+# demos need this small sibling; register it through add_graphics_demo(... COMPUTE_SHADER_SET ...
+# COMPUTE_HLSL ...) below. It appends to SHADER_OUTPUTS exactly like add_shader_set.
+function(add_compute_shader_set NAME HLSL)
+    add_dxc_shader(${SHADER_OUT_DIR}/${NAME}.cs.cso ${HLSL} cs_6_0 CSMain FALSE)
+    add_dxc_shader(${SHADER_OUT_DIR}/${NAME}.cs.spv ${HLSL} cs_6_0 CSMain TRUE)
+    set(SHADER_OUTPUTS ${SHADER_OUTPUTS}
+        ${SHADER_OUT_DIR}/${NAME}.cs.cso ${SHADER_OUT_DIR}/${NAME}.cs.spv
+        PARENT_SCOPE)
+endfunction()
 
-add_custom_target(shaders DEPENDS ${SHADER_OUTPUTS})
+# Shader sets are registered below together with their demo pair (add_graphics_demo), which keeps
+# one demo's HLSL source and its two executables in a single place.
 
 # ---------------------------------------------------------------------------
-# 4. 公共代码（全部在 source/ 下），分三块：
-#    common        平台无关的窗口/日志/断言/着色器读取/命令行 + 共用常量
-#    d3d12_common  D3D12 底座：设备、命令队列、交换链、RTV、帧槽/同步
-#    vulkan_common Vulkan 底座：实例、设备、交换链、RenderPass、命令缓冲、同步
-#    分开是为了让两个 demo 只拿到自己那套头文件（不然 d3d12_demo 也会被迫吃到 Vulkan 的 include）
+# 4. Shared code (all under source/), split into three parts:
+#    common        platform-independent window/log/assertions/shader IO/command line + shared constants
+#    d3d12_common  D3D12 foundation: device, command queue, swap chain, RTVs, frame slots/sync
+#    vulkan_common Vulkan foundation: instance, device, swap chain, render pass, command buffers, sync
+#    The split keeps each demo on its own set of headers (otherwise d3d12_demo would also be forced to include Vulkan headers).
 # ---------------------------------------------------------------------------
 set(SOURCE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/source)
 
@@ -150,39 +162,379 @@ target_include_directories(vulkan_common PUBLIC
 target_link_libraries(vulkan_common PUBLIC common volk)
 
 # ---------------------------------------------------------------------------
-# 5. 最小三角形：设备/交换链都在上面那两个库里，这里只剩 PSO 和绘制
-#    目录与资源绑定那组一致：source/min_triangle/{d3d12,vulkan}
-#    可执行名仍为 d3d12_min_triangle / vulkan_min_triangle
+# 5. Demo pairs: every demo has the same shape —
+#      source/<demo>/d3d12/   + source/<demo>/vulkan/   + shaders/<shader>.hlsl
+#    and builds into two executables, d3d12_<demo> and vulkan_<demo>.
+#    add_graphics_demo() registers the shader set and both targets in one call, so adding a new
+#    example only means writing its sources and adding one call at the bottom of this file.
+#    (The actual demo -> shader mapping can differ from the directory name, e.g. min_triangle uses
+#    the `triangle` shader set; both target names stay d3d12_<demo> / vulkan_<demo>.)
+#    A demo with two rendering passes can register a second shader set with
+#    EXTRA_SHADER_SET + EXTRA_HLSL (e.g. render_to_texture: scene pass + present pass); both sets
+#    are compiled and added to SHADER_OUTPUTS just like the primary one.
+#    A compute-only demo (no VS/PS of its own) uses COMPUTE_SHADER_SET + COMPUTE_HLSL instead of
+#    SHADER_SET + HLSL; add_shader_set / add_compute_shader_set are called for whichever pair(s)
+#    are present. (compute_shader uses COMPUTE_SHADER_SET with the shared render_to_texture_present
+#    VS/PS compiled earlier, so it registers only its .cs set here.)
+#    A demo that REUSES another demo's shader outputs unchanged (e.g. resize_swapchain_rebuild loads
+#    depth_test.{vs,ps}.cso) declares REUSE_SHADER_SET <name> and no SHADER_SET/HLSL: nothing new
+#    is compiled, the shared `shaders` target already builds those outputs for the owning demo.
 # ---------------------------------------------------------------------------
-add_executable(d3d12_min_triangle  ${SOURCE_DIR}/min_triangle/d3d12/main.cpp)
-target_link_libraries(d3d12_min_triangle PRIVATE d3d12_common)
-target_compile_definitions(d3d12_min_triangle PRIVATE SHADER_DIR="${SHADER_OUT_DIR}")
-add_dependencies(d3d12_min_triangle shaders)
-copy_glfw_dll(d3d12_min_triangle)
+set(GRAPHICS_DEMO_TARGETS "")
 
-add_executable(vulkan_min_triangle ${SOURCE_DIR}/min_triangle/vulkan/main.cpp)
-target_link_libraries(vulkan_min_triangle PRIVATE vulkan_common)
-target_compile_definitions(vulkan_min_triangle PRIVATE SHADER_DIR="${SHADER_OUT_DIR}")
-add_dependencies(vulkan_min_triangle shaders)
-copy_glfw_dll(vulkan_min_triangle)
+function(add_graphics_demo DEMO)
+    cmake_parse_arguments(ARG ""
+        "SHADER_SET;HLSL;EXTRA_SHADER_SET;EXTRA_HLSL;COMPUTE_SHADER_SET;COMPUTE_HLSL;REUSE_SHADER_SET"
+        "D3D12_SOURCES;VULKAN_SOURCES" ${ARGN})
+    if (ARG_HLSL AND NOT ARG_SHADER_SET)
+        message(FATAL_ERROR "add_graphics_demo(${DEMO}): HLSL requires SHADER_SET")
+    endif()
+    if (ARG_SHADER_SET AND NOT ARG_HLSL)
+        message(FATAL_ERROR "add_graphics_demo(${DEMO}): SHADER_SET requires HLSL")
+    endif()
+    if ((ARG_EXTRA_SHADER_SET AND NOT ARG_EXTRA_HLSL) OR (ARG_EXTRA_HLSL AND NOT ARG_EXTRA_SHADER_SET))
+        message(FATAL_ERROR "add_graphics_demo(${DEMO}): EXTRA_SHADER_SET and EXTRA_HLSL must be given together")
+    endif()
+    if (ARG_COMPUTE_HLSL AND NOT ARG_COMPUTE_SHADER_SET)
+        message(FATAL_ERROR "add_graphics_demo(${DEMO}): COMPUTE_HLSL requires COMPUTE_SHADER_SET")
+    endif()
+    if (ARG_COMPUTE_SHADER_SET AND NOT ARG_COMPUTE_HLSL)
+        message(FATAL_ERROR "add_graphics_demo(${DEMO}): COMPUTE_SHADER_SET requires COMPUTE_HLSL")
+    endif()
+    if (ARG_REUSE_SHADER_SET AND (ARG_SHADER_SET OR ARG_EXTRA_SHADER_SET OR ARG_COMPUTE_SHADER_SET))
+        message(FATAL_ERROR "add_graphics_demo(${DEMO}): REUSE_SHADER_SET cannot be combined with SHADER_SET/EXTRA_SHADER_SET/COMPUTE_SHADER_SET")
+    endif()
+    if (NOT ARG_SHADER_SET AND NOT ARG_COMPUTE_SHADER_SET AND NOT ARG_REUSE_SHADER_SET)
+        message(FATAL_ERROR "add_graphics_demo(${DEMO}) requires SHADER_SET+HLSL and/or COMPUTE_SHADER_SET+COMPUTE_HLSL (or REUSE_SHADER_SET to reuse an existing shader set)")
+    endif()
+    if (NOT ARG_D3D12_SOURCES OR NOT ARG_VULKAN_SOURCES)
+        message(FATAL_ERROR "add_graphics_demo(${DEMO}) requires D3D12_SOURCES and VULKAN_SOURCES")
+    endif()
 
-# ---------------------------------------------------------------------------
-# 6. 资源绑定测试：每个后端两个源文件
-#    main.cpp         只管 PSO / 管线 / 主循环
-#    ShaderBinding.*  只管"着色器要用的资源"怎么建、怎么绑
-# ---------------------------------------------------------------------------
-add_executable(d3d12_resource_binding
-    ${SOURCE_DIR}/resource_binding/d3d12/main.cpp
-    ${SOURCE_DIR}/resource_binding/d3d12/ShaderBinding.cpp)
-target_link_libraries(d3d12_resource_binding PRIVATE d3d12_common)
-target_compile_definitions(d3d12_resource_binding PRIVATE SHADER_DIR="${SHADER_OUT_DIR}")
-add_dependencies(d3d12_resource_binding shaders)
-copy_glfw_dll(d3d12_resource_binding)
+    # Compile each HLSL source into <SHADER_SET>.{vs,ps}.{cso,spv} (or <NAME>.cs.{cso,spv} for
+    # compute); add_shader_set / add_compute_shader_set append to SHADER_OUTPUTS, so forward the
+    # accumulated list to our parent scope (the top-level list).
+    if (ARG_SHADER_SET)
+        add_shader_set(${ARG_SHADER_SET} ${ARG_HLSL})
+    endif()
+    if (ARG_EXTRA_SHADER_SET)
+        add_shader_set(${ARG_EXTRA_SHADER_SET} ${ARG_EXTRA_HLSL})
+    endif()
+    if (ARG_COMPUTE_SHADER_SET)
+        add_compute_shader_set(${ARG_COMPUTE_SHADER_SET} ${ARG_COMPUTE_HLSL})
+    endif()
+    set(SHADER_OUTPUTS ${SHADER_OUTPUTS} PARENT_SCOPE)
 
-add_executable(vulkan_resource_binding
-    ${SOURCE_DIR}/resource_binding/vulkan/main.cpp
-    ${SOURCE_DIR}/resource_binding/vulkan/ShaderBinding.cpp)
-target_link_libraries(vulkan_resource_binding PRIVATE vulkan_common)
-target_compile_definitions(vulkan_resource_binding PRIVATE SHADER_DIR="${SHADER_OUT_DIR}")
-add_dependencies(vulkan_resource_binding shaders)
-copy_glfw_dll(vulkan_resource_binding)
+    add_executable(d3d12_${DEMO} ${ARG_D3D12_SOURCES})
+    target_link_libraries(d3d12_${DEMO} PRIVATE d3d12_common)
+    target_compile_definitions(d3d12_${DEMO} PRIVATE SHADER_DIR="${SHADER_OUT_DIR}")
+    copy_glfw_dll(d3d12_${DEMO})
+
+    add_executable(vulkan_${DEMO} ${ARG_VULKAN_SOURCES})
+    target_link_libraries(vulkan_${DEMO} PRIVATE vulkan_common)
+    target_compile_definitions(vulkan_${DEMO} PRIVATE SHADER_DIR="${SHADER_OUT_DIR}")
+    copy_glfw_dll(vulkan_${DEMO})
+
+    # The `shaders` target is created after all demo calls (its DEPENDS list needs every shader output);
+    # remember the targets so the dependency can be attached there.
+    set(GRAPHICS_DEMO_TARGETS ${GRAPHICS_DEMO_TARGETS} d3d12_${DEMO} vulkan_${DEMO} PARENT_SCOPE)
+endfunction()
+
+# Minimal triangle: root signature/pipeline layout + PSO + draw a triangle.
+add_graphics_demo(min_triangle
+    SHADER_SET triangle
+    HLSL ${SHADER_DIR}/triangle.hlsl
+    D3D12_SOURCES
+        ${SOURCE_DIR}/min_triangle/d3d12/main.cpp
+        ${SOURCE_DIR}/min_triangle/d3d12/TriangleDemo.h
+    VULKAN_SOURCES
+        ${SOURCE_DIR}/min_triangle/vulkan/main.cpp
+        ${SOURCE_DIR}/min_triangle/vulkan/TriangleDemo.h)
+
+# Resource binding test: vertex buffer + per-frame constants + descriptor table/descriptor set.
+# ShaderBinding.* owns the resources, ResourceBindingDemo.h owns the pipeline and per-frame recording.
+add_graphics_demo(resource_binding
+    SHADER_SET resource_binding
+    HLSL ${SHADER_DIR}/resource_binding.hlsl
+    D3D12_SOURCES
+        ${SOURCE_DIR}/resource_binding/d3d12/main.cpp
+        ${SOURCE_DIR}/resource_binding/d3d12/ResourceBindingDemo.h
+        ${SOURCE_DIR}/resource_binding/d3d12/ShaderBinding.cpp
+    VULKAN_SOURCES
+        ${SOURCE_DIR}/resource_binding/vulkan/main.cpp
+        ${SOURCE_DIR}/resource_binding/vulkan/ResourceBindingDemo.h
+        ${SOURCE_DIR}/resource_binding/vulkan/ShaderBinding.cpp)
+
+# Depth test: rotating 3D cube with a D32_FLOAT depth buffer, back-face culling and MVP constants.
+# The shared HLSL is shaders/depth_test.hlsl; the Vulkan sources live in source/depth_test/vulkan/*
+# (Vulkan side). Until they exist, a generated placeholder main keeps the vulkan_depth_test target
+# buildable; once source/depth_test/vulkan/main.cpp is present, a re-configure (build.bat) swaps in
+# the real sources automatically, so this file does not need to be edited when the Vulkan demo lands.
+set(DEPTH_TEST_VULKAN_SOURCES "")
+if (EXISTS ${SOURCE_DIR}/depth_test/vulkan/main.cpp)
+    file(GLOB DEPTH_TEST_VULKAN_SOURCES CONFIGURE_DEPENDS
+        ${SOURCE_DIR}/depth_test/vulkan/*.cpp
+        ${SOURCE_DIR}/depth_test/vulkan/*.h)
+else()
+    set(DEPTH_TEST_VULKAN_PLACEHOLDER ${CMAKE_BINARY_DIR}/generated/depth_test_vulkan_placeholder.cpp)
+    file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/generated)
+    # Generated into the build tree only; never committed and never copied to source/.
+    file(WRITE ${DEPTH_TEST_VULKAN_PLACEHOLDER}
+        "// Generated placeholder from CMakeLists.txt: source/depth_test/vulkan/main.cpp is not present yet.\n"
+        "// It only exists so the vulkan_depth_test target links while the Vulkan demo is in progress.\n"
+        "int main() { return 0; }\n")
+    set(DEPTH_TEST_VULKAN_SOURCES ${DEPTH_TEST_VULKAN_PLACEHOLDER})
+endif()
+add_graphics_demo(depth_test
+    SHADER_SET depth_test
+    HLSL ${SHADER_DIR}/depth_test.hlsl
+    D3D12_SOURCES
+        ${SOURCE_DIR}/depth_test/d3d12/main.cpp
+        ${SOURCE_DIR}/depth_test/d3d12/DepthTestDemo.h
+    VULKAN_SOURCES
+        ${DEPTH_TEST_VULKAN_SOURCES})
+
+# Texture sampling: rotating cube with a procedural 64x64 RGBA8 texture, staging upload, SRV and
+# a LINEAR+WRAP sampler. Shared HLSL is shaders/texture_sampling.hlsl; the Vulkan sources live in
+# source/texture_sampling/vulkan/*. Same placeholder pattern as depth_test: until that directory has
+# its main.cpp, a generated stub keeps vulkan_texture_sampling linkable; a re-configure (build.bat)
+# swaps in the real sources once they exist, without editing this file.
+set(TEXTURE_SAMPLING_VULKAN_SOURCES "")
+if (EXISTS ${SOURCE_DIR}/texture_sampling/vulkan/main.cpp)
+    file(GLOB TEXTURE_SAMPLING_VULKAN_SOURCES CONFIGURE_DEPENDS
+        ${SOURCE_DIR}/texture_sampling/vulkan/*.cpp
+        ${SOURCE_DIR}/texture_sampling/vulkan/*.h)
+else()
+    set(TEXTURE_SAMPLING_VULKAN_PLACEHOLDER ${CMAKE_BINARY_DIR}/generated/texture_sampling_vulkan_placeholder.cpp)
+    file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/generated)
+    # Generated into the build tree only; never committed and never copied to source/.
+    file(WRITE ${TEXTURE_SAMPLING_VULKAN_PLACEHOLDER}
+        "// Generated placeholder from CMakeLists.txt: source/texture_sampling/vulkan/main.cpp is not present yet.\n"
+        "// It only exists so the vulkan_texture_sampling target links while the Vulkan demo is in progress.\n"
+        "int main() { return 0; }\n")
+    set(TEXTURE_SAMPLING_VULKAN_SOURCES ${TEXTURE_SAMPLING_VULKAN_PLACEHOLDER})
+endif()
+add_graphics_demo(texture_sampling
+    SHADER_SET texture_sampling
+    HLSL ${SHADER_DIR}/texture_sampling.hlsl
+    D3D12_SOURCES
+        ${SOURCE_DIR}/texture_sampling/d3d12/main.cpp
+        ${SOURCE_DIR}/texture_sampling/d3d12/TextureSamplingResources.h
+        ${SOURCE_DIR}/texture_sampling/d3d12/TextureSamplingDemo.h
+    VULKAN_SOURCES
+        ${TEXTURE_SAMPLING_VULKAN_SOURCES})
+
+# Instancing: one DrawIndexedInstanced(36, 125) call draws a 5x5x5 grid of cubes; per-instance
+# float4x4 model + color live in an 80-byte instance buffer bound as input slot 1 (step rate 1),
+# while a single RotateY matrix spins the whole field from 128 bytes of b0 constants.
+# Shared HLSL is shaders/instancing.hlsl; the Vulkan sources live in source/instancing/vulkan/*.
+# Same placeholder pattern as depth_test/texture_sampling: until that directory has its main.cpp,
+# a generated stub keeps vulkan_instancing linkable; a re-configure (build.bat) swaps in the real
+# sources once they exist, without editing this file.
+set(INSTANCING_VULKAN_SOURCES "")
+if (EXISTS ${SOURCE_DIR}/instancing/vulkan/main.cpp)
+    file(GLOB INSTANCING_VULKAN_SOURCES CONFIGURE_DEPENDS
+        ${SOURCE_DIR}/instancing/vulkan/*.cpp
+        ${SOURCE_DIR}/instancing/vulkan/*.h)
+else()
+    set(INSTANCING_VULKAN_PLACEHOLDER ${CMAKE_BINARY_DIR}/generated/instancing_vulkan_placeholder.cpp)
+    file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/generated)
+    # Generated into the build tree only; never committed and never copied to source/.
+    file(WRITE ${INSTANCING_VULKAN_PLACEHOLDER}
+        "// Generated placeholder from CMakeLists.txt: source/instancing/vulkan/main.cpp is not present yet.\n"
+        "// It only exists so the vulkan_instancing target links while the Vulkan demo is in progress.\n"
+        "int main() { return 0; }\n")
+    set(INSTANCING_VULKAN_SOURCES ${INSTANCING_VULKAN_PLACEHOLDER})
+endif()
+add_graphics_demo(instancing
+    SHADER_SET instancing
+    HLSL ${SHADER_DIR}/instancing.hlsl
+    D3D12_SOURCES
+        ${SOURCE_DIR}/instancing/d3d12/main.cpp
+        ${SOURCE_DIR}/instancing/d3d12/InstancingResources.h
+        ${SOURCE_DIR}/instancing/d3d12/InstancingDemo.h
+    VULKAN_SOURCES
+        ${INSTANCING_VULKAN_SOURCES})
+
+# Render to texture: two passes per frame. Pass 1 draws the rotating cube (same vertices and mvp
+# as depth_test) into an offscreen RGBA8_UNORM texture with its own D32_FLOAT depth; pass 2 draws
+# a fullscreen triangle from SV_VertexID that samples the offscreen texture and writes it to the
+# back buffer. Two shader sets (scene + present) because the passes have different entry points,
+# input layouts and resource bindings:
+#   shaders/render_to_texture_scene.hlsl   (VSMain/PSMain: pos+color + mvp -> offscreen bands)
+#   shaders/render_to_texture_present.hlsl (VSMain/PSMain: SV_VertexID fullscreen triangle + sampler)
+# The Vulkan sources live in source/render_to_texture/vulkan/*. Same placeholder pattern as the
+# other demos: until that directory has its main.cpp, a generated stub keeps vulkan_render_to_texture
+# linkable; a re-configure (build.bat) swaps in the real sources once they exist.
+set(RENDER_TO_TEXTURE_VULKAN_SOURCES "")
+if (EXISTS ${SOURCE_DIR}/render_to_texture/vulkan/main.cpp)
+    file(GLOB RENDER_TO_TEXTURE_VULKAN_SOURCES CONFIGURE_DEPENDS
+        ${SOURCE_DIR}/render_to_texture/vulkan/*.cpp
+        ${SOURCE_DIR}/render_to_texture/vulkan/*.h)
+else()
+    set(RENDER_TO_TEXTURE_VULKAN_PLACEHOLDER ${CMAKE_BINARY_DIR}/generated/render_to_texture_vulkan_placeholder.cpp)
+    file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/generated)
+    # Generated into the build tree only; never committed and never copied to source/.
+    file(WRITE ${RENDER_TO_TEXTURE_VULKAN_PLACEHOLDER}
+        "// Generated placeholder from CMakeLists.txt: source/render_to_texture/vulkan/main.cpp is not present yet.\n"
+        "// It only exists so the vulkan_render_to_texture target links while the Vulkan demo is in progress.\n"
+        "int main() { return 0; }\n")
+    set(RENDER_TO_TEXTURE_VULKAN_SOURCES ${RENDER_TO_TEXTURE_VULKAN_PLACEHOLDER})
+endif()
+add_graphics_demo(render_to_texture
+    SHADER_SET render_to_texture_scene
+    HLSL ${SHADER_DIR}/render_to_texture_scene.hlsl
+    EXTRA_SHADER_SET render_to_texture_present
+    EXTRA_HLSL ${SHADER_DIR}/render_to_texture_present.hlsl
+    D3D12_SOURCES
+        ${SOURCE_DIR}/render_to_texture/d3d12/main.cpp
+        ${SOURCE_DIR}/render_to_texture/d3d12/RenderToTextureResources.h
+        ${SOURCE_DIR}/render_to_texture/d3d12/RenderToTextureDemo.h
+    VULKAN_SOURCES
+        ${RENDER_TO_TEXTURE_VULKAN_SOURCES})
+
+# Compute shader: compute_plasma.hlsl fills an RGBA8_UNORM 1280x720 UAV texture (b0 16B constants
+# time/width/height + u0 storage image; 8x8 threads/group -> 160x90 dispatch), then the SAME
+# present pass from render_to_texture (shaders/render_to_texture_present.hlsl + POINT/CLAMP
+# sampler) draws it to the back buffer: 1 Dispatch + 1 DrawInstanced(3,1) per frame, no geometry.
+# compute_plasma is a compute-only shader set (cs_6_0 -> out/debug/shaders/compute_plasma.cs.{cso,spv});
+# the present VS/PS are the already-registered render_to_texture_present set — the `shaders` target
+# below builds all outputs for every demo, so compute_shader reuses them verbatim without a copy.
+# The Vulkan sources live in source/compute_shader/vulkan/*. Same placeholder pattern as the other
+# demos: until that directory has its main.cpp, a generated stub keeps vulkan_compute_shader
+# linkable; a re-configure (build.bat) swaps in the real sources once they exist.
+set(COMPUTE_SHADER_VULKAN_SOURCES "")
+if (EXISTS ${SOURCE_DIR}/compute_shader/vulkan/main.cpp)
+    file(GLOB COMPUTE_SHADER_VULKAN_SOURCES CONFIGURE_DEPENDS
+        ${SOURCE_DIR}/compute_shader/vulkan/*.cpp
+        ${SOURCE_DIR}/compute_shader/vulkan/*.h)
+else()
+    set(COMPUTE_SHADER_VULKAN_PLACEHOLDER ${CMAKE_BINARY_DIR}/generated/compute_shader_vulkan_placeholder.cpp)
+    file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/generated)
+    # Generated into the build tree only; never committed and never copied to source/.
+    file(WRITE ${COMPUTE_SHADER_VULKAN_PLACEHOLDER}
+        "// Generated placeholder from CMakeLists.txt: source/compute_shader/vulkan/main.cpp is not present yet.\n"
+        "// It only exists so the vulkan_compute_shader target links while the Vulkan demo is in progress.\n"
+        "int main() { return 0; }\n")
+    set(COMPUTE_SHADER_VULKAN_SOURCES ${COMPUTE_SHADER_VULKAN_PLACEHOLDER})
+endif()
+add_graphics_demo(compute_shader
+    COMPUTE_SHADER_SET compute_plasma
+    COMPUTE_HLSL ${SHADER_DIR}/compute_plasma.hlsl
+    D3D12_SOURCES
+        ${SOURCE_DIR}/compute_shader/d3d12/main.cpp
+        ${SOURCE_DIR}/compute_shader/d3d12/ComputeShaderResources.h
+        ${SOURCE_DIR}/compute_shader/d3d12/ComputeShaderDemo.h
+    VULKAN_SOURCES
+        ${COMPUTE_SHADER_VULKAN_SOURCES})
+
+# Blending + MSAA: one shared shader pair (shaders/blending_msaa.hlsl, VertexPCA POSITION+COLOR float4)
+# drives two PSOs: an opaque cube (blend OFF, depth LESS + write ALL, cull BACK) drawn first, then
+# 5 semi-transparent quads (blend SRC_ALPHA/INV_SRC_ALPHA + ADD, depth LESS + write ZERO, cull NONE)
+# drawn far->near. Everything renders into 4x MSAA RGBA8_UNORM color + D32_FLOAT depth targets and is
+# resolved to the single-sampled back buffer with ResolveSubresource + explicit transition barriers.
+# The Vulkan sources live in source/blending_msaa/vulkan/*. Same placeholder pattern as the other
+# demos: until that directory has its main.cpp, a generated stub keeps vulkan_blending_msaa linkable;
+# a re-configure (build.bat) swaps in the real sources once they exist.
+set(BLENDING_MSAA_VULKAN_SOURCES "")
+if (EXISTS ${SOURCE_DIR}/blending_msaa/vulkan/main.cpp)
+    file(GLOB BLENDING_MSAA_VULKAN_SOURCES CONFIGURE_DEPENDS
+        ${SOURCE_DIR}/blending_msaa/vulkan/*.cpp
+        ${SOURCE_DIR}/blending_msaa/vulkan/*.h)
+else()
+    set(BLENDING_MSAA_VULKAN_PLACEHOLDER ${CMAKE_BINARY_DIR}/generated/blending_msaa_vulkan_placeholder.cpp)
+    file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/generated)
+    # Generated into the build tree only; never committed and never copied to source/.
+    file(WRITE ${BLENDING_MSAA_VULKAN_PLACEHOLDER}
+        "// Generated placeholder from CMakeLists.txt: source/blending_msaa/vulkan/main.cpp is not present yet.\n"
+        "// It only exists so the vulkan_blending_msaa target links while the Vulkan demo is in progress.\n"
+        "int main() { return 0; }\n")
+    set(BLENDING_MSAA_VULKAN_SOURCES ${BLENDING_MSAA_VULKAN_PLACEHOLDER})
+endif()
+add_graphics_demo(blending_msaa
+    SHADER_SET blending_msaa
+    HLSL ${SHADER_DIR}/blending_msaa.hlsl
+    D3D12_SOURCES
+        ${SOURCE_DIR}/blending_msaa/d3d12/main.cpp
+        ${SOURCE_DIR}/blending_msaa/d3d12/BlendingMsaaResources.h
+        ${SOURCE_DIR}/blending_msaa/d3d12/BlendingMsaaDemo.h
+    VULKAN_SOURCES
+        ${BLENDING_MSAA_VULKAN_SOURCES})
+
+# Resize + swap chain rebuild: rotating depth_test cube rendered into a resizable window. On resize
+# (WM_EXITSIZEMOVE or the scripted --resize-test) Context::Resize waits for the GPU, releases the
+# RTV heap/back buffers, calls ResizeBuffers, re-fetches the back buffers/recreates RTVs; the demo
+# rebuilds its D32_FLOAT depth buffer + DSV and uses the new size for viewport/scissor/projection.
+# The PSO and shaders are size-independent: it REUSES the existing depth_test shader outputs
+# (SHADER_DIR/depth_test.{vs,ps}.cso) unchanged, so no new shader set is compiled (REUSE_SHADER_SET).
+# The Vulkan sources live in source/resize_swapchain_rebuild/vulkan/*. Same placeholder pattern as
+# the other demos: until that directory has its main.cpp, a generated stub keeps
+# vulkan_resize_swapchain_rebuild linkable; a re-configure (build.bat) swaps in the real sources.
+set(RESIZE_SWAPCHAIN_VULKAN_SOURCES "")
+if (EXISTS ${SOURCE_DIR}/resize_swapchain_rebuild/vulkan/main.cpp)
+    file(GLOB RESIZE_SWAPCHAIN_VULKAN_SOURCES CONFIGURE_DEPENDS
+        ${SOURCE_DIR}/resize_swapchain_rebuild/vulkan/*.cpp
+        ${SOURCE_DIR}/resize_swapchain_rebuild/vulkan/*.h)
+else()
+    set(RESIZE_SWAPCHAIN_VULKAN_PLACEHOLDER ${CMAKE_BINARY_DIR}/generated/resize_swapchain_rebuild_vulkan_placeholder.cpp)
+    file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/generated)
+    # Generated into the build tree only; never committed and never copied to source/.
+    file(WRITE ${RESIZE_SWAPCHAIN_VULKAN_PLACEHOLDER}
+        "// Generated placeholder from CMakeLists.txt: source/resize_swapchain_rebuild/vulkan/main.cpp is not present yet.\n"
+        "// It only exists so the vulkan_resize_swapchain_rebuild target links while the Vulkan demo is in progress.\n"
+        "int main() { return 0; }\n")
+    set(RESIZE_SWAPCHAIN_VULKAN_SOURCES ${RESIZE_SWAPCHAIN_VULKAN_PLACEHOLDER})
+endif()
+add_graphics_demo(resize_swapchain_rebuild
+    REUSE_SHADER_SET depth_test
+    D3D12_SOURCES
+        ${SOURCE_DIR}/resize_swapchain_rebuild/d3d12/main.cpp
+        ${SOURCE_DIR}/resize_swapchain_rebuild/d3d12/ResizeSwapchainResources.h
+        ${SOURCE_DIR}/resize_swapchain_rebuild/d3d12/ResizeSwapchainDemo.h
+    VULKAN_SOURCES
+        ${RESIZE_SWAPCHAIN_VULKAN_SOURCES})
+
+# Compute buffer readback: deterministic 1024 x float4 input in an UPLOAD StructuredBuffer; a
+# compute pass (shaders/compute_readback.hlsl, [numthreads(64,1,1)], each thread 8 elements ->
+# Dispatch(2,1,1), out = in * 2.0 + float4(1,2,3,4)) writes a DEFAULT-heap RWStructuredBuffer;
+# a UAV barrier + CopyBufferRegion copies it into a READBACK-heap buffer; a fence is waited on
+# before Map()/Unmap(); the CPU compares all 1024 elements against common::ComputeReadbackExpected()
+# with tolerance 0. --expect-failure makes the shader drop +1 on the last element's X so the
+# validation must catch the mismatch and exit non-zero (negative control). Presentation is a tiny
+# fullscreen-triangle PSO (shaders/compute_readback_present.hlsl) drawing the validated output
+# buffer as 32x32 colour blocks, so --screenshot/--self-test have real pixels.
+# The Vulkan sources live in source/compute_buffer_readback/vulkan/*. Same placeholder pattern as
+# the other demos: until that directory has its main.cpp, a generated stub keeps
+# vulkan_compute_buffer_readback linkable; a re-configure (build.bat) swaps in the real sources.
+set(COMPUTE_BUFFER_READBACK_VULKAN_SOURCES "")
+if (EXISTS ${SOURCE_DIR}/compute_buffer_readback/vulkan/main.cpp)
+    file(GLOB COMPUTE_BUFFER_READBACK_VULKAN_SOURCES CONFIGURE_DEPENDS
+        ${SOURCE_DIR}/compute_buffer_readback/vulkan/*.cpp
+        ${SOURCE_DIR}/compute_buffer_readback/vulkan/*.h)
+else()
+    set(COMPUTE_BUFFER_READBACK_VULKAN_PLACEHOLDER ${CMAKE_BINARY_DIR}/generated/compute_buffer_readback_vulkan_placeholder.cpp)
+    file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/generated)
+    # Generated into the build tree only; never committed and never copied to source/.
+    file(WRITE ${COMPUTE_BUFFER_READBACK_VULKAN_PLACEHOLDER}
+        "// Generated placeholder from CMakeLists.txt: source/compute_buffer_readback/vulkan/main.cpp is not present yet.\n"
+        "// It only exists so the vulkan_compute_buffer_readback target links while the Vulkan demo is in progress.\n"
+        "int main() { return 0; }\n")
+    set(COMPUTE_BUFFER_READBACK_VULKAN_SOURCES ${COMPUTE_BUFFER_READBACK_VULKAN_PLACEHOLDER})
+endif()
+add_graphics_demo(compute_buffer_readback
+    SHADER_SET compute_readback_present
+    HLSL ${SHADER_DIR}/compute_readback_present.hlsl
+    COMPUTE_SHADER_SET compute_readback
+    COMPUTE_HLSL ${SHADER_DIR}/compute_readback.hlsl
+    D3D12_SOURCES
+        ${SOURCE_DIR}/compute_buffer_readback/d3d12/main.cpp
+        ${SOURCE_DIR}/compute_buffer_readback/d3d12/ComputeBufferReadbackResources.h
+        ${SOURCE_DIR}/compute_buffer_readback/d3d12/ComputeBufferReadbackDemo.h
+    VULKAN_SOURCES
+        ${COMPUTE_BUFFER_READBACK_VULKAN_SOURCES})
+
+# Build all HLSL outputs first; every demo executable depends on this target.
+add_custom_target(shaders DEPENDS ${SHADER_OUTPUTS})
+foreach(_demo_target IN LISTS GRAPHICS_DEMO_TARGETS)
+    add_dependencies(${_demo_target} shaders)
+endforeach()

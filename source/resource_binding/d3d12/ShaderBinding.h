@@ -1,13 +1,13 @@
 // ---------------------------------------------------------------------------
-// 【资源与绑定】D3D12 版
+// [Resources and Binding] D3D12 version
 //
-// 这个文件只干一件事：把"着色器要用的资源"建出来并绑上去
-//   1. 根签名      ID3D12RootSignature      （b0 根常量 + b1 CBV 描述符表）
-//   2. 顶点缓冲    ID3D12Resource + VBV
-//   3. 常量缓冲    ID3D12Resource + CBV 描述符
+// This file does one thing: create the resources the shaders need and bind them
+//   1. Root signature   ID3D12RootSignature      (b0 root constants + b1 CBV descriptor table)
+//   2. Vertex buffer    ID3D12Resource + VBV
+//   3. Constant buffer  ID3D12Resource + CBV descriptor
 //
-// main.cpp 只负责 PSO 和主循环，想看"资源怎么绑"就看这里。
-// 对应 Vulkan 版：source/resource_binding/vulkan/ShaderBinding.h
+// main.cpp only handles the PSO and the main loop; look here to see how resources are bound.
+// Vulkan counterpart: source/resource_binding/vulkan/ShaderBinding.h
 // ---------------------------------------------------------------------------
 #pragma once
 
@@ -22,7 +22,7 @@ class Context;
 
 namespace demo {
 
-// 顶点格式：位置(float2) + 颜色(float3)，和 HLSL 的 VSInput 一一对应
+// Vertex format: position (float2) + color (float3), matching HLSL's VSInput one-to-one
 struct Vertex {
     float position[2];
     float color[3];
@@ -36,17 +36,17 @@ public:
     ShaderBinding(const ShaderBinding&) = delete;
     ShaderBinding& operator=(const ShaderBinding&) = delete;
 
-    // 建根签名 + 顶点缓冲 + 常量缓冲 + CBV 描述符堆
+    // Create the root signature + vertex buffer + constant buffer + CBV descriptor heap
     void Create(d3d12::Context& context);
     void Shutdown();
 
-    // PSO 创建时要拿它绑到 desc.pRootSignature 上
+    // Used as desc.pRootSignature when creating the PSO
     ID3D12RootSignature* RootSignature() const { return m_rootSignature.Get(); }
 
-    // 每次 DrawInstanced 之前调用：
-    //   ① 推送根常量 b0（每帧变化的 offset/scale，用 time 算）
-    //   ② 更新并绑定 CBV 描述符表 b1
-    //   ③ 绑定顶点缓冲
+    // Call before every DrawInstanced:
+    //   (1) Push root constants b0 (per-frame offset/scale computed from time)
+    //   (2) Update and bind the CBV descriptor table b1
+    //   (3) Bind the vertex buffer
     void Bind(ID3D12GraphicsCommandList* cmdList, float time);
 
 private:

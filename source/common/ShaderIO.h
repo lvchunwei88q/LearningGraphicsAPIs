@@ -1,4 +1,4 @@
-// 着色器二进制读取：D3D12 吃 DXIL(.cso)，Vulkan 吃 SPIR-V(.spv)，两者都是"字节块"
+// Shader binary loading: D3D12 consumes DXIL (.cso), Vulkan consumes SPIR-V (.spv); both are just "blobs of bytes".
 #pragma once
 
 #include <cstdint>
@@ -7,7 +7,7 @@
 
 namespace common {
 
-// 读整个文件到内存；失败抛异常
+// Reads a whole file into memory; throws on failure.
 std::vector<std::uint8_t> LoadBinaryFile(const std::filesystem::path& path);
 
 } // namespace common

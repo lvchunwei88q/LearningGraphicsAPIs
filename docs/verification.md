@@ -1,0 +1,425 @@
+# Regression verification
+
+One command answers "is this repository still healthy?":
+
+```powershell
+pwsh scripts/verify.ps1
+```
+
+Everything below is derived from that entry point. Paths are relative to the repository
+root, no path is hard coded in the script, and the exit code carries the verdict so the
+gate can run unattended (CI style, no prompts, no UI interaction).
+
+## What the gate does
+
+1. **Build** - runs `build.bat clean` (`debug` by default, `release` with `-Config release`),
+   so the binaries under test come from the current sources and not from a stale build
+   tree. A failing build stops the gate with a non-zero exit code (see
+   [Build script contract](#build-script-contract-t7)); after a successful build the gate
+   also checks that every executable is newer than the moment the build started, so
+   "4/4 PASS on yesterday's binaries" cannot happen. The build is skipped with
+   `-SkipBuild` when you only want to re-run the checks.
+2. **Discover targets** - enumerates every `*.exe` in `out/<config>/bin`. Nothing is
+   hard coded: a demo that gets added to `CMakeLists.txt` is picked up by the next run
+   with no edit here.
+3. **Run headless** - each executable runs with `--frames 120`, so the demos exit by
+   themselves after a fixed number of frames; no human has to close a window. A demo
+   that hangs is killed after `-TimeoutSec` (default 120 s) and reported as `FAIL`.
+4. **Collect evidence** - per target it records the exit code and parses stdout into
+   `[INFO]` / `[WARN]` / `[ERROR]` records. Untagged lines (the indented continuation
+   that the Vulkan validation layer prints under its warning) belong to the record
+   above them, so a whitelist entry can match anywhere in the whole message.
+5. **Decide** - a target is `PASS` only when the exit code is `0`, there is no
+   `[ERROR]` record, every `[WARN]` record matches `scripts/known-warnings.txt`, **and**
+   the log contains the closing `[INFO] Rendered <N> frames in total` line for the
+   requested frame count. The last condition exists because an empty or half-wired binary
+   (a target still linked against a placeholder, or a demo that bails out on an unknown
+   argument) exits `0` while printing nothing, which would otherwise be a `PASS`.
+   The script exits `0` only when all targets pass; otherwise it exits `1` and lists
+   the failing targets.
+6. **Compare the backends** - every name that exists as both `d3d12_<name>` and
+   `vulkan_<name>` is captured with `--frames <PixelFrames> --freeze-time <FreezeTime>`
+   and the two PPM files are compared pixel by pixel by `scripts/compare-ppm.ps1`.
+   A pair `PASS`es when at least `100 - PixelMaxDiffPct` percent of its pixels are within
+   `PixelTolerance` (default: 99.5% of the pixels within 8 per channel). This is the only
+   check that can see a wrong winding order, depth function or matrix convention, because
+   those mistakes keep the log perfectly clean. Skipped with `-SkipPixel`. Demos named in
+   `-FunctionalDemos` are deliberately left out of this step (see
+   [Functional check: resize_swapchain_rebuild](#functional-check-resize_swapchain_rebuild)).
+7. **Functional checks** - a demo that cannot be compared pixel by pixel (today:
+   `resize_swapchain_rebuild`) is run with `--resize-test` instead. Each backend must exit
+   `0`, print no `[ERROR]` record and report at least `-MinResizeEvents` (default 3)
+   size changes. The table has one row per backend; the demo counts as **one** functional
+   check and passes only when both backends pass. Reasons why this demo is not a pixel
+   pair are in the section of that name below.
+
+Per-target stdout/stderr is kept in `out/<config>/verify-logs/` for later inspection
+(the folder is inside the build tree, therefore ignored by Git).
+
+## Commands
+
+```powershell
+# Full gate: clean build, then run every demo
+pwsh scripts/verify.ps1
+
+# Reuse the binaries that are already built (fast, used while iterating)
+pwsh scripts/verify.ps1 -SkipBuild
+
+# Fewer frames for a quick smoke test
+pwsh scripts/verify.ps1 -SkipBuild -Frames 30
+
+# Assert that a specific demo exists (missing target => FAIL, exit 1)
+pwsh scripts/verify.ps1 -SkipBuild -Expect d3d12_texture
+
+# Release configuration
+pwsh scripts/verify.ps1 -Config release
+
+# Skip the cross-backend pixel comparison (log checks only, fastest)
+pwsh scripts/verify.ps1 -SkipBuild -SkipPixel
+
+# Compare a different animation phase, or tighten/loosen the pixel rule
+pwsh scripts/verify.ps1 -SkipBuild -FreezeTime 1.15 -PixelTolerance 4 -PixelMaxDiffPct 0.1
+
+# Demos that are checked functionally instead of pixel by pixel (comma separated)
+pwsh scripts/verify.ps1 -SkipBuild -FunctionalDemos resize_swapchain_rebuild -MinResizeEvents 4
+
+# Isolated build directory (see "Isolated build directories" below)
+pwsh scripts/verify.ps1 -BuildTag orion
+cmd /c build.bat clean orion
+
+# Compare two captures by hand (same output and exit code as the gate uses)
+pwsh scripts/compare-ppm.ps1 -Reference out/debug/verify-pixels/depth_test.d3d12.ppm `
+                             -Candidate out/debug/verify-pixels/depth_test.vulkan.ppm
+```
+
+Prerequisites match the normal build: Visual Studio with the x64 C++ tools, Ninja
+(found on `PATH` or shipped with VS), and the Vulkan SDK (`VULKAN_SDK` set, it provides
+`dxc`). The Debug build enables the D3D12 debug layer and the Vulkan validation layer,
+which is what the warning whitelist is about - run the gate in Debug when you want
+those diagnostics.
+
+## Warning whitelist
+
+`scripts/known-warnings.txt` holds one substring per line; a `[WARN]` record passes only
+when it contains one of them. The list is deliberately short - an entry is a claim that
+"this warning is understood and not caused by the code under test".
+
+Current entry:
+
+| Entry | Why it is allowed |
+| --- | --- |
+| `VUID-VkSwapchainCreateInfoKHR-flags-parameter` | The Vulkan validation layer on this machine (AMD Radeon 860M + `VK_LAYER_KHRONOS_validation`) reports `VK_SWAPCHAIN_CREATE_MUTABLE_FORMAT_BIT_KHR`, although `VkSwapchainCreateInfoKHR` is zero-initialised and `flags` is never written in `VkContext::CreateSwapChain()`. Confirmed false positive; the same warning appears on the Chinese baseline branch. Documented in `docs/graphics-pipeline-notes.md` ("Known observations"). |
+
+Adding an entry requires a written reason in this file. A new warning that nobody
+explains must fail the gate - that is the point of the whitelist.
+
+## Baseline on master (648d352, historical)
+
+The first recorded baseline, kept for comparison because it is the smallest one: four targets, no
+pixel step yet. **It is not the current expectation** - the repository now builds 18 targets
+(9 demo pairs) and the gate also compares the two backends pixel by pixel; the live numbers are in
+[Cross-backend pixel gate](#cross-backend-pixel-gate) below.
+
+Recorded 2026-12-28, Debug build, `--frames 120`, single run of
+`pwsh scripts/verify.ps1`:
+
+The measurement was taken on a pristine snapshot of commit `648d352` (exported with
+`git archive`), because the shared working tree was carrying in-progress refactoring
+from another task at that moment and therefore did not compile. The script used for the
+measurement is exactly the version committed here.
+
+| Target | Exit code | `[ERROR]` | Non-whitelisted `[WARN]` | Result |
+| --- | --- | --- | --- | --- |
+| `d3d12_min_triangle` | 0 | 0 | 0 | PASS |
+| `d3d12_resource_binding` | 0 | 0 | 0 | PASS |
+| `vulkan_min_triangle` | 0 | 0 | 1 (whitelisted) | PASS |
+| `vulkan_resource_binding` | 0 | 0 | 1 (whitelisted) | PASS |
+
+Overall: 4 targets, 4 PASS, script exit code `0`. The clean build took about 11 s and each
+demo ran for 2-3 s.
+
+## Negative checks (the gate must be able to fail)
+
+Both were run against the same build tree, and both exited `1`:
+
+| Scenario | Command | Observed |
+| --- | --- | --- |
+| A promised demo does not exist | `pwsh scripts/verify.ps1 -SkipBuild -Expect d3d12_texture` | `d3d12_texture` reported `FAIL / missing target`, other four `PASS`, overall `VERIFY FAILED` |
+| Unexplained warning appears | whitelist temporarily emptied, `pwsh scripts/verify.ps1 -SkipBuild` | both Vulkan demos `FAIL / non-whitelisted WARN`, overall `VERIFY FAILED` |
+| Build cannot link | hold `out/debug/bin/d3d12_min_triangle.exe` open, touch one source file, run `cmd /c build.bat` | exit `1`, last line `[build] FAILED (exit=-1) - scroll up to the first "error" / "FAILED:" line.` (before T7: exit `0`, last line `Build OK. Run:`) |
+| Binaries not rebuilt | gate run where the build step touched no executable (observed with an incremental `build.bat` instead of `build.bat clean`) | all five binaries (four demos + one deliberately stale copy) reported `FAIL / binary not rebuilt (mtime ... < build start ...)`, overall `VERIFY FAILED`, exit `1` |
+
+## Build script contract (T7)
+
+**`build.bat` never reports success for a failed build, and its exit code is the build
+verdict.** Reasons this needs to be written down:
+
+- A failed link used to be swallowed. Measured case: keep `d3d12_min_triangle.exe` open
+  with a read/write/no-share handle, touch `source/min_triangle/d3d12/main.cpp` (mtime
+  only, content unchanged) so ninja has to relink, then run `cmd /c build.bat`. The log
+  contained `FAILED: [code=4294967295] bin/d3d12_min_triangle.exe`,
+  `LINK : fatal error LNK1104` and `ninja: build stopped: subcommand failed.`, yet the
+  script printed `Build OK. Run:` and returned exit code `0`. On the same scenario after
+  the fix it prints `[build] FAILED (exit=-1)` and returns `1`.
+- Two independent signals are checked now, because the exit code alone proved unreliable:
+  the captured exit code of `cmake --build --preset <preset>`, and a scan of the captured
+  build log for `ninja: build stopped`, `FAILED:`, `fatal error LNK` and `error C`. The
+  configure step has its own failure path (`[config] FAILED (exit=N)`).
+- The build output is redirected to `out/<config>/build-log.txt` and echoed afterwards
+  instead of being piped, so no pipeline can replace the exit code with the exit code of
+  the last pipe element.
+- The `Run:` list printed after a successful build is read from `out/<config>/bin/*.exe`
+  instead of being typed out by hand, so a new demo shows up in it (and in the gate) with
+  no edit to `build.bat`.
+- `verify.ps1` adds the second half of the guard: after a successful build it asserts that
+  every executable it is about to test has an mtime later than the build start. Otherwise
+  the gate would happily report `4/4 PASS` on binaries from a previous run - the most
+  convincing possible lie, because every number would be real. The gate builds with
+  `build.bat clean` for exactly this reason: a clean build relinks every executable, so a
+  stale mtime always means something went wrong rather than "nothing needed rebuilding".
+
+## Baseline -> skeleton refactor comparison (T1)
+
+The shared runner (`common/DemoRunner.h`) moved the window/device/frame-loop boilerplate
+out of the demos. Because that kind of refactor is supposed to change *nothing* visible,
+the gate was run again on the refactored tree and the raw stdout of every demo was
+compared line by line against the raw stdout captured before the refactor.
+
+Snapshot under test: `4082633` "Add shared DemoRunner skeleton, math/vertex headers,
+frame capture and migrate existing demos".
+
+| Target | Exit code (before -> after) | `[ERROR]` | `[WARN]` (before -> after) | Log lines (before -> after) | Log text |
+| --- | --- | --- | --- | --- | --- |
+| `d3d12_min_triangle` | 0 -> 0 | 0 -> 0 | 0 -> 0 | 9 -> 9 | frame-count line reworded, see below |
+| `d3d12_resource_binding` | 0 -> 0 | 0 -> 0 | 0 -> 0 | 10 -> 10 | frame-count line reworded, see below |
+| `vulkan_min_triangle` | 0 -> 0 | 0 -> 0 | 1 -> 1 (whitelisted) | 17 -> 17 | identical |
+| `vulkan_resource_binding` | 0 -> 0 | 0 -> 0 | 1 -> 1 (whitelisted) | 18 -> 18 | identical |
+
+Overall: 4 targets, 4 PASS, script exit code `0`; clean build 12.8 s.
+
+At `4082633` the only text difference was the last line of the two D3D12 demos:
+`[INFO] Rendered 120 frames in total` became `[INFO] Rendered 120 frames`, i.e. the
+refactor moved D3D12 onto the wording the Vulkan demos already used. That state was
+transient and is **not** the baseline any more (see the next section).
+
+### Final wording baseline after the T6 unification
+
+`449cfcd` "Unify shutdown log lines across D3D12 and Vulkan" closed the wording gap from
+the other side: both backends now print the same two closing lines, and only the backend
+name in the teardown line differs.
+
+| Closing line | D3D12 demos | Vulkan demos |
+| --- | --- | --- |
+| frame count | `[INFO] Rendered 120 frames in total` | `[INFO] Rendered 120 frames in total` |
+| teardown | `[INFO] D3D12 resources released` | `[INFO] Vulkan resources released` |
+
+Gate re-run on `449cfcd`: 4 targets, 4 PASS, exit code `0`, clean build 14.6 s, `[ERROR]`
+0 per target, `[WARN]` 0 / 0 / 1 / 1 (the single whitelisted Vulkan VUID still appears in
+both Vulkan demos). Treat exactly these strings as expected from now on; a different
+frame-count or teardown line is a regression.
+
+Capabilities added by the refactor, exercised during this comparison (not part of the
+gate yet):
+
+- `--self-test`: every demo verifies that the captured frame is not just the clear colour
+  and returns a non-zero exit code when it is. `--frames 30 --self-test` -> 4/4 exit `0`,
+  `[ERROR]` 0.
+- `--screenshot <out.ppm>`: all four demos write a 1280x720 P6 image.
+
+Pixel comparison between backends needs a static picture: with `--frames 30` the
+`resource_binding` demos animate their constants from wall-clock time, so two runs of the
+*same* backend already differ by ~4% of the pixels. `min_triangle` is static and its
+D3D12 and Vulkan captures were pixel-identical (0 differing pixels out of 921600).
+
+## Cross-backend pixel comparison with `--freeze-time` (T10)
+
+`--freeze-time <seconds>` gives every frame the same `FrameInfo::time`, so an animated demo
+can be captured at an identical phase on both backends. The switch lives in
+`common/AppCommon.h` / `common/DemoRunner.h`, therefore every demo supports it without
+demo-side code.
+
+Measured on `37c6844` with `depth_test` (rotating cube, the demo that started this rule):
+
+| Command (both backends) | Differing pixels of 921600 |
+| --- | --- |
+| `--frames 30 --freeze-time 0.35 --screenshot <abs.ppm>` | 0 (0.00%) |
+| `--frames 30 --freeze-time 0.723 --screenshot <abs.ppm>` | 0 (0.00%) |
+| `--frames 30 --freeze-time 1.15 --screenshot <abs.ppm>` | 0 (0.00%) |
+
+Three independent phases, bit-identical output: the D3D12 and Vulkan `depth_test` paths
+agree on geometry, winding, depth test and colour, not just "within tolerance". This is
+what pins down the contract detail `frontFace = COUNTER_CLOCKWISE` + `cullMode = BACK` (the
+reasoning chain is in `docs/depth_test.md` and in `DepthTestDemo.h`).
+
+The same comparison is now step 6 of every gate run (see above). On `37c6844`, gate run on
+a clean export of the commit:
+
+| Pair | Pixels beyond tolerance | Max channel delta | Result |
+| --- | --- | --- | --- |
+| `depth_test` | 0.000% | 0 | PASS |
+| `min_triangle` | 0.000% | 0 | PASS |
+| `resource_binding` | 0.000% | 0 | PASS |
+
+`resource_binding` is the interesting row: before `--freeze-time` this pair differed by
+~4-5% because its constants follow wall-clock time, and it was written off as "an animated
+demo cannot be compared". Frozen, the two backends are bit-identical, so the write-off is
+gone and any future difference there is a real regression.
+
+Negative evidence, both paths exercised:
+
+| Scenario | Observed |
+| --- | --- |
+| Two captures of the same demo at different frozen phases (`compare-ppm.ps1` by hand) | `20.851% beyond tolerance`, `max delta 255` -> `RESULT: FAIL`, exit `1` |
+| Gate run on a tree whose `vulkan_texture_sampling` was still linked against a placeholder | regression table: `FAIL ... missing "Rendered 120 frames in total"`; pixel table: `FAIL ... vulkan no screenshot`; overall exit `1` |
+
+Without `--freeze-time` the same comparison is meaningless: capturing `depth_test` once per
+backend at `--frames 30` gave **19.9%** differing pixels, and `max channel delta 255` -
+that number is a phase difference, not a defect, and it must never be written down as a
+regression.
+
+Capture cost, same commit (`--frames 120 --self-test --screenshot <abs.ppm>`): D3D12 2.4 s,
+Vulkan 2.9 s. Before T10 the Vulkan capture path copied the back buffer every frame and the
+same run took 61.8 s (~0.5 s/frame); the copy now happens only on the final frame, so
+screenshot runs are no longer something to avoid.
+
+## Cross-backend pixel gate
+
+Step 6 of the gate answers the question the log cannot: *do the two backends draw the same picture?*
+A wrong winding order, a flipped depth function or a transposed matrix all keep stdout perfectly
+clean, so every pair `d3d12_<name>` / `vulkan_<name>` is captured at the same frozen phase
+(`--frames 30 --freeze-time 0.723`, overridable via `-PixelFrames` / `-FreezeTime`) and the two PPM
+files are compared by `scripts/compare-ppm.ps1`.
+
+**The verdict is the number of pixels outside the tolerance band, not equality.**
+
+| Rule | Value |
+| --- | --- |
+| Per-channel tolerance | `max(|dR|, |dG|, |dB|) <= 8` (8-bit channels) |
+| Pass condition | **zero** pixels outside that band, i.e. `beyond-tolerance pixels = 0%` (the script allows up to `-PixelMaxDiffPct` 0.5% by default and the committed runs report 0.000%) |
+| `maxDelta` column | informational: it may be 1 LSB without failing, as long as no pixel exceeds the tolerance |
+| Not a criterion | `SHA-256` of the two files. The D3D12 (DXIL) and Vulkan (SPIR-V) compile of the same HLSL round differently in the last bit, so equal hashes are coincidence, not proof |
+
+That last row is the one that keeps getting argued about, so state it plainly: **`maxDelta = 1` on a
+handful of pixels is legal and the pair still passes; two byte-identical captures would also pass,
+but a differing hash alone says nothing.** The reason `render_to_texture` shows `maxDelta 1` (2 pixels
+off by one) is the `frac()` bright band: DXIL and SPIR-V round the fractional coordinate differently
+in the last bit. Judging by "how many pixels exceed the tolerance" makes that a non-issue while still
+catching any real difference, which shows up as thousands of pixels, not two.
+
+**Why `--freeze-time` is mandatory here.** Without it every capture happens at a wall-clock-dependent
+animation phase and the comparison is meaningless: the very first attempt compared `depth_test` once
+per backend at `--frames 30` and got **19.9% differing pixels, max delta 255**. That number was a
+phase difference, not a defect - do not record it as a regression. Frozen at any fixed phase the two
+backends are bit-identical, which is why `resource_binding` (constants driven by `sin(0.9t)` etc.) is
+no longer exempt from the comparison.
+
+Measured on a clean `git archive` export of the commit that introduced this section, then re-measured
+after batch 3 landed (`pwsh scripts/verify.ps1 -BuildTag orion`, Debug, 18 targets):
+
+| Pair | Pixels beyond tolerance | Max channel delta | Result | Note |
+| --- | --- | --- | --- | --- |
+| `depth_test` | 0.000% | 0 | PASS | |
+| `min_triangle` | 0.000% | 0 | PASS | static demo |
+| `resource_binding` | 0.000% | 0 | PASS | bit-identical once frozen |
+| `texture_sampling` | 0.000% | 0 | PASS | |
+| `instancing` | 0.000% | 0 | PASS | |
+| `render_to_texture` | 0.000% | 1 | PASS | 2 pixels 1 LSB apart (`frac()` rounding), still inside the tolerance |
+| `compute_shader` | 0.000% | 1 | PASS | same 1-LSB story on the plasma `frac()` band |
+| `blending_msaa` | 0.000% | 0 | PASS | bit-identical once frozen, including the 4x MSAA resolve |
+
+**8 of 8 pairs pass with 0.000% beyond tolerance**: at most two pixels per pair differ and they
+differ by one unit, on the two demos that use `frac()` in a bright band. `resize_swapchain_rebuild`
+is deliberately absent from the table - it is a functional check, see
+[Functional check: resize_swapchain_rebuild](#functional-check-resize_swapchain_rebuild).
+
+## Functional check: resize_swapchain_rebuild
+
+This demo exists on both backends but is **not** part of the pixel table, on purpose. It
+teaches "rebuild everything after a size change", and the two APIs get there in different
+ways and different orders:
+
+- D3D12: `ResizeBuffers` (after releasing every back-buffer reference), recreate RTV heap and
+  views, recreate the depth resource + DSV, then a new viewport/scissor.
+- Vulkan: `vkDeviceWaitIdle`, destroy the old `VkSwapchainKHR`, create the new one, recreate
+  image views, render pass and framebuffers, and handle `VK_ERROR_OUT_OF_DATE_KHR` /
+  `VK_SUBOPTIMAL_KHR`.
+
+So the pictures are allowed to differ while a resize is in flight (different back-buffer
+counts, different intermediate sizes, different frame timing), and comparing two captures of
+"a window that is being resized" would produce failures that mean nothing. What must be
+proved instead is that the rebuild *works*: the window ends up drawing at the new size, the
+self test still sees real geometry, and nothing errors out.
+
+The demo therefore has a scripted mode, and the gate drives it:
+
+```powershell
+out\orion\debug\bin\d3d12_resize_swapchain_rebuild.exe --resize-test
+out\orion\debug\bin\vulkan_resize_swapchain_rebuild.exe --resize-test
+```
+
+Contract for `--resize-test` (what a new demo of this kind has to implement):
+
+| Requirement | Why |
+| --- | --- |
+| Runs a fixed script of at least three size changes without a human (today: 1280x720 -> 960x540 -> 1600x900 -> 1280x720, 10 frames each) | The rebuild path is the subject; one resize would only test the easy first case |
+| Prints one `[INFO] [resize-test] ...` record per stage, plus `[INFO] [resize] ...` lines for what was rebuilt | The gate counts lines mentioning `resize` and needs `>= -MinResizeEvents` (3) of them, so a demo that silently skips the script cannot pass |
+| Exits `0` and keeps the normal `[INFO] Rendered <N> frames in total` behaviour for `--frames` | Same "the binary really ran" guard as every other target |
+| Prints no `[ERROR]` | The resize path is where stale resource references surface (RTV still alive during `ResizeBuffers`, image views still bound during swap chain recreation) |
+
+A functional check `FAIL`s with a note that names the reason (`only 0 resize record(s), need
+>= 3 (does the demo support --resize-test?)`, `exit N`, `[ERROR] present`, `killed after N s`),
+so a placeholder target is reported as "the demo does not implement `--resize-test`" rather
+than as a mysterious pixel failure. Current state (`18` targets, batch 3 in flight):
+`d3d12` side `PASS` with 26 resize records, `vulkan` side still the placeholder target.
+
+## Isolated build directories (`build.bat <tag>`)
+
+`out/<config>` is a shared tree: two people running `build.bat clean` at the same time
+delete each other's binaries, and the gate then reports a mixture of real failures and
+"binary disappeared" rows. Both failure modes were observed on this repository, so the
+build script accepts an optional tag:
+
+| Command | Output directory |
+| --- | --- |
+| `build.bat`, `build.bat clean` | `out/debug` |
+| `build.bat release` | `out/release` |
+| `build.bat clean orion` | `out/orion/debug` |
+| `build.bat release orion` | `out/orion/release` |
+
+`pwsh scripts/verify.ps1 -BuildTag orion` passes the tag through and looks for the demos
+in `out/orion/debug/bin`, so one person can keep a private build tree and run the gate
+while others rebuild the default one. Two related rules make that safe:
+
+- `clean` removes **only** the configuration being built (`out/debug` or
+  `out/<tag>/<config>`), never all of `out/`; wiping everything also wiped every tagged
+  tree, which is exactly how a private build folder used to disappear mid-run.
+- A successful build must have produced at least one executable. An empty
+  `out/<config>/bin` makes `build.bat` print `[build] FAILED (no executable produced)`
+  and return non-zero instead of `Build OK`.
+
+Known limitation: every configuration still copies `compile_commands.json` to the
+repository root (the copy is a CMake target, not part of `build.bat`), so parallel
+configurations overwrite each other's copy. It only affects `clice`/`clangd`, not the
+build or the gate.
+
+## Extending the gate
+
+- New demo: add the target to `CMakeLists.txt` and make it accept `--frames <N>` (the
+  shared runner does this for you). The next `verify.ps1` run includes it automatically:
+  discovery, the per-target run and the pixel pair are all name-driven
+  (`d3d12_<name>` / `vulkan_<name>`).
+- New demo whose two backends are not expected to produce the same pixels (a resize or a
+  timing demo): pass its name to `-FunctionalDemos` and give it a `--resize-test`-style
+  scripted mode that prints at least `-MinResizeEvents` records. Do not add it to the pixel
+  table and do not paper over it with a high `-PixelMaxDiffPct`.
+- New deliberate warning: append the substring to `scripts/known-warnings.txt` **and**
+  document the reason there and in this file.
+- If a demo needs more than the default time budget, raise `-TimeoutSec` rather than
+  removing the timeout.
+- The last line is the machine-readable verdict, so a log can be scraped without parsing
+  the tables:
+
+  ```
+  VERIFY OK, 18 target(s) 18 PASS, 8 pair(s) 8 PASS, 1 functional check(s) 1 PASS
+  VERIFY FAILED: vulkan_resize_swapchain_rebuild | resize_swapchain_rebuild vulkan (functional)
+  ```

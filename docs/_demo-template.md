@@ -1,91 +1,97 @@
-# `<demo>` —— 一句话说明
+# `<demo>` — one-line description
 
-> **模板。** 把本文件复制为 `docs/<demo>.md`，小节标题和顺序原样保留，把每个 `<...>` 占位符替换成实际
-> 内容。用平实的中文、现在时来写，术语与 [graphics-pipeline-notes.md](graphics-pipeline-notes.md) 保持
-> 一致（外文术语第一次出现时用「中文（English）」形式）。成品页面里请删掉这段引用块。
+> **Template.** Copy this file to `docs/<demo>.md`, keep the section headings and their order exactly
+> as they are, and replace every `<...>` placeholder. Write in plain English, present tense, and keep
+> the same terms as [graphics-pipeline-notes.md](graphics-pipeline-notes.md). Remove this blockquote
+> from the finished page.
 
-屏幕上能看到：`<一句话描述画面是什么、什么在动>`。
-target：`d3d12_<demo>`、`vulkan_<demo>` —— HLSL：`shaders/<demo>.hlsl` —— 源码：`source/<demo>/d3d12/`、`source/<demo>/vulkan/`。
+What you will see: `<one sentence describing the picture on screen and what moves>`.
+Targets: `d3d12_<demo>`, `vulkan_<demo>` — HLSL: `shaders/<demo>.hlsl` — Sources: `source/<demo>/d3d12/`, `source/<demo>/vulkan/`.
 
-## 展示什么
+## What it shows
 
-- `<API 概念 1 —— 解决什么问题，上一个示例为什么做不到>`
-- `<API 概念 2>`
-- `<API 概念 3>`
+- `<API concept 1 — what problem it solves and why the previous demo could not do it>`
+- `<API concept 2>`
+- `<API concept 3>`
 
-本示例的核心只在一件事：`<最值得记住的那个点>`；其余都是为它服务的。
+The point of this demo is `<the one idea worth remembering>`; everything else is in service of it.
 
-## 怎么跑
+## How to run
 
 ```powershell
 .\out\debug\bin\d3d12_<demo>.exe --frames 120
 .\out\debug\bin\vulkan_<demo>.exe --frames 120
 ```
 
-- 预期画面：`<两个窗口看起来是什么样，含动画及其速度>`。
-- 操作：`ESC` 或关闭窗口退出；`--frames N` 渲染 N 帧后自动退出（`0` = 一直跑到关窗）。
-- 成功时退出码 `0`；失败会向 stdout 打印 `[ERROR] ...` 并返回 `1`。
-- 额外依赖：`<示例特有的要求；没有就写「除仓库 README 所述外无额外要求」>`。
+- Expected on screen: `<what the two windows look like, including the animation and its speed>`.
+- Controls: `ESC` or close the window to exit; `--frames N` exits automatically after N frames
+  (`0` = run until closed).
+- Exit code `0` on success; a failure prints `[ERROR] ...` to stdout and returns `1`.
+- Requirements: `<anything demo-specific, otherwise write "none beyond the repository README">`.
 
-## D3D12 关键步骤
+## Key D3D12 steps
 
-1. `CreateCommittedResource` —— `<什么资源、哪种堆类型、初始状态是什么>`。
-2. `<CreateRenderTargetView / CreateDepthStencilView / CreateShaderResourceView ...>` —— `<视图描述了什么>`。
-3. `<按记录顺序列出命令列表调用>` —— `<为什么是这个顺序/时机>`
-4. `<barrier>` —— `<从什么状态 → 到什么状态，哪个通道需要它>`。
-5. `<释放>` —— `<谁必须在设备之前释放>`。
+1. `CreateCommittedResource` — `<what resource, which heap type, which initial state>`.
+2. `<CreateRenderTargetView / CreateDepthStencilView / CreateShaderResourceView ...>` — `<what it describes>`.
+3. `<command list calls in recording order>` — `<why this order/time>`
+4. `<barriers>` — `<from state → to state, and which pass needs it>`.
+5. `<cleanup>` — `<what must be released before the device>`.
 
-## Vulkan 关键步骤
+## Key Vulkan steps
 
-1. `vkCreateImage` / `vkCreateBuffer` —— `<格式、usage 标志、内存类型>`。
-2. `vkCreateImageView` / `vkCreateSampler` —— `<aspect、格式、采样器状态>`。
-3. `<渲染通道 / 管线布局 / 描述符集的改动>` —— `<在原有基础上新增了什么>`。
-4. `<按记录顺序列出命令缓冲调用>` —— `<布局转换、vkCmd... 调用顺序>`。
-5. `<释放顺序>` —— `<为什么是这个顺序（对象之间的依赖关系）>`。
+1. `vkCreateImage` / `vkCreateBuffer` — `<format, usage flags, memory type>`.
+2. `vkCreateImageView` / `vkCreateSampler` — `<aspect, format, sampler state>`.
+3. `<render pass / pipeline layout / descriptor set changes>` — `<what was added to the existing setup>`.
+4. `<command buffer calls in recording order>` — `<layout transitions, vkCmd... sequence>`.
+5. `<cleanup order>` — `<why this order (dependencies between objects)>`.
 
-## 双端对照表
+## D3D12 ↔ Vulkan mapping table
 
-| 步骤 | D3D12 | Vulkan |
+| Step | D3D12 | Vulkan |
 | --- | --- | --- |
-| `<步骤名>` | `<D3D12 API / 结构体 / 字段>` | `<Vulkan API / 结构体 / 字段>` |
-| `<步骤名>` | `<D3D12 API / 结构体 / 字段>` | `<Vulkan API / 结构体 / 字段>` |
-| `<步骤名>` | `<D3D12 API / 结构体 / 字段>` | `<Vulkan API / 结构体 / 字段>` |
+| `<step name>` | `<D3D12 API / struct / field>` | `<Vulkan API / struct / field>` |
+| `<step name>` | `<D3D12 API / struct / field>` | `<Vulkan API / struct / field>` |
+| `<step name>` | `<D3D12 API / struct / field>` | `<Vulkan API / struct / field>` |
 
-本示例新引入的每个对象或状态都要有一行；名字必须与代码里一字不差。
+Add rows for every new object or state this demo introduces; names must match the code exactly.
 
-## 踩坑
+## Things that bite
 
-- **`<坑的标题>`** —— `<弄错会怎样，正确设置是什么>`。
-  `<画面上或校验层里会看到什么症状>`。
-- **`<坑的标题>`** —— `<...>`。
-- **`<坑的标题>`** —— `<...>`。
+- **`<pitfall title>`** — `<what happens if you get it wrong, and the correct setting>`.
+  `<symptom you would see on screen or in the validation layer>`.
+- **`<pitfall title>`** — `<...>`.
+- **`<pitfall title>`** — `<...>`.
 
-本小节的规矩：
+Rules for this section:
 
-- 只写这个示例里真的遇到过（或躲不开）的坑，不写泛泛而谈的建议。
-- 每条先写症状（画面或日志长什么样），再写原因，最后写修法。
-- 如果是校验层的已知误报，直接说明它已在共享白名单里，不要当成缺陷写。
+- Only list pitfalls that were actually met (or are unavoidable) in this demo — not generic advice.
+- For each one, state the symptom first (what the picture or log looks like), then the cause, then the fix.
+- If a pitfall is a known false positive of the validation layers, say so and mention that it is on the
+  shared whitelist instead of presenting it as a bug.
 
-## 验证
+## Verification
 
-| 检查项 | D3D12 | Vulkan |
+| Check | D3D12 | Vulkan |
 | --- | --- | --- |
-| 构建（`build.bat clean`） | `<PASS/FAIL + 说明>` | `<PASS/FAIL + 说明>` |
-| `--frames 120` 退出码 | `<0 / 其它>` | `<0 / 其它>` |
-| stdout 中 `[ERROR]` 行数 | `<0>` | `<0>` |
-| `[WARN]` / 校验层输出 | `<条数 + 解释>` | `<条数 + 解释>` |
-| 最后一行日志 | `Rendered 120 frames in total` | `<预期的确切文本>` |
-| 截图比对（`99.5%` 像素 `ΔRGB ≤ 8`） | `<PASS/FAIL + 差异占比>` | `<PASS/FAIL + 差异占比>` |
+| Build (`build.bat clean`) | `<PASS/FAIL + note>` | `<PASS/FAIL + note>` |
+| `--frames 120` exit code | `<0 / other>` | `<0 / other>` |
+| `[ERROR]` lines in stdout | `<0>` | `<0>` |
+| `[WARN]` / validation lines | `<count + explanation>` | `<count + explanation>` |
+| Last log line | `Rendered 120 frames in total` | `<exact expected text>` |
+| Screenshot comparison (`99.5%` of pixels with `ΔRGB ≤ 8`) | `<PASS/FAIL + % differing>` | `<PASS/FAIL + % differing>` |
 
-结论：`<一句话结论，例如「PASS —— 双端画面在像素阈值内一致。」>`
-工具：`scripts/verify.ps1` 可跑完整张表；全部示例的基线在 [verification.md](verification.md)。
+Result: `<one-line conclusion, e.g. "PASS — both backends produce the same image within the pixel threshold.">`
+Tooling: `scripts/verify.ps1` runs the whole table; the baseline for all demos lives in
+[verification.md](verification.md).
 
 ---
 
-### 提交本页前的自查清单
+### Checklist before committing this page
 
-- [ ] 小节标题严格为：展示什么 / 怎么跑 / D3D12 关键步骤 / Vulkan 关键步骤 / 双端对照表 / 踩坑 / 验证。
-- [ ] 示例名与目录 `source/<demo>/`、着色器 `shaders/<demo>.hlsl`、target `d3d12_<demo>` / `vulkan_<demo>` 一致。
-- [ ] 页面中出现的每个 API 名字都在源码里原样出现。
-- [ ] 验证数字来自真实运行，不是估算。
-- [ ] `docs/learning-path.md` 已链接到本页，且不再把本示例标为待做。
+- [ ] Headings are exactly: What it shows / How to run / Key D3D12 steps / Key Vulkan steps /
+      D3D12 ↔ Vulkan mapping table / Things that bite / Verification.
+- [ ] The demo name matches the directory `source/<demo>/`, the shader `shaders/<demo>.hlsl`, and the
+      targets `d3d12_<demo>` / `vulkan_<demo>`.
+- [ ] Every API name in the page appears verbatim in the source.
+- [ ] The verification numbers are copied from a real run, not estimated.
+- [ ] `docs/learning-path.md` links to this page and no longer marks the demo as pending.

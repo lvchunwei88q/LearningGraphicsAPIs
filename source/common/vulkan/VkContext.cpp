@@ -10,18 +10,18 @@ namespace vk {
 
 namespace {
 
-// 校验层回调：Debug 构建下所有"你用错 API"的提示都从这里出来
+// Validation layer callback: in Debug builds every "you misused the API" message comes through here
 VKAPI_ATTR VkBool32 VKAPI_CALL DebugCallback(
     VkDebugUtilsMessageSeverityFlagBitsEXT severity,
     VkDebugUtilsMessageTypeFlagsEXT /*type*/,
     const VkDebugUtilsMessengerCallbackDataEXT* data,
     void* /*userData*/) {
     if (severity >= VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT) {
-        LOG_WARN("[Vulkan 校验层] %s", data->pMessage);
+        LOG_WARN("[Vulkan validation layer] %s", data->pMessage);
     } else {
-        LOG_INFO("[Vulkan 校验层] %s", data->pMessage);
+        LOG_INFO("[Vulkan validation layer] %s", data->pMessage);
     }
-    return VK_FALSE; // 返回 TRUE 会中止掉出错的那次调用，学习阶段返回 FALSE 便于观察
+    return VK_FALSE; // returning TRUE aborts the call that misbehaved; during learning FALSE keeps it observable
 }
 
 bool HasValidationLayer() {
@@ -46,12 +46,12 @@ Context::~Context() {
 void Context::Init(common::Window& window) {
     m_window = &window;
 
-    // Vulkan 的函数入口不是简单链接 lib，而是运行时从 vulkan-1.dll 里逐个取函数指针，
-    // volk 把这件事包成一行。必须在调用任何 vk* 之前做
+    // Vulkan entry points are not linked against a lib; they are function pointers fetched one by one
+    // from vulkan-1.dll at runtime, and volk wraps that in a single call. Must happen before any vk* call.
     if (volkInitialize() != VK_SUCCESS) {
-        throw std::runtime_error("volkInitialize 失败（vulkan-1.dll 没找到？检查显卡驱动/Vulkan Runtime）");
+        throw std::runtime_error("volkInitialize failed (is vulkan-1.dll missing? Check the GPU driver / Vulkan Runtime)");
     }
-    LOG_INFO("volk 初始化完成");
+    LOG_INFO("volk initialized");
 
     CreateInstance();
     SetupDebugMessenger();
@@ -65,13 +65,13 @@ void Context::Init(common::Window& window) {
     CreateCommandBuffers();
     CreateSyncObjects();
 
-    LOG_INFO("Vulkan 设备与交换链就绪（%ux%u，%u 帧在飞）", m_swapchainExtent.width,
+    LOG_INFO("Vulkan device and swap chain ready (%ux%u, %u frames in flight)", m_swapchainExtent.width,
              m_swapchainExtent.height, common::kFramesInFlight);
 }
 
 // ===========================================================================
-// 1. 实例：Vulkan 的"根对象"，要在这里声明 App 信息、扩展、校验层
-//    对应 D3D12 里 CreateDXGIFactory2 + D3D12CreateDevice 的合体
+// 1. Instance: Vulkan's "root object". App info, extensions, and validation layers are declared here.
+//    Counterpart to CreateDXGIFactory2 + D3D12CreateDevice combined in D3D12
 // ===========================================================================
 void Context::CreateInstance() {
     VkApplicationInfo appInfo{};
@@ -80,23 +80,23 @@ void Context::CreateInstance() {
     appInfo.applicationVersion = VK_MAKE_VERSION(1, 0, 0);
     appInfo.pEngineName = "LearningGraphicsAPIs";
     appInfo.engineVersion = VK_MAKE_VERSION(1, 0, 0);
-    appInfo.apiVersion = VK_API_VERSION_1_2; // 1.1 起才有负高度视口(Y 翻转)，这里要 1.2
+    appInfo.apiVersion = VK_API_VERSION_1_2; // negative-height viewport (Y flip) requires 1.1+, and we want 1.2 here
 
-    // GLFW 帮我们算出平台相关的扩展：VK_KHR_surface + VK_KHR_win32_surface
+    // GLFW works out the platform-specific extensions for us: VK_KHR_surface + VK_KHR_win32_surface
     uint32_t glfwExtensionCount = 0;
     const char** glfwExtensions = glfwGetRequiredInstanceExtensions(&glfwExtensionCount);
     std::vector<const char*> extensions(glfwExtensions, glfwExtensions + glfwExtensionCount);
     for (uint32_t i = 0; i < glfwExtensionCount; ++i) {
-        LOG_INFO("实例扩展：%s", extensions[i]);
+        LOG_INFO("Instance extension: %s", extensions[i]);
     }
 
 #ifndef NDEBUG
     if (HasValidationLayer()) {
         m_validationEnabled = true;
         extensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
-        LOG_INFO("已启用 VK_LAYER_KHRONOS_validation");
+        LOG_INFO("Enabled VK_LAYER_KHRONOS_validation");
     } else {
-        LOG_WARN("没找到 VK_LAYER_KHRONOS_validation，跳过校验层（安装 Vulkan SDK 后重启终端即可）");
+        LOG_WARN("VK_LAYER_KHRONOS_validation not found, skipping validation layers (install the Vulkan SDK and restart the terminal)");
     }
 #endif
 
@@ -112,7 +112,7 @@ void Context::CreateInstance() {
     }
 
     VK_CHECK(vkCreateInstance(&createInfo, nullptr, &m_instance));
-    // 实例建好后把所有实例级函数指针装进 volk 的全局表
+    // Once the instance exists, load all instance-level function pointers into volk's global table
     volkLoadInstance(m_instance);
 }
 
@@ -131,21 +131,21 @@ void Context::SetupDebugMessenger() {
     VK_CHECK(vkCreateDebugUtilsMessengerEXT(m_instance, &info, nullptr, &m_debugMessenger));
 }
 
-// 2. 表面：窗口的"可呈现区域"。D3D12 里 DXGI 交换链直接绑 HWND，Vulkan 要单独建
+// 2. Surface: the "presentable area" of the window. D3D12's DXGI swap chain binds directly to an HWND; Vulkan creates this separately
 void Context::CreateSurface() {
     VK_CHECK(glfwCreateWindowSurface(m_instance, m_window->Native(), nullptr, &m_surface));
-    LOG_INFO("VkSurfaceKHR 创建完成");
+    LOG_INFO("VkSurfaceKHR created");
 }
 
 // ===========================================================================
-// 3. 选物理设备 + 建逻辑设备
-//    对应 D3D12 的 EnumAdapters1 循环 + D3D12CreateDevice
+// 3. Pick a physical device + create the logical device
+//    Counterpart to the EnumAdapters1 loop + D3D12CreateDevice in D3D12
 // ===========================================================================
 void Context::PickPhysicalDevice() {
     uint32_t count = 0;
     VK_CHECK(vkEnumeratePhysicalDevices(m_instance, &count, nullptr));
     if (count == 0) {
-        throw std::runtime_error("这台机器上没有 Vulkan 设备");
+        throw std::runtime_error("No Vulkan device on this machine");
     }
     std::vector<VkPhysicalDevice> devices(count);
     VK_CHECK(vkEnumeratePhysicalDevices(m_instance, &count, devices.data()));
@@ -159,12 +159,12 @@ void Context::PickPhysicalDevice() {
         }
     }
     if (m_physicalDevice == VK_NULL_HANDLE) {
-        throw std::runtime_error("没有同时支持图形队列和窗口呈现的设备");
+        throw std::runtime_error("No device supports both a graphics queue and window presentation");
     }
 
     VkPhysicalDeviceProperties props{};
     vkGetPhysicalDeviceProperties(m_physicalDevice, &props);
-    LOG_INFO("选择显卡：%s（Vulkan %u.%u.%u）", props.deviceName,
+    LOG_INFO("Selected GPU: %s (Vulkan %u.%u.%u)", props.deviceName,
              VK_VERSION_MAJOR(props.apiVersion), VK_VERSION_MINOR(props.apiVersion),
              VK_VERSION_PATCH(props.apiVersion));
 }
@@ -197,7 +197,7 @@ void Context::CreateLogicalDevice() {
 
     const char* deviceExtensions[] = {VK_KHR_SWAPCHAIN_EXTENSION_NAME};
 
-    VkPhysicalDeviceFeatures features{}; // 这次什么特性都不要
+    VkPhysicalDeviceFeatures features{}; // no features requested this time
 
     VkDeviceCreateInfo info{};
     info.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
@@ -208,22 +208,22 @@ void Context::CreateLogicalDevice() {
     info.pEnabledFeatures = &features;
 
     VK_CHECK(vkCreateDevice(m_physicalDevice, &info, nullptr, &m_device));
-    volkLoadDevice(m_device); // 装好设备级函数指针
+    volkLoadDevice(m_device); // load the device-level function pointers
 
     vkGetDeviceQueue(m_device, m_graphicsQueueFamily, 0, &m_graphicsQueue);
-    m_presentQueue = m_graphicsQueue; // 本例图形队列兼做呈现队列
+    m_presentQueue = m_graphicsQueue; // in this example the graphics queue also serves as the present queue
 }
 
 // ===========================================================================
-// 4. 交换链：一列可呈现的图像。D3D12 里 DXGI 帮你管，Vulkan 全要自己来
+// 4. Swap chain: a row of presentable images. In D3D12 DXGI manages it for you; in Vulkan you do it all yourself
 // ===========================================================================
 void Context::CreateSwapChain() {
     VkSurfaceCapabilitiesKHR caps{};
     VK_CHECK(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(m_physicalDevice, m_surface, &caps));
 
-    // 4.1 格式：故意优先挑"非 sRGB"格式。
-    //     sRGB 交换链会把着色器输出的线性颜色再编码一次，同一个清屏色 0.06 在屏幕上
-    //     会变成约 0.25，和 D3D12 那边(UNORM)对不上；学习阶段先让两个 API 画面一致。
+    // 4.1 Format: deliberately prefer a "non-sRGB" format.
+    //     An sRGB swap chain encodes the shader's linear output once more: the same 0.06 clear color
+    //     becomes about 0.25 on screen, which would not match D3D12 (UNORM). While learning, keep the two APIs visually identical.
     uint32_t formatCount = 0;
     VK_CHECK(vkGetPhysicalDeviceSurfaceFormatsKHR(m_physicalDevice, m_surface, &formatCount, nullptr));
     std::vector<VkSurfaceFormatKHR> formats(formatCount);
@@ -238,10 +238,10 @@ void Context::CreateSwapChain() {
         }
     }
 
-    // 4.2 尺寸与呈现模式。FIFO 是唯一保证支持的（等于垂直同步，不撕裂）
+    // 4.2 Size and present mode. FIFO is the only one guaranteed to be supported (equals vsync, no tearing)
     m_swapchainFormat = chosenFormat.format;
     m_swapchainExtent = caps.currentExtent;
-    if (m_swapchainExtent.width == UINT32_MAX) { // 有的平台让应用自己决定尺寸
+    if (m_swapchainExtent.width == UINT32_MAX) { // some platforms let the application choose the size
         m_swapchainExtent.width = static_cast<uint32_t>(m_window->Width());
         m_swapchainExtent.height = static_cast<uint32_t>(m_window->Height());
     }
@@ -259,7 +259,9 @@ void Context::CreateSwapChain() {
     info.imageColorSpace = chosenFormat.colorSpace;
     info.imageExtent = m_swapchainExtent;
     info.imageArrayLayers = 1;
-    info.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+    // TRANSFER_SRC_BIT is required so the back buffer can be copied to a staging buffer for --screenshot.
+    // It does not change rendering; it only adds permission to read the image with a transfer operation.
+    info.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
     info.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
     info.preTransform = caps.currentTransform;
     info.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
@@ -267,15 +269,15 @@ void Context::CreateSwapChain() {
     info.clipped = VK_TRUE;
     info.oldSwapchain = VK_NULL_HANDLE;
 
-    // 注意：部分 AMD 驱动 + 校验层组合下，这里会报一条 "pCreateInfo->flags has
-    // VkSwapchainCreateFlagBitsKHR values (MUTABLE_FORMAT)" 的警告，
-    // 实际传入的 flags 是 0（上面没有给 flags 赋过值），属于误报，不影响运行。
+    // Note: on some AMD driver + validation layer combinations this reports a warning like "pCreateInfo->flags has
+    // VkSwapchainCreateFlagBitsKHR values (MUTABLE_FORMAT)", even though the flags actually passed are 0
+    // (flags is never assigned above). It is a false positive and does not affect execution.
     VK_CHECK(vkCreateSwapchainKHR(m_device, &info, nullptr, &m_swapchain));
 
     VK_CHECK(vkGetSwapchainImagesKHR(m_device, m_swapchain, &imageCount, nullptr));
     m_swapchainImages.resize(imageCount);
     VK_CHECK(vkGetSwapchainImagesKHR(m_device, m_swapchain, &imageCount, m_swapchainImages.data()));
-    LOG_INFO("交换链：%ux%u，%u 张图像", m_swapchainExtent.width, m_swapchainExtent.height, imageCount);
+    LOG_INFO("Swap chain: %ux%u, %u images", m_swapchainExtent.width, m_swapchainExtent.height, imageCount);
 }
 
 void Context::CreateImageViews() {
@@ -296,19 +298,19 @@ void Context::CreateImageViews() {
 }
 
 // ===========================================================================
-// 5. RenderPass：D3D12 没有对应物（它把附件状态写在 PSO 和屏障里），
-//    Vulkan 用它描述"这一遍渲染会怎么写附件、进出时是什么布局"
+// 5. RenderPass: D3D12 has no direct counterpart (it writes attachment state into PSOs and barriers);
+//    Vulkan uses it to describe "how this render pass writes attachments and what layout they are in on entry/exit"
 // ===========================================================================
 void Context::CreateRenderPass() {
     VkAttachmentDescription color{};
     color.format = m_swapchainFormat;
     color.samples = VK_SAMPLE_COUNT_1_BIT;
-    color.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;    // 进来先清屏
-    color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;  // 画完留着给屏幕看
+    color.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;    // clear on entry
+    color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;  // keep the result for the screen
     color.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
     color.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
-    color.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;      // 内容不需要保留
-    color.finalLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;  // 出去就能呈现
+    color.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;      // contents need not be preserved
+    color.finalLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;  // ready for presentation on exit
 
     VkAttachmentReference colorRef{};
     colorRef.attachment = 0;
@@ -319,7 +321,7 @@ void Context::CreateRenderPass() {
     subpass.colorAttachmentCount = 1;
     subpass.pColorAttachments = &colorRef;
 
-    // 显式依赖：让 RenderPass 自动帮我们插入"呈现→渲染"的布局转换
+    // Explicit dependency: let the render pass insert the "present -> render" layout transition for us
     VkSubpassDependency dependency{};
     dependency.srcSubpass = VK_SUBPASS_EXTERNAL;
     dependency.dstSubpass = 0;
@@ -356,13 +358,13 @@ void Context::CreateFramebuffers() {
     }
 }
 
-// 6. 命令缓冲：Vulkan 必须自己开池子、自己分配，D3D12 也是类似的分配器模型
-//    注意"每帧一个"：命令缓冲提交后处于 pending 状态，在对应 fence 通过前不能重置，
-//    所以它必须和"帧在飞"数量一致，而不是全场共用一个
+// 6. Command buffers: Vulkan makes you create a pool and allocate them yourself; D3D12 uses a similar allocator model.
+//    Note "one per frame": once submitted, a command buffer is pending and cannot be reset until its fence signals,
+//    so the count must match "frames in flight" rather than sharing one buffer for everything.
 void Context::CreateCommandBuffers() {
     VkCommandPoolCreateInfo poolInfo{};
     poolInfo.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
-    poolInfo.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT; // 允许每帧重置
+    poolInfo.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT; // allow resetting every frame
     poolInfo.queueFamilyIndex = m_graphicsQueueFamily;
     VK_CHECK(vkCreateCommandPool(m_device, &poolInfo, nullptr, &m_commandPool));
 
@@ -374,16 +376,17 @@ void Context::CreateCommandBuffers() {
     VK_CHECK(vkAllocateCommandBuffers(m_device, &allocInfo, m_commandBuffers.data()));
 }
 
-// 7. 同步：信号量管 GPU 内部各阶段，fence 管 CPU 等 GPU
-//    imageAvailable 按"帧在飞"分配；renderFinished 必须按"交换链图像"分配 ——
-//    呈现操作是异步的，信号量在呈现真正用完前不能复用，所以每张图像各配一个
+// 7. Synchronization: semaphores order stages inside the GPU; fences make the CPU wait for the GPU.
+//    imageAvailable is allocated per "frame in flight"; renderFinished must be allocated per "swap chain image" —
+//    presentation is asynchronous, and a semaphore cannot be reused until presentation is truly done with it,
+//    so each image gets its own.
 void Context::CreateSyncObjects() {
     VkSemaphoreCreateInfo semaphoreInfo{};
     semaphoreInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
 
     VkFenceCreateInfo fenceInfo{};
     fenceInfo.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
-    fenceInfo.flags = VK_FENCE_CREATE_SIGNALED_BIT; // 初始就"已完成"，第一帧不用白等
+    fenceInfo.flags = VK_FENCE_CREATE_SIGNALED_BIT; // starts out "completed", so the first frame does not wait for nothing
 
     m_renderFinished.resize(m_swapchainImages.size(), VK_NULL_HANDLE);
     for (uint32_t i = 0; i < common::kFramesInFlight; ++i) {
@@ -397,14 +400,14 @@ void Context::CreateSyncObjects() {
 }
 
 // ===========================================================================
-// 每帧：等围栏 → 取图像 → (demo 录命令) → 提交/呈现
+// Per frame: wait on fence -> acquire image -> (demo records commands) -> submit/present
 // ===========================================================================
 Frame Context::BeginFrame() {
     Frame frame;
     frame.frameIndex = m_currentFrame;
     VkCommandBuffer cmd = m_commandBuffers[frame.frameIndex];
 
-    // 等这一槽上上一帧的 fence，说明它的命令缓冲和信号量都能复用了
+    // Wait on the fence of the previous frame in this slot; once it signals, its command buffer and semaphore are reusable
     VK_CHECK(vkWaitForFences(m_device, 1, &m_inFlightFences[frame.frameIndex], VK_TRUE, UINT64_MAX));
 
     uint32_t imageIndex = 0;
@@ -412,13 +415,13 @@ Frame Context::BeginFrame() {
                                                    m_imageAvailable[frame.frameIndex],
                                                    VK_NULL_HANDLE, &imageIndex);
     if (acquire == VK_ERROR_OUT_OF_DATE_KHR) {
-        return frame; // cmd 保持 NULL，上层跳过这一帧；窗口固定时理论上看不到
+        return frame; // cmd stays NULL so the caller skips this frame; should not happen with a fixed-size window
     }
     if (acquire != VK_SUCCESS && acquire != VK_SUBOPTIMAL_KHR) {
         Check(acquire, "vkAcquireNextImageKHR");
     }
 
-    // 同一张图像可能还被更早的帧用着，等它
+    // The same image may still be in use by an earlier frame; wait for it
     if (m_imagesInFlight[imageIndex] != VK_NULL_HANDLE) {
         VK_CHECK(vkWaitForFences(m_device, 1, &m_imagesInFlight[imageIndex], VK_TRUE, UINT64_MAX));
     }
@@ -432,11 +435,149 @@ Frame Context::BeginFrame() {
     return frame;
 }
 
+// ---------------------------------------------------------------------------
+// Frame capture: copy the just-rendered swap chain image into a host-visible staging buffer.
+// D3D12's equivalent uses a COPY_SOURCE barrier + CopyTextureRegion into a READBACK buffer;
+// in Vulkan the same idea is a layout transition to TRANSFER_SRC_OPTIMAL + vkCmdCopyImageToBuffer.
+// ---------------------------------------------------------------------------
+uint32_t Context::FindMemoryType(uint32_t typeFilter, VkMemoryPropertyFlags properties) const {
+    VkPhysicalDeviceMemoryProperties memoryProperties{};
+    vkGetPhysicalDeviceMemoryProperties(m_physicalDevice, &memoryProperties);
+    for (uint32_t i = 0; i < memoryProperties.memoryTypeCount; ++i) {
+        if ((typeFilter & (1u << i)) != 0 &&
+            (memoryProperties.memoryTypes[i].propertyFlags & properties) == properties) {
+            return i;
+        }
+    }
+    throw std::runtime_error("Vulkan: no memory type satisfies the requested capture buffer properties");
+}
+
+void Context::EnsureCaptureResources() {
+    if (m_captureBuffer != VK_NULL_HANDLE) {
+        return; // already allocated; reused for every captured frame
+    }
+
+    m_captureWidth = m_swapchainExtent.width;
+    m_captureHeight = m_swapchainExtent.height;
+    m_captureBufferSize = static_cast<VkDeviceSize>(m_captureWidth) * m_captureHeight * 4;
+
+    VkBufferCreateInfo bufferInfo{};
+    bufferInfo.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+    bufferInfo.size = m_captureBufferSize;
+    bufferInfo.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT; // GPU writes the image copy here
+    bufferInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+    VK_CHECK(vkCreateBuffer(m_device, &bufferInfo, nullptr, &m_captureBuffer));
+
+    VkMemoryRequirements requirements{};
+    vkGetBufferMemoryRequirements(m_device, m_captureBuffer, &requirements);
+    VkMemoryAllocateInfo allocInfo{};
+    allocInfo.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+    allocInfo.allocationSize = requirements.size;
+    allocInfo.memoryTypeIndex = FindMemoryType(
+        requirements.memoryTypeBits,
+        VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+    VK_CHECK(vkAllocateMemory(m_device, &allocInfo, nullptr, &m_captureMemory));
+    VK_CHECK(vkBindBufferMemory(m_device, m_captureBuffer, m_captureMemory, 0));
+
+    // A dedicated primary command buffer for the copy (allocated from the existing pool; freed in Shutdown).
+    VkCommandBufferAllocateInfo cmdAlloc{};
+    cmdAlloc.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+    cmdAlloc.commandPool = m_commandPool;
+    cmdAlloc.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+    cmdAlloc.commandBufferCount = 1;
+    VK_CHECK(vkAllocateCommandBuffers(m_device, &cmdAlloc, &m_captureCmd));
+
+    VkSemaphoreCreateInfo semaphoreInfo{};
+    semaphoreInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
+    VK_CHECK(vkCreateSemaphore(m_device, &semaphoreInfo, nullptr, &m_captureStart));
+    // One "capture done" semaphore per swap chain image: each is only re-signaled after that image
+    // has been acquired again, i.e. after the presentation engine has consumed it.
+    m_captureDone.resize(m_swapchainImages.size(), VK_NULL_HANDLE);
+    for (VkSemaphore& semaphore : m_captureDone) {
+        VK_CHECK(vkCreateSemaphore(m_device, &semaphoreInfo, nullptr, &semaphore));
+    }
+
+    VkFenceCreateInfo fenceInfo{};
+    fenceInfo.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
+    VK_CHECK(vkCreateFence(m_device, &fenceInfo, nullptr, &m_captureFence));
+}
+
+void Context::RecordCaptureCommands(const Frame& frame) {
+    VK_CHECK(vkResetCommandBuffer(m_captureCmd, 0));
+    VkCommandBufferBeginInfo beginInfo{};
+    beginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+    beginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+    VK_CHECK(vkBeginCommandBuffer(m_captureCmd, &beginInfo));
+
+    // The render pass left the image in PRESENT_SRC_KHR; copy requires TRANSFER_SRC_OPTIMAL.
+    VkImageMemoryBarrier toTransfer{};
+    toTransfer.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+    toTransfer.oldLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+    toTransfer.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+    toTransfer.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    toTransfer.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    toTransfer.image = m_swapchainImages[frame.imageIndex];
+    toTransfer.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+    toTransfer.subresourceRange.baseMipLevel = 0;
+    toTransfer.subresourceRange.levelCount = 1;
+    toTransfer.subresourceRange.baseArrayLayer = 0;
+    toTransfer.subresourceRange.layerCount = 1;
+    toTransfer.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+    toTransfer.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+    vkCmdPipelineBarrier(m_captureCmd, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                         VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1,
+                         &toTransfer);
+
+    VkBufferImageCopy region{};
+    region.bufferOffset = 0;
+    region.bufferRowLength = 0;   // 0 = tightly packed rows (width * 4 bytes)
+    region.bufferImageHeight = 0; // 0 = tightly packed rows
+    region.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+    region.imageSubresource.mipLevel = 0;
+    region.imageSubresource.baseArrayLayer = 0;
+    region.imageSubresource.layerCount = 1;
+    region.imageOffset = {0, 0, 0};
+    region.imageExtent = {m_captureWidth, m_captureHeight, 1};
+    vkCmdCopyImageToBuffer(m_captureCmd, m_swapchainImages[frame.imageIndex],
+                           VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, m_captureBuffer, 1, &region);
+
+    // Return the image to PRESENT_SRC_KHR so vkQueuePresentKHR sees the layout it expects.
+    VkImageMemoryBarrier toPresent = toTransfer;
+    toPresent.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+    toPresent.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+    toPresent.srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+    toPresent.dstAccessMask = 0;
+    vkCmdPipelineBarrier(m_captureCmd, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                         VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, nullptr, 0, nullptr, 1,
+                         &toPresent);
+
+    VK_CHECK(vkEndCommandBuffer(m_captureCmd));
+}
+
+bool Context::CaptureBackBuffer(std::vector<std::uint8_t>& rgba, std::uint32_t& width,
+                                std::uint32_t& height) const {
+    if (!m_hasCapture) {
+        return false;
+    }
+    rgba = m_capturedRgba;
+    width = m_captureWidth;
+    height = m_captureHeight;
+    return true;
+}
+
 void Context::EndFrame(const Frame& frame) {
-    // 提交：等"图像可用了"再写颜色附件，写完发"渲染完成"
+    if (m_captureRequested) {
+        EnsureCaptureResources();
+        RecordCaptureCommands(frame);
+    }
+
+    // Submit: wait for "image available" before writing the color attachment, then signal "render finished".
+    // In capture mode the submit signals m_captureStart instead; the capture submit waits on it and
+    // signals m_captureDone, which Present waits on. This keeps the chain imageAvailable -> render -> copy -> present
+    // with every semaphore having exactly one signal and one wait (the valid binary-semaphore pattern).
     VkPipelineStageFlags waitStage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
     VkSemaphore waitSemaphore = m_imageAvailable[frame.frameIndex];
-    VkSemaphore signalSemaphore = m_renderFinished[frame.imageIndex]; // 按图像取，不能按帧取
+    VkSemaphore signalSemaphore = m_captureRequested ? m_captureStart : m_renderFinished[frame.imageIndex];
 
     VkSubmitInfo submit{};
     submit.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
@@ -449,10 +590,29 @@ void Context::EndFrame(const Frame& frame) {
     submit.pSignalSemaphores = &signalSemaphore;
     VK_CHECK(vkQueueSubmit(m_graphicsQueue, 1, &submit, m_inFlightFences[frame.frameIndex]));
 
+    VkSemaphore presentWaitSemaphore = signalSemaphore;
+    if (m_captureRequested) {
+        // Per-image semaphore that Present waits on; the capture submit signals it after the copy.
+        VkSemaphore captureDone = m_captureDone[frame.imageIndex];
+        // The copy command buffer must not start before the render pass has finished: wait on m_captureStart.
+        VkPipelineStageFlags captureWaitStage = VK_PIPELINE_STAGE_TRANSFER_BIT;
+        VkSubmitInfo captureSubmit{};
+        captureSubmit.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+        captureSubmit.waitSemaphoreCount = 1;
+        captureSubmit.pWaitSemaphores = &m_captureStart;
+        captureSubmit.pWaitDstStageMask = &captureWaitStage;
+        captureSubmit.commandBufferCount = 1;
+        captureSubmit.pCommandBuffers = &m_captureCmd;
+        captureSubmit.signalSemaphoreCount = 1;
+        captureSubmit.pSignalSemaphores = &captureDone;
+        VK_CHECK(vkQueueSubmit(m_graphicsQueue, 1, &captureSubmit, m_captureFence));
+        presentWaitSemaphore = captureDone;
+    }
+
     VkPresentInfoKHR present{};
     present.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
     present.waitSemaphoreCount = 1;
-    present.pWaitSemaphores = &signalSemaphore;
+    present.pWaitSemaphores = &presentWaitSemaphore;
     present.swapchainCount = 1;
     present.pSwapchains = &m_swapchain;
     present.pImageIndices = &frame.imageIndex;
@@ -461,6 +621,43 @@ void Context::EndFrame(const Frame& frame) {
     if (presentResult != VK_SUCCESS && presentResult != VK_SUBOPTIMAL_KHR &&
         presentResult != VK_ERROR_OUT_OF_DATE_KHR) {
         Check(presentResult, "vkQueuePresentKHR");
+    }
+
+    if (m_captureRequested) {
+        // Wait for the copy to finish, then read the staging buffer linearly (host-coherent memory).
+        VK_CHECK(vkWaitForFences(m_device, 1, &m_captureFence, VK_TRUE, UINT64_MAX));
+
+        void* mapped = nullptr;
+        VK_CHECK(vkMapMemory(m_device, m_captureMemory, 0, VK_WHOLE_SIZE, 0, &mapped));
+        const auto* source = static_cast<const std::uint8_t*>(mapped);
+        const std::size_t pixelCount = static_cast<std::size_t>(m_captureWidth) * m_captureHeight;
+        m_capturedRgba.resize(pixelCount * 4);
+
+        // The preferred swap chain format is B8G8R8A8_UNORM; our contract is RGBA8, so swap R and B.
+        // The swap chain image stores row 0 at the top, so no vertical flip is needed (the demo's
+        // negative-height viewport already compensates Vulkan's flipped Y clip space).
+        const bool bgra = (m_swapchainFormat == VK_FORMAT_B8G8R8A8_UNORM ||
+                           m_swapchainFormat == VK_FORMAT_B8G8R8A8_SRGB);
+        for (std::size_t i = 0; i < pixelCount; ++i) {
+            const std::uint8_t* p = source + i * 4;
+            std::uint8_t* dst = m_capturedRgba.data() + i * 4;
+            if (bgra) {
+                dst[0] = p[2];
+                dst[1] = p[1];
+                dst[2] = p[0];
+                dst[3] = p[3];
+            } else {
+                dst[0] = p[0];
+                dst[1] = p[1];
+                dst[2] = p[2];
+                dst[3] = p[3];
+            }
+        }
+        vkUnmapMemory(m_device, m_captureMemory);
+        m_hasCapture = true;
+
+        // Reset the fence for the next capture submit (not strictly needed until wait, but explicit).
+        VK_CHECK(vkResetFences(m_device, 1, &m_captureFence));
     }
 
     m_currentFrame = (m_currentFrame + 1) % common::kFramesInFlight;
@@ -474,7 +671,7 @@ void Context::WaitIdle() {
 
 void Context::Shutdown() {
     if (m_device == VK_NULL_HANDLE && m_instance == VK_NULL_HANDLE) {
-        return; // 已经释放过（demo 手动调一次 + 析构再调一次是安全的）
+        return; // already released (calling it once from main and again from the destructor is safe)
     }
     if (m_device != VK_NULL_HANDLE) {
         for (uint32_t i = 0; i < common::kFramesInFlight; ++i) {
@@ -484,6 +681,26 @@ void Context::Shutdown() {
         for (VkSemaphore semaphore : m_renderFinished) {
             if (semaphore) vkDestroySemaphore(m_device, semaphore, nullptr);
         }
+        // Capture resources: the command buffer belongs to m_commandPool, so free it before the pool is destroyed.
+        if (m_captureCmd) {
+            vkFreeCommandBuffers(m_device, m_commandPool, 1, &m_captureCmd);
+            m_captureCmd = VK_NULL_HANDLE;
+        }
+        if (m_captureBuffer) vkDestroyBuffer(m_device, m_captureBuffer, nullptr);
+        if (m_captureMemory) vkFreeMemory(m_device, m_captureMemory, nullptr);
+        if (m_captureStart) vkDestroySemaphore(m_device, m_captureStart, nullptr);
+        for (VkSemaphore semaphore : m_captureDone) {
+            if (semaphore) vkDestroySemaphore(m_device, semaphore, nullptr);
+        }
+        if (m_captureFence) vkDestroyFence(m_device, m_captureFence, nullptr);
+        m_captureBuffer = VK_NULL_HANDLE;
+        m_captureMemory = VK_NULL_HANDLE;
+        m_captureStart = VK_NULL_HANDLE;
+        m_captureDone.clear();
+        m_captureFence = VK_NULL_HANDLE;
+        m_capturedRgba.clear();
+        m_hasCapture = false;
+        m_captureRequested = false;
         if (m_commandPool) vkDestroyCommandPool(m_device, m_commandPool, nullptr);
         for (VkFramebuffer fb : m_framebuffers) vkDestroyFramebuffer(m_device, fb, nullptr);
         if (m_renderPass) vkDestroyRenderPass(m_device, m_renderPass, nullptr);
@@ -512,7 +729,9 @@ void Context::Shutdown() {
     m_swapchainImages.clear();
     m_framebuffers.clear();
     m_imagesInFlight.clear();
-    LOG_INFO("Vulkan 资源已释放");
+    // The "Vulkan resources released" line is printed by common/DemoRunner.h right after this
+    // function returns, so D3D12 and Vulkan produce the same startup -> "Rendered ... in total" ->
+    // "<Backend> resources released" ending sequence.
 }
 
 } // namespace vk

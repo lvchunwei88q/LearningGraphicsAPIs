@@ -1,11 +1,11 @@
 // ---------------------------------------------------------------------------
-// D3D12 的"底座"：调试层 → DXGI 工厂 → 设备 → 命令队列 → 交换链 → RTV → 帧槽/同步
+// The D3D12 "foundation": debug layer -> DXGI factory -> device -> command queue -> swap chain -> RTV -> frame slots/sync
 //
-// 这一整段在两个 demo 里都是纯样板代码（建完设备还画不了任何东西），
-// 所以挪到这里。d3d12_demo 里只剩下真正要学的东西：
-//   根签名(ID3D12RootSignature) + PSO(ID3D12PipelineState) + 录制命令
+// All of this is pure boilerplate in both demos (creating the device still does not draw anything),
+// so it lives here. The D3D12 demos are left with only what is actually worth learning:
+//   root signature (ID3D12RootSignature) + PSO (ID3D12PipelineState) + recording commands
 //
-// 对应 Vulkan 版是 common/vulkan/VkContext.h，干的是同一件事，建议并排看。
+// The Vulkan counterpart is common/vulkan/VkContext.h, which does the same job; read them side by side.
 // ---------------------------------------------------------------------------
 #pragma once
 
@@ -18,15 +18,20 @@
 #include <array>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 #include "CommonConfig.h"
+
+namespace common {
+class Window;
+}
 
 namespace d3d12 {
 
 using Microsoft::WRL::ComPtr;
 
-// 一帧一个槽位。分配器不能跨帧复用（上一帧的命令可能还在 GPU 里排队），
-// 所以要配一个 fence 值记住"这一槽最后提交到哪了"
+// One slot per frame. An allocator cannot be reused across frames (the previous frame's commands may still be queued on the GPU),
+// so each slot carries a fence value recording where its last submission ended.
 struct FrameSlot {
     ComPtr<ID3D12CommandAllocator> allocator;
     std::uint64_t fenceValue = 0;
@@ -34,9 +39,13 @@ struct FrameSlot {
 
 class Context {
 public:
-    // 后缓冲格式固定 UNORM。故意不用 _SRGB：sRGB 会把着色器输出再编码一次，
-    // 同一个清屏色在屏幕上会变亮，和 Vulkan 版（也挑 UNORM）就对不上了
+    // The back buffer format is fixed to UNORM. _SRGB is avoided on purpose: sRGB would encode the shader output again,
+    // making the same clear color look brighter on screen and no longer matching the Vulkan version (which also picks UNORM)
     static constexpr DXGI_FORMAT kBackBufferFormat = DXGI_FORMAT_R8G8B8A8_UNORM;
+
+    // Backend name used by common/DemoRunner.h for the symmetric shutdown log line:
+    // "[INFO] <Backend> resources released" (D3D12 vs Vulkan), emitted after Context::Shutdown().
+    static constexpr const char* kBackendName = "D3D12";
 
     Context() = default;
     ~Context();
@@ -44,19 +53,54 @@ public:
     Context(const Context&) = delete;
     Context& operator=(const Context&) = delete;
 
-    // 一次建完：工厂 / 设备 / 队列 / 交换链 / RTV 描述符 / 帧槽 / fence
+    // Build everything at once: factory / device / queue / swap chain / RTV descriptors / frame slots / fence
     void Init(HWND hwnd, UINT width, UINT height);
+    // Same as above, taking the shared GLFW window directly. This lets generic code (common/DemoRunner.h)
+    // initialize either backend with one call: context.Init(window).
+    void Init(common::Window& window);
     void Shutdown();
 
-    // ---- 每帧的固定套路（demo 只要夹在中间录命令）----
-    // 等这一槽上次的提交跑完，再重置它的分配器；返回槽位下标（同时也是当前后缓冲下标）
+    // ---- Optional frame capture (used by --screenshot / --self-test) ----
+    // Both backends share one capture contract so D3D12 and Vulkan frames can be compared pixel by pixel:
+    //   * RGBA8: 4 bytes per pixel, R,G,B,A order (even if the backend swap chain is internally BGRA)
+    //   * row-major and tightly packed: row pitch = width * 4, no padding
+    //   * origin at the top-left: row 0 is the top scanline, matching what the window shows
+    // RequestCapture() arms capture for every following frame; the readback happens inside EndFrame,
+    // after the demo's commands and BEFORE Present (a FLIP_DISCARD back buffer is undefined once presented).
+    void RequestCapture() { m_captureRequested = true; }
+    // Cancels a pending one-frame capture request without touching the last captured image.
+    // (RequestCapture stays armed until cancelled; the resize demo captures per size and cancels
+    // between sizes so intermediate frames are not read back.)
+    void CancelCaptureRequest() { m_captureRequested = false; }
+    // Returns the most recently captured frame; false if nothing has been captured yet.
+    bool CaptureBackBuffer(std::vector<std::uint8_t>& rgba, std::uint32_t& width,
+                           std::uint32_t& height) const;
+
+    // ---- The fixed per-frame routine (the demo only needs to record commands in between) ----
+    // Wait for this slot's previous submission to finish, then reset its allocator; returns the slot index (also the current back buffer index)
     UINT BeginFrame();
-    // 执行命令列表 + Present + 记下这次的 fence 值，供下次 BeginFrame 等
+    // Execute the command list + optional capture + Present + record the fence value for the next BeginFrame to wait on
     void EndFrame(UINT slot, ID3D12GraphicsCommandList* cmdList);
-    // 销毁任何 GPU 资源之前都该调一次
+    // ---- Swap chain resize (resize_swapchain_rebuild demo) ----
+    // Rebuilds every swap-chain-dependent resource of the context for a new client size:
+    //   1. width == 0 || height == 0 (minimized): return false, rebuild NOTHING;
+    //   2. WaitForGpu(): in-flight command lists may still reference the old back buffers, and
+    //      ResizeBuffers fails with DXGI_ERROR_INVALID_CALL while any reference remains;
+    //   3. release capture readback resources (sized for the old back buffer), the RTV heap and
+    //      the old back buffer references;
+    //   4. ResizeBuffers(0, width, height, DXGI_FORMAT_UNKNOWN, 0) — BufferCount=0 keeps the
+    //      existing count (kFramesInFlight), Format=UNKNOWN keeps the existing format, flags=0
+    //      keeps the creation flags (the swap chain was created with no special flags);
+    //   5. re-fetch the back buffers, recreate the RTV heap/descriptors, update m_width/m_height.
+    // Returns true when the swap chain was rebuilt. The caller (demo.Resize) must also rebuild its
+    // own size-dependent resources (depth buffer/DSV) and use the new Width()/Height() for
+    // viewport/scissor/projection.
+    bool Resize(UINT width, UINT height);
+
+    // Call this once before destroying any GPU resource
     void WaitForGpu();
 
-    // ---- 给 demo 直通访问，不包一层封装，API 还是原样看 ----
+    // ---- Direct access for the demo, no wrapper layer, so the API stays visible as-is ----
     ID3D12Device* Device() const { return m_device.Get(); }
     ID3D12CommandQueue* Queue() const { return m_queue.Get(); }
     IDXGISwapChain3* SwapChain() const { return m_swapChain.Get(); }
@@ -67,7 +111,7 @@ public:
     UINT Width() const { return m_width; }
     UINT Height() const { return m_height; }
 
-    // Debug 构建下把 D3D12 调试层攒的消息打到控制台（Release 是空函数）
+    // In Debug builds, print the messages collected by the D3D12 debug layer to the console (empty function in Release)
     void DrainDebugMessages();
 
 private:
@@ -76,6 +120,9 @@ private:
     void CreateSwapChain(HWND hwnd);
     void CreateSyncObjects();
     void WaitForFence(std::uint64_t value);
+    // Capture helpers: allocate the reusable readback resources on first use, then copy the back buffer into them
+    void EnsureCaptureResources();
+    void CaptureCurrentBackBuffer(UINT slot);
 
     ComPtr<IDXGIFactory4> m_factory;
     std::wstring m_adapterName;
@@ -95,6 +142,20 @@ private:
     ComPtr<ID3D12Fence> m_fence;
     std::uint64_t m_fenceValue = 0;
     HANDLE m_fenceEvent = nullptr;
+
+    // Capture resources: kept separate from the per-frame slots so capturing never touches the demo's
+    // allocator/command list. A readback buffer lives in system memory (D3D12_HEAP_TYPE_READBACK) and is
+    // written by a GPU copy; its rows are padded to 256-byte alignment, which we strip when packing RGBA8.
+    bool m_captureRequested = false;
+    bool m_hasCapture = false;
+    ComPtr<ID3D12CommandAllocator> m_captureAllocator;
+    ComPtr<ID3D12GraphicsCommandList> m_captureCmdList;
+    ComPtr<ID3D12Resource> m_captureReadback;
+    D3D12_PLACED_SUBRESOURCE_FOOTPRINT m_captureFootprint{};
+    std::uint64_t m_captureTotalBytes = 0;
+    std::uint32_t m_captureWidth = 0;
+    std::uint32_t m_captureHeight = 0;
+    std::vector<std::uint8_t> m_capturedRgba;
 };
 
 } // namespace d3d12

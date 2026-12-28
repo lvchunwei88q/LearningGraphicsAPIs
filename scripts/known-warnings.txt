@@ -1,0 +1,12 @@
+# Known warnings that are allowed to show up in a regression run.
+#
+# One substring per line. A [WARN] line printed by a demo is treated as OK only when
+# it contains one of the entries below; every other [WARN] counts as a failure.
+# Keep this list short and always write down why an entry is here.
+#
+# Vulkan swap chain: the AMD driver + VK_LAYER_KHRONOS_validation pair reports
+# VK_SWAPCHAIN_CREATE_MUTABLE_FORMAT_BIT_KHR although VkSwapchainCreateInfoKHR is
+# zero-initialised and flags is never written (see VkContext.cpp CreateSwapChain and
+# docs/graphics-pipeline-notes.md, "Known observations"). Confirmed as a false positive;
+# the Chinese baseline branch (zh) reports it as well.
+VUID-VkSwapchainCreateInfoKHR-flags-parameter

@@ -13,12 +13,12 @@ namespace demo {
 namespace {
 
 constexpr Vertex kVertices[3] = {
-    {{0.00f, 0.70f}, {0.85f, 0.55f, 1.00f}},  // 上：浅紫
-    {{0.70f, -0.60f}, {0.35f, 0.85f, 1.00f}}, // 右下：青蓝
-    {{-0.70f, -0.60f}, {1.00f, 0.45f, 0.70f}},// 左下：粉红
+    {{0.00f, 0.70f}, {0.85f, 0.55f, 1.00f}},  // top: light purple
+    {{0.70f, -0.60f}, {0.35f, 0.85f, 1.00f}}, // bottom right: cyan blue
+    {{-0.70f, -0.60f}, {1.00f, 0.45f, 0.70f}},// bottom left: pink
 };
 
-// uniform buffer 的内容（对应 HLSL 的 SceneData）
+// Contents of the uniform buffer (corresponds to SceneData in HLSL)
 struct UniformData {
     float tint[4];
 };
@@ -31,11 +31,11 @@ uint32_t FindMemoryType(VkPhysicalDevice physical, uint32_t typeBits, VkMemoryPr
             return i;
         }
     }
-    throw std::runtime_error("找不到合适的内存类型");
+    throw std::runtime_error("No suitable memory type found");
 }
 
-// 建一个 host-visible + coherent 的缓冲：数据很小，直接 CPU 写、GPU 读，
-// 省掉"暂存缓冲 + vkCmdCopyBuffer"。真实项目的顶点/贴图会放 device-local 再拷过去。
+// Creates a host-visible + coherent buffer: the data is tiny, so the CPU writes it and the GPU reads it directly,
+// skipping "staging buffer + vkCmdCopyBuffer". Real projects put device-local vertex data/textures there and copy over.
 void CreateHostBuffer(VkDevice device, VkPhysicalDevice physical, VkDeviceSize size,
                       VkBufferUsageFlags usage, VkBuffer& outBuffer, VkDeviceMemory& outMemory,
                       void** outMapped) {
@@ -46,7 +46,7 @@ void CreateHostBuffer(VkDevice device, VkPhysicalDevice physical, VkDeviceSize s
     info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
     VK_CHECK(vkCreateBuffer(device, &info, nullptr, &outBuffer));
 
-    // 分配前必须问这块缓冲要什么内存类型
+    // Before allocating you must ask what memory types this buffer needs
     VkMemoryRequirements req{};
     vkGetBufferMemoryRequirements(device, outBuffer, &req);
 
@@ -75,19 +75,19 @@ void ShaderBinding::Create(vk::Context& context) {
     CreatePipelineLayout(context);
     CreateBuffers(context);
     CreateDescriptorSet(context);
-    LOG_INFO("[资源绑定] set layout + pipeline layout + 顶点/UBO + descriptor set 就绪");
+    LOG_INFO("[Resource binding] set layout + pipeline layout + vertex/UBO buffers + descriptor set ready");
 }
 
 // ===========================================================================
-// 1. descriptor set layout：描述"这个 set 里有哪些绑定"
-//    binding 1 来自 dxc 对 register(b1) 的映射
+// 1. descriptor set layout: describes "which bindings exist in this set"
+//    binding 1 comes from dxc mapping register(b1)
 // ===========================================================================
 void ShaderBinding::CreateDescriptorSetLayout(vk::Context& context) {
     VkDescriptorSetLayoutBinding binding{};
     binding.binding = 1;
     binding.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
     binding.descriptorCount = 1;
-    binding.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT; // 只有 PS 用
+    binding.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT; // only the PS uses it
     binding.pImmutableSamplers = nullptr;
 
     VkDescriptorSetLayoutCreateInfo info{};
@@ -99,8 +99,8 @@ void ShaderBinding::CreateDescriptorSetLayout(vk::Context& context) {
 }
 
 // ===========================================================================
-// 2. pipeline layout：= D3D12 的根签名
-//    一个 descriptor set + 一段 push constant（VS 阶段，16 字节）
+// 2. pipeline layout: = D3D12's root signature
+//    one descriptor set + one push constant range (VS stage, 16 bytes)
 // ===========================================================================
 void ShaderBinding::CreatePipelineLayout(vk::Context& context) {
     VkPushConstantRange pushRange{};
@@ -118,7 +118,7 @@ void ShaderBinding::CreatePipelineLayout(vk::Context& context) {
 }
 
 // ===========================================================================
-// 3. 顶点缓冲 + uniform buffer
+// 3. Vertex buffer + uniform buffer
 // ===========================================================================
 void ShaderBinding::CreateBuffers(vk::Context& context) {
     VkDevice device = context.Device();
@@ -128,14 +128,14 @@ void ShaderBinding::CreateBuffers(vk::Context& context) {
     CreateHostBuffer(device, physical, sizeof(kVertices), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
                      m_vertexBuffer, m_vertexMemory, &vertexMapped);
     std::memcpy(vertexMapped, kVertices, sizeof(kVertices));
-    vkUnmapMemory(device, m_vertexMemory); // 顶点数据不会变，写一次就解映射
+    vkUnmapMemory(device, m_vertexMemory); // vertex data never changes: write once, then unmap
 
     CreateHostBuffer(device, physical, sizeof(UniformData), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
                      m_uniformBuffer, m_uniformMemory, &m_uniformMapped);
 }
 
 // ===========================================================================
-// 4. descriptor：池 → set → 把 uniform buffer 写进去
+// 4. Descriptor: pool -> set -> write the uniform buffer into it
 // ===========================================================================
 void ShaderBinding::CreateDescriptorSet(vk::Context& context) {
     VkDevice device = context.Device();
@@ -175,11 +175,11 @@ void ShaderBinding::CreateDescriptorSet(vk::Context& context) {
 }
 
 // ===========================================================================
-// 5. 每帧绑定：push constant → descriptor set → 顶点缓冲
+// 5. Per-frame binding: push constants -> descriptor set -> vertex buffer
 // ===========================================================================
 void ShaderBinding::Bind(VkCommandBuffer cmd, float time) {
-    // ① push constant：每帧算一遍，三角形缓慢漂 + 轻微呼吸缩放。
-    //    画面在动，就说明 VS 真的每帧读到了这份常量
+    // (1) Push constants: recomputed every frame, the triangle drifts slowly + breathes slightly in scale.
+    //     If the picture moves, the VS really is reading these constants every frame
     PushData push{};
     push.offset[0] = 0.30f * std::sin(time * 0.9f);
     push.offset[1] = 0.08f * std::sin(time * 1.7f);
@@ -188,7 +188,7 @@ void ShaderBinding::Bind(VkCommandBuffer cmd, float time) {
     push.scale[1] = pulse;
     vkCmdPushConstants(cmd, m_pipelineLayout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(push), &push);
 
-    // ② uniform buffer：host-visible + coherent，直接 memcpy 即可（不需要 flush）
+    // (2) Uniform buffer: host-visible + coherent, so a plain memcpy is enough (no flush needed)
     UniformData uniform{};
     uniform.tint[0] = 1.0f;
     uniform.tint[1] = 1.0f;
@@ -196,7 +196,7 @@ void ShaderBinding::Bind(VkCommandBuffer cmd, float time) {
     uniform.tint[3] = 1.0f;
     std::memcpy(m_uniformMapped, &uniform, sizeof(uniform));
 
-    // ③ descriptor set + 顶点缓冲
+    // (3) Descriptor set + vertex buffer
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pipelineLayout, 0, 1,
                             &m_descriptorSet, 0, nullptr);
     VkDeviceSize offset = 0;
@@ -205,8 +205,8 @@ void ShaderBinding::Bind(VkCommandBuffer cmd, float time) {
 
 void ShaderBinding::Shutdown() {
     VkDevice device = VK_NULL_HANDLE;
-    // 这里没有 context 引用，借用记录下来的 device；没建过就直接返回
-    // （对象销毁由 main 在 Shutdown 之前确保 GPU 已空闲）
+    // No context reference here; borrow the device we kept. If nothing was created yet, just return
+    // (main ensures the GPU is idle before calling Shutdown)
     device = m_device;
     if (device == VK_NULL_HANDLE) {
         return;
