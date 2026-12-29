@@ -62,7 +62,7 @@
 | Demo | 概念 | D3D12 ↔ Vulkan 要点 |
 | --- | --- | --- |
 | `shadow_map` | 从光源渲染仅深度 pass，再在主 pass 中作为纹理采样 —— 把深度、渲染到纹理和采样串起来。 | 深度目标形式阴影贴图 + `SRV` ↔ 在着色器中采样深度图像（`VK_IMAGE_ASPECT_DEPTH_BIT`）、无颜色附件的阴影 pass PSO ↔ 仅深度子 pass 的 render pass、比较采样器（`SamplerComparisonState` ↔ `VK_COMPARE_OP_LESS_OR_EQUAL`） |
-| `gpu_timing` | 使用时间戳测量一个 pass 的 GPU 耗时。 | 在 timestamp query heap 上 `EndQuery`/`ResolveQueryData` ↔ `vkCmdWriteTimestamp` + `vkGetQueryPoolResults` / `vkCmdCopyQueryPoolResults` |
+| `gpu_timing` | 使用时间戳测量一个 pass 的 GPU 耗时。 | 在 timestamp query heap 上 `EndQuery`/`ResolveQueryData` ↔ `vkCmdResetQueryPool` + `vkCmdWriteTimestamp` + `vkGetQueryPoolResults` / `vkCmdCopyQueryPoolResults`；tick → ms 用 `GetTimestampFrequency` ↔ `timestampPeriod` |
 
 ## 跨主题对照表
 
@@ -118,12 +118,12 @@
 | `blending_msaa` | [blending_msaa.md](blending_msaa.md) | `d3d12_blending_msaa` | `vulkan_blending_msaa` | done |
 | `resize_swapchain_rebuild` | [resize_swapchain_rebuild.md](resize_swapchain_rebuild.md) | `d3d12_resize_swapchain_rebuild` | `vulkan_resize_swapchain_rebuild` | done |
 | `compute_buffer_readback` | [compute_buffer_readback.md](compute_buffer_readback.md) | `d3d12_compute_buffer_readback` | `vulkan_compute_buffer_readback` | done |
-| `shadow_map` | [shadow_map.md](shadow_map.md) | `d3d12_shadow_map` | `vulkan_shadow_map` | done（两个后端均已实现；`verify.ps1` 自动发现该 pair 并通过：22 targets / 10 pairs / 2 functional；shadow_map `BeyondTol 0.001%`、`MaxDelta 29`；下方 dated 基线由后续独立文档任务刷新） |
-| `gpu_timing`（可选） | 页面尚未编写 | `d3d12_gpu_timing` | `vulkan_gpu_timing` | planned |
+| `shadow_map` | [shadow_map.md](shadow_map.md) | `d3d12_shadow_map` | `vulkan_shadow_map` | done（两个后端均已实现；`verify.ps1` 自动发现该 pair 并通过：24 targets / 10 pairs / 3 functional checks；`shadow_map` `BeyondTol 0.001%`、`MaxDelta 29` —— 921,600 像素中 6 个，已接受为已知边界，见 [verification.md](verification.md)） |
+| `gpu_timing` | [gpu_timing.md](gpu_timing.md) | `d3d12_gpu_timing` | `vulkan_gpu_timing` | done（两个后端均已实现：每渲染一帧一行 `[TIMING]`，毫秒为正且有限，退出码 0，零 `[ERROR]`；`verify.ps1` 的结构化计时检查同时跑两个后端 —— `gpu_timing d3d12 120 0.099 PASS`、`gpu_timing vulkan 120 0.089 PASS` —— 不进入像素表） |
 
 只有标记为 **done** 的 demo 在 `docs/` 下有自己的页面；`min_triangle` 和 `resource_binding` 早于「每 demo 一页」的约定，因此由 [graphics-pipeline-notes.md](graphics-pipeline-notes.md) 覆盖。每行的当前门禁数字见 [verification.md](verification.md)。
 
-**当前状态**：11 个示例（22 个目标，D3D12 + Vulkan）全部为 **done**。`shadow_map` 合入后在 zh 分支实测门禁为 22 target(s) / 10 pair(s) / 2 functional check(s) 全 PASS（`shadow_map` pair 超容差 0.001%、maxDelta 29，仍 PASS；详见 [shadow_map.md](shadow_map.md)）。上一版 dated 门禁基线（截至 master@9d23930，2026-12-29 实测）为 `VERIFY OK, 20 target(s) 20 PASS, 9 pair(s) 9 PASS, 2 functional check(s) 2 PASS`：20 个目标 = 10 对 demo × 2 后端；9 个像素对 = 除仅做功能检查的 `resize_swapchain_rebuild` 外的所有 demo；2 个功能检查 = `resize_swapchain_rebuild`（四阶段按 demo 计 1 个）+ `compute_buffer_readback` 负向对照（计 1 个），不按后端行计 4 个。`gpu_timing` 仍为可选的 **planned** 项，尚未实现；完整基线见 [verification.md](verification.md)。
+**当前状态**：12 个示例（24 个目标，D3D12 + Vulkan）全部为 **done**。当前门禁（截至 master@f30b4e7，2026-12-29 实测）：`VERIFY OK, 24 target(s) 24 PASS, 10 pair(s) 10 PASS, 3 functional check(s) 3 PASS` —— 24 个目标 = 12 对 demo × 2 后端；10 个像素对 = 除仅做功能检查的 `resize_swapchain_rebuild` 与仅做计时检查的 `gpu_timing` 外的所有 demo；3 个功能检查 = `resize_swapchain_rebuild`（四阶段按 demo 计 1 个）+ `compute_buffer_readback` 负向对照（计 1 个）+ `gpu_timing` 结构化计时检查（计 1 个；每帧一条 `[TIMING]` 记录、毫秒为正、均值在范围内；计时值从不跨后端或跨运行比较）。完整基线见 [verification.md](verification.md)。
 
 ## 所有 demo 遵循的约定
 
