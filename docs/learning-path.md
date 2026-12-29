@@ -156,3 +156,7 @@ The full baseline is in [verification.md](verification.md).
 - **Verification is repeatable.** `scripts/verify.ps1` builds and runs every demo with `--frames 120`,
   and `docs/verification.md` holds the results table; pixel comparisons use the shared screenshot
   readback from `CaptureBackBuffer`.
+
+## Cross-API quick reference
+
+- [cross-api-sync-map.md](cross-api-sync-map.md) - one-page lookup for resource states / image layouts, barriers, pass boundaries, queue submission and CPU-GPU synchronisation, with a pointer from each row to the demo that exercises it.
