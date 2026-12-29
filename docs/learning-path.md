@@ -129,8 +129,13 @@ Status meanings: **done** = both backends implemented, reviewed and green in the
 
 Only demos marked **done** have a page under `docs/`; `min_triangle` and `resource_binding`
 predate the one-page-per-demo convention and are covered by
-[graphics-pipeline-notes.md](graphics-pipeline-notes.md) instead. The current gate numbers
-for every row are in [verification.md](verification.md).
+[graphics-pipeline-notes.md](graphics-pipeline-notes.md) instead. Current gate (as of
+master@9d23930, measured 2026-12-29):
+`VERIFY OK, 20 target(s) 20 PASS, 9 pair(s) 9 PASS, 2 functional check(s) 2 PASS`
+— 20 targets = 10 demo pairs × 2 backends, 9 pixel pairs = every demo except the
+functional-only `resize_swapchain_rebuild`, 2 functional checks = resize (one check per
+demo, its four stages count as one) + the `compute_buffer_readback` negative control.
+The full baseline is in [verification.md](verification.md).
 
 ## Conventions every demo follows
 
