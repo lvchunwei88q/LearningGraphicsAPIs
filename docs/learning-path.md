@@ -118,12 +118,12 @@
 | `blending_msaa` | [blending_msaa.md](blending_msaa.md) | `d3d12_blending_msaa` | `vulkan_blending_msaa` | done |
 | `resize_swapchain_rebuild` | [resize_swapchain_rebuild.md](resize_swapchain_rebuild.md) | `d3d12_resize_swapchain_rebuild` | `vulkan_resize_swapchain_rebuild` | done |
 | `compute_buffer_readback` | [compute_buffer_readback.md](compute_buffer_readback.md) | `d3d12_compute_buffer_readback` | `vulkan_compute_buffer_readback` | done |
-| `shadow_map`（可选） | 页面尚未编写 | `d3d12_shadow_map` | `vulkan_shadow_map` | planned |
+| `shadow_map` | [shadow_map.md](shadow_map.md) | `d3d12_shadow_map` | `vulkan_shadow_map` | done（两个后端均已实现；`verify.ps1` 自动发现该 pair 并通过：22 targets / 10 pairs / 2 functional；shadow_map `BeyondTol 0.001%`、`MaxDelta 29`；下方 dated 基线由后续独立文档任务刷新） |
 | `gpu_timing`（可选） | 页面尚未编写 | `d3d12_gpu_timing` | `vulkan_gpu_timing` | planned |
 
 只有标记为 **done** 的 demo 在 `docs/` 下有自己的页面；`min_triangle` 和 `resource_binding` 早于「每 demo 一页」的约定，因此由 [graphics-pipeline-notes.md](graphics-pipeline-notes.md) 覆盖。每行的当前门禁数字见 [verification.md](verification.md)。
 
-**当前状态**：10 个示例（20 个目标，D3D12 + Vulkan）全部为 **done**。当前门禁（截至 master@9d23930，2026-12-29 实测）为 `VERIFY OK, 20 target(s) 20 PASS, 9 pair(s) 9 PASS, 2 functional check(s) 2 PASS`：20 个目标 = 10 对 demo × 2 后端；9 个像素对 = 除仅做功能检查的 `resize_swapchain_rebuild` 外的所有 demo；2 个功能检查 = `resize_swapchain_rebuild`（四阶段按 demo 计 1 个）+ `compute_buffer_readback` 负向对照（计 1 个），不按后端行计 4 个。`shadow_map`、`gpu_timing` 仍为可选的 **planned** 项，尚未实现；完整基线见 [verification.md](verification.md)。
+**当前状态**：11 个示例（22 个目标，D3D12 + Vulkan）全部为 **done**。`shadow_map` 合入后在 zh 分支实测门禁为 22 target(s) / 10 pair(s) / 2 functional check(s) 全 PASS（`shadow_map` pair 超容差 0.001%、maxDelta 29，仍 PASS；详见 [shadow_map.md](shadow_map.md)）。上一版 dated 门禁基线（截至 master@9d23930，2026-12-29 实测）为 `VERIFY OK, 20 target(s) 20 PASS, 9 pair(s) 9 PASS, 2 functional check(s) 2 PASS`：20 个目标 = 10 对 demo × 2 后端；9 个像素对 = 除仅做功能检查的 `resize_swapchain_rebuild` 外的所有 demo；2 个功能检查 = `resize_swapchain_rebuild`（四阶段按 demo 计 1 个）+ `compute_buffer_readback` 负向对照（计 1 个），不按后端行计 4 个。`gpu_timing` 仍为可选的 **planned** 项，尚未实现；完整基线见 [verification.md](verification.md)。
 
 ## 所有 demo 遵循的约定
 
