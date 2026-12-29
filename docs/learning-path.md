@@ -124,17 +124,20 @@ Status meanings: **done** = both backends implemented, reviewed and green in the
 | `blending_msaa` | [blending_msaa.md](blending_msaa.md) | `d3d12_blending_msaa` | `vulkan_blending_msaa` | done |
 | `resize_swapchain_rebuild` | [resize_swapchain_rebuild.md](resize_swapchain_rebuild.md) | `d3d12_resize_swapchain_rebuild` | `vulkan_resize_swapchain_rebuild` | done |
 | `compute_buffer_readback` | [compute_buffer_readback.md](compute_buffer_readback.md) | `d3d12_compute_buffer_readback` | `vulkan_compute_buffer_readback` | done |
-| `shadow_map` | [shadow_map.md](shadow_map.md) | `d3d12_shadow_map` | `vulkan_shadow_map` | done (both backends implemented; `verify.ps1` auto-discovers the pair and passes: 22 targets / 10 pairs / 2 functional; shadow_map `BeyondTol 0.001%`, `MaxDelta 29`; dated baseline lines below refresh in a separate docs task) |
-| `gpu_timing` (optional) | [gpu_timing.md](gpu_timing.md) | `d3d12_gpu_timing` | `vulkan_gpu_timing` | done (both backends implemented: one `[TIMING]` line per rendered frame with positive finite ms, exit 0, zero `[ERROR]`; frozen screenshot byte-identical; the `verify.ps1` structural row for `gpu_timing` and the dated gate baseline refresh land in the separate docs/verification task) |
+| `shadow_map` | [shadow_map.md](shadow_map.md) | `d3d12_shadow_map` | `vulkan_shadow_map` | done (both backends implemented; `verify.ps1` auto-discovers the pair and passes: 24 targets / 10 pairs / 3 functional checks; `shadow_map` `BeyondTol 0.001%`, `MaxDelta 29` — 6 of 921,600 pixels, accepted known boundary, see [verification.md](verification.md)) |
+| `gpu_timing` (optional) | [gpu_timing.md](gpu_timing.md) | `d3d12_gpu_timing` | `vulkan_gpu_timing` | done (both backends implemented: one `[TIMING]` line per rendered frame with positive finite ms, exit 0, zero `[ERROR]`; the `verify.ps1` structural timing check runs both backends — `gpu_timing d3d12 120 0.099 PASS`, `gpu_timing vulkan 120 0.089 PASS` — and keeps it out of the pixel table) |
 
 Only demos marked **done** have a page under `docs/`; `min_triangle` and `resource_binding`
 predate the one-page-per-demo convention and are covered by
 [graphics-pipeline-notes.md](graphics-pipeline-notes.md) instead. Current gate (as of
-master@9d23930, measured 2026-12-29):
-`VERIFY OK, 20 target(s) 20 PASS, 9 pair(s) 9 PASS, 2 functional check(s) 2 PASS`
-— 20 targets = 10 demo pairs × 2 backends, 9 pixel pairs = every demo except the
-functional-only `resize_swapchain_rebuild`, 2 functional checks = resize (one check per
-demo, its four stages count as one) + the `compute_buffer_readback` negative control.
+master@f30b4e7, measured 2026-12-29):
+`VERIFY OK, 24 target(s) 24 PASS, 10 pair(s) 10 PASS, 3 functional check(s) 3 PASS`
+— 24 targets = 12 demo pairs × 2 backends, 10 pixel pairs = every demo except the
+functional-only `resize_swapchain_rebuild` and the timing-only `gpu_timing`, 3 functional
+checks = resize (one check per demo, its four stages count as one) + the
+`compute_buffer_readback` negative control + the `gpu_timing` structural timing check
+(one `[TIMING]` record per frame, positive ms, mean in range; timing values are never compared
+across backends or runs).
 The full baseline is in [verification.md](verification.md).
 
 ## Conventions every demo follows

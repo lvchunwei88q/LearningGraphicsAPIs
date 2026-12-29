@@ -58,13 +58,24 @@ gate can run unattended (CI style, no prompts, no UI interaction).
 
    Counting is **per demo, not per row**: the table prints one row per backend (for
    diagnosis), but `resize_swapchain_rebuild` counts as one functional check and
-   `compute_buffer_readback` counts as one, so the tail says `2 functional check(s)`.
-   A demo counts as PASS only when every one of its rows passes; one red row fails the
-   demo, and one failed demo fails the gate.
+   `compute_buffer_readback` counts as one. A demo counts as PASS only when every one of
+   its rows passes; one red row fails the demo, and one failed demo fails the gate. Step 9
+   adds a third check (`gpu_timing`), so the tail reads `3 functional check(s)` today.
 8. **Numerical verdicts** - a target whose name is listed in `-NumericDemos` (today
    `compute_buffer_readback`) must also print `[INFO] [verify] PASS:` in the normal
    `--frames 120` run. Frame counts and a clean log prove a picture was drawn; they do not
    prove the GPU-to-CPU comparison still ran.
+9. **Structural check for timing demos** - a demo listed in `-TimingDemos` (today
+   `gpu_timing`, built on both backends since master@f30b4e7) measures GPU time and prints
+   one `[TIMING] frame=<N> ms=<v>` record per rendered frame. Milliseconds differ by GPU
+   and driver, so this demo is never compared across backends and never enters the pixel
+   table; the gate checks the *shape* of the report on the normal `--frames 120` run
+   instead: exactly `-Frames` records, unique frame numbers, every value finite and inside
+   `(0, 60000]` ms, and the mean inside `[MinTimingAvgMs 0.01, MaxTimingAvgMs 5000]`. A
+   demo listed there that is not built on any backend contributes no rows and no count, so
+   the slot only grows when the demo exists; with `gpu_timing` built the tail reads
+   `3 functional check(s)`. See
+   [Structural check: gpu_timing](#structural-check-gpu_timing-timing-demos).
 
 Per-target stdout/stderr is kept in `out/<config>/verify-logs/` for later inspection
 (the folder is inside the build tree, therefore ignored by Git).
@@ -95,6 +106,9 @@ pwsh scripts/verify.ps1 -SkipBuild -FreezeTime 1.15 -PixelTolerance 4 -PixelMaxD
 
 # Demos that are checked functionally instead of pixel by pixel (comma separated)
 pwsh scripts/verify.ps1 -SkipBuild -FunctionalDemos resize_swapchain_rebuild -MinResizeEvents 4 -MinResizeStages 4
+
+# Structural check for the timing demo (shape of the [TIMING] records, see below)
+pwsh scripts/verify.ps1 -SkipBuild -TimingDemos gpu_timing -MinTimingAvgMs 0.01 -MaxTimingAvgMs 5000
 
 # Isolated build directory (see "Isolated build directories" below)
 pwsh scripts/verify.ps1 -BuildTag orion
@@ -129,8 +143,8 @@ explains must fail the gate - that is the point of the whitelist.
 ## Baseline on master (648d352, historical)
 
 The first recorded baseline, kept for comparison because it is the smallest one: four targets, no
-pixel step yet. **It is not the current expectation** - the repository now builds 20 targets
-(10 demo pairs) and the gate also compares the two backends pixel by pixel; the live numbers are in
+pixel step yet. **It is not the current expectation** - the repository now builds 24 targets
+(12 demo pairs) and the gate also compares the two backends pixel by pixel; the live numbers are in
 [Cross-backend pixel gate](#cross-backend-pixel-gate) below.
 
 Recorded 2026-12-28, Debug build, `--frames 120`, single run of
@@ -327,7 +341,8 @@ backends are bit-identical, which is why `resource_binding` (constants driven by
 no longer exempt from the comparison.
 
 Measured on a clean `git archive` export of the commit that introduced this section, then re-measured
-after batch 3 landed (`pwsh scripts/verify.ps1 -BuildTag orion`, Debug, 20 targets):
+after batch 3 landed (`pwsh scripts/verify.ps1 -BuildTag orion`, Debug, 20 targets) - the batch-3
+snapshot, kept as history. The current table is one subsection below.
 
 | Pair | Pixels beyond tolerance | Max channel delta | Result | Note |
 | --- | --- | --- | --- | --- |
@@ -341,10 +356,64 @@ after batch 3 landed (`pwsh scripts/verify.ps1 -BuildTag orion`, Debug, 20 targe
 | `blending_msaa` | 0.000% | 0 | PASS | bit-identical once frozen, including the 4x MSAA resolve |
 | `compute_buffer_readback` | 0.000% | 0 | PASS | bit-identical, so the readback itself agrees across backends, not just each backend with its CPU reference |
 
-**9 of 9 pairs pass with 0.000% beyond tolerance**: at most two pixels per pair differ and they
-differ by one unit, on the two demos that use `frac()` in a bright band. Only
+**9 of 9 pairs passed with 0.000% beyond tolerance** in that run: at most two pixels per pair
+differed and they differed by one unit, on the two demos that use `frac()` in a bright band. Only
 `resize_swapchain_rebuild` is absent from the pixel table, by design: it is a functional check
 (see below) because two captures taken while a window is being resized are not comparable.
+
+### Current baseline: after batch 4 (`shadow_map` + `gpu_timing`) - 24 targets / 10 pairs / 3 functional checks
+
+Re-measured on master after `shadow_map` and both `gpu_timing` backends landed (`pwsh scripts/verify.ps1
+-BuildTag oriong`, Debug, clean build; master at `f30b4e7`, plus the gate/script update in this
+commit, measured 2026-12-29). 24 targets = 12 demos x 2 backends; 10 of them form pixel pairs
+(table below); the structural timing check is not a pair and reads from the same run:
+`gpu_timing d3d12` 120 records, avg `0.099 ms` PASS, `gpu_timing vulkan` 120 records, avg `0.089 ms`
+PASS (logs: `frames=120 total_ms=11.8542 avg_ms=0.0988 min_ms=0.0700 max_ms=0.1354` on D3D12 and
+`frames=120 total_ms=10.6557 avg_ms=0.0888 min_ms=0.0696 max_ms=0.1390` on Vulkan - the two
+backends differ, which is expected and is exactly why the gate does not compare them):
+
+| Pair | Pixels beyond tolerance | Max channel delta | Result | Note |
+| --- | --- | --- | --- | --- |
+| `depth_test` | 0.000% | 0 | PASS | |
+| `min_triangle` | 0.000% | 0 | PASS | static demo |
+| `resource_binding` | 0.000% | 0 | PASS | bit-identical once frozen |
+| `texture_sampling` | 0.000% | 0 | PASS | |
+| `instancing` | 0.000% | 0 | PASS | |
+| `render_to_texture` | 0.000% | 1 | PASS | 2 pixels 1 LSB apart (`frac()` rounding), still inside the tolerance |
+| `compute_shader` | 0.000% | 1 | PASS | same 1-LSB story on the plasma `frac()` band |
+| `blending_msaa` | 0.000% | 0 | PASS | bit-identical once frozen, including the 4x MSAA resolve |
+| `compute_buffer_readback` | 0.000% | 0 | PASS | bit-identical readback, not just each backend against its CPU reference |
+| `shadow_map` | 0.001% (6 of 921,600 px) | 29 | PASS | 3x3 PCF tap 1-ULP flip on shadow outlines; known boundary, see below |
+
+**10 of 10 pairs pass.** Nine of them are unchanged from the batch-3 run (eight at `maxDelta 0`,
+`render_to_texture` and `compute_shader` at `maxDelta 1`). `shadow_map` is the one pair that is
+not bit-identical and the only pair whose `maxDelta` is not 0 or 1; the next paragraph states
+exactly what it is and what was ruled out.
+
+**Known boundary: `shadow_map` - 6 pixels beyond tolerance, `maxDelta 29`.** At
+`--frames 30 --freeze-time 0.723` the two 1280x720 captures differ in **6 of 921,600 pixels**
+(0.00065%, printed as `0.001%` by the table because the column rounds to three decimals; the
+`0.0007%` in `docs/shadow_map.md` is the same six pixels), all six beyond the 8/255 band, largest
+single-channel delta **29**, difference bounding box x 485..1013, y 361..467. All six sit on shadow
+silhouette edges: there the 3x3 PCF comparison taps fall on opposite sides of a shadow-map texel in
+the two APIs (the same comparison rounds 1 ULP apart in DXIL vs SPIR-V and flips a tap, so one
+backend is fully lit on that pixel and the other shows a partial-PCF ring; e.g. `(678, 467)` Vulkan
+`(113,113,119)` vs D3D12 `(85,85,90)`).
+
+Two control experiments ruled out a shader-side cause rather than just bias: raising the shader
+constant `kShadowBias` from `0.0008` to `0.0009` (both backends rebuilt) leaves the six pixels
+unchanged, and quantizing `refDepth` to a `1/131072` grid in `shaders/shadow_map.hlsl` (plus a
+coarse `1/1024` grid as a control) again produces the same six pixels byte for byte (both tried
+and reverted, never committed). The per-pixel deltas are `29/29/14/14/10/10` at
+`(678,467) (485,408) (846,439) (794,361) (1013,461) (976,407)`; the remaining explanation is the
+rasterizer itself - D3D12 snaps vertex positions to a 1/256 sub-pixel grid while Vulkan
+rasterizes at float precision, so on a silhouette a pixel centre can land just inside or just
+outside the PCF kernel in one API and not the other. Accepted as a known boundary rather than
+chased to `maxDelta <= 1`: 6 px is 0.00065% against the `-PixelMaxDiffPct 0.5` ceiling - two
+orders of magnitude of headroom - and a real parity bug shows up as thousands of pixels (the
+19.9% phase mismatch above), not six. What this file does **not** claim: that `shadow_map` is
+bit-identical, or that its `maxDelta` is 1. A future change that grows those six pixels into a
+ring or a band is a regression and will turn the row red.
 
 ## Functional check: resize_swapchain_rebuild
 
@@ -385,7 +454,9 @@ A functional check `FAIL`s with a note that names the reason (`only N stage reco
 >= 4 (does the demo support --resize-test?)`, `only N resize record(s), need >= 3 (nothing
 was rebuilt?)`, `exit N`, `[ERROR] present`, `killed after N s`), so a placeholder target is
 reported as "the demo does not implement `--resize-test`" rather than as a mysterious pixel
-failure. Current state (`20` targets, batch 3 complete): both backends `PASS` -
+failure. Current state (`24` targets, batch 4 + `gpu_timing` complete, `-BuildTag oriong` on
+master): both
+backends `PASS` -
 `d3d12` 4 stages / 26 resize records, `vulkan` 4 stages / 25 resize records (three
 `[resize] swap chain rebuilt` lines, 960x540, 1600x900 and 1280x720, each handing the old
 swap chain over through `oldSwapchain`).
@@ -429,6 +500,63 @@ exit code was `0`, so the demo never noticed the injected fault), `missing MISMA
 `missing "negative control OK"`, `exit N` and `killed after N s`. A placeholder target that just
 returns `0` therefore shows up as a red negative control row, not as a green one.
 
+## Structural check: gpu_timing (timing demos)
+
+`gpu_timing` is the first demo whose subject is a number that **cannot** be compared: it reads
+GPU timestamps (D3D12 query heap + resolve, Vulkan `VkQueryPool` times `timestampPeriod`) and
+prints milliseconds per rendered frame. Those milliseconds depend on the GPU, the driver and the
+load on the machine, so neither a pixel comparison nor a cross-backend equality check says
+anything about correctness. Two gate rules follow:
+
+- **Not a pixel pair.** The demo is listed in `-TimingDemos` (default `gpu_timing`) and the pixel
+  loop skips it. Without the skip the gate would compare two debug frames and, while only the
+  D3D12 backend existed, fail on `only d3d12 built; vulkan_gpu_timing is missing` - step 6's
+  half-landed-pair rule, which is about demos that *do* have to match. Until this check landed,
+  the generic pair loop did pick `gpu_timing` up as an 11th pixel pair (the runs before T43 read
+  24 targets / 11 pairs / 2 functional; its frozen screenshots happen to match); moving it here
+  makes the tail read 24 targets / 10 pairs / 3 functional checks.
+- **Shape instead of equality.** The gate checks what a broken timing demo cannot fake, on the
+  normal `--frames 120` run every target gets in step 3:
+
+| Rule | Value | What it catches |
+| --- | --- | --- |
+| Record format | lines matching `[TIMING] frame=<N> ms=<v>` | demo measures something else or prints nothing |
+| Record count | exactly `-Frames` (120) | only the first frame measured, or the loop cut short |
+| Frame numbers | unique | one frame printed 120 times |
+| Per-record value | finite double, `0 < ms <= 60000` | unresolved query (all zeros), NaN/negative, unit blow-up |
+| Mean value | inside `[MinTimingAvgMs 0.01, MaxTimingAvgMs 5000]` (ms) | all-zero timer, or nanoseconds reported as ms; deliberately loose so a fast or slow GPU never fails |
+| Everything step 3 already checks | exit `0`, no `[ERROR]`, no non-whitelisted `[WARN]`, `Rendered N frames in total` | crash or early exit |
+
+Contract for a demo in `-TimingDemos`:
+
+| Requirement | Why |
+| --- | --- |
+| Prints `[TIMING] frame=<N> ms=<v>` once per rendered frame, `N` unique, `v` in milliseconds | the gate parses exactly that format |
+| Measures GPU time (D3D12 query heap / Vulkan `VkQueryPool`), not a CPU `chrono` around submit | a CPU timer is also `> 0`; the point of the demo is the GPU timestamp path |
+| Both backends print the same format | identical assertions run on `d3d12_gpu_timing` and `vulkan_gpu_timing` |
+| A half-landed demo (only one backend built) is red | same rule as pixel pairs: `only d3d12 built; vulkan_gpu_timing is missing`; the missing backend gets a FAIL row in the timing table |
+| Not built on any backend yet | no rows, no count: the gate stays at `2 functional check(s)` until `gpu_timing` exists |
+
+Counting: a timing demo counts **once per demo** (one table row per backend, one check) into the
+same `functional check(s)` slot of the verdict line, so the line keeps its canonical shape for
+`scripts/ci-check.ps1` (`docs.gate`): `2 functional check(s)` before `gpu_timing` existed
+(`resize_swapchain_rebuild` + the `compute_buffer_readback` negative control), `3 functional
+check(s)` now that `gpu_timing` is built on both backends (the third check is this structural
+timing check). The landed demo reads `gpu_timing d3d12 120 0.099 PASS shape OK` and `gpu_timing
+vulkan 120 0.089 PASS shape OK` on the baseline below.
+
+A `FAIL` prints the reasons in the `Note` column and turns the target row red as well, e.g.
+`120 value(s) outside 0 < ms <= 60000; mean 0.000 ms outside [0.01, 5000]` (queries never
+resolved) or `saw 0 [TIMING] record(s), expected 120 (one per frame)` (the demo never printed
+records). Self-test evidence from T43 (a throw-away fake `gpu_timing` exe in the private build
+tree, not committed, run before the real demo landed): 120 valid records on both fake backends ->
+`gpu_timing d3d12 120 0.420 PASS shape OK`, all targets / pairs / checks PASS (the two extra
+targets were the fake pair); all-zero values -> `120 value(s) outside 0 < ms <= 60000; mean 0.000
+ms outside [0.01, 5000]` -> `VERIFY FAILED: d3d12_gpu_timing | gpu_timing d3d12 (functional)`;
+only one backend built -> `only d3d12 built; vulkan_gpu_timing is missing` -> `VERIFY FAILED:
+gpu_timing vulkan (functional)`; fake deleted -> back to the 22-target baseline of that moment
+with no timing rows and no timing count.
+
 ## Isolated build directories (`build.bat <tag>`)
 
 `out/<config>` is a shared tree: two people running `build.bat clean` at the same time
@@ -465,23 +593,26 @@ build or the gate.
   shared runner does this for you). The next `verify.ps1` run includes it automatically:
   discovery, the per-target run and the pixel pair are all name-driven
   (`d3d12_<name>` / `vulkan_<name>`).
-- New demo whose two backends are not expected to produce the same pixels (a resize or a
-  timing demo): pass its name to `-FunctionalDemos` and give it a `--resize-test`-style
-  scripted mode that prints at least `-MinResizeStages` stage records and `-MinResizeEvents`
-  rebuild records. Do not add it to the pixel table and do not paper over it with a high
-  `-PixelMaxDiffPct`.
+- New demo whose two backends are not expected to produce the same pixels (a resize demo):
+  pass its name to `-FunctionalDemos` and give it a `--resize-test`-style scripted mode that
+  prints at least `-MinResizeStages` stage records and `-MinResizeEvents` rebuild records.
+  Do not add it to the pixel table and do not paper over it with a high `-PixelMaxDiffPct`.
+- New demo whose numbers differ by GPU and driver by nature (a timing demo): pass its name
+  to `-TimingDemos`; it then prints `[TIMING] frame=<N> ms=<v>` once per frame and the gate
+  checks the shape of that report instead of pixels or equality (see
+  [Structural check: gpu_timing](#structural-check-gpu_timing-timing-demos)).
 - New self check inside a demo (a CPU-vs-GPU comparison of any kind): also give it an
   `--expect-failure` mode and add its name to `-NegativeControlDemos`, otherwise the check
   is never proven to be able to fail.
 - The last line is the machine-readable verdict, so a log can be scraped without parsing
-  the tables. Counts are: `target(s)` = every executable the gate runs (10 demos x 2
-  backends = 20), `pair(s)` = demos compared cross-backend by pixels (9, i.e. every demo
-  except the functional ones), `functional check(s)` = functional demos, one per demo and
-  not one per backend row (2: `resize_swapchain_rebuild` + the `compute_buffer_readback`
-  negative control):
+  the tables. Counts are: `target(s)` = every executable the gate runs (12 demos x 2
+  backends = 24), `pair(s)` = demos compared cross-backend by pixels (10, i.e. every demo
+  except the functional and timing demos), `functional check(s)` = functional demos plus
+  timing (structural) demos, one per demo and not one per backend row (3 today:
+  `resize_swapchain_rebuild` + the `compute_buffer_readback` negative control + `gpu_timing`):
 
   ```
-  VERIFY OK, 20 target(s) 20 PASS, 9 pair(s) 9 PASS, 2 functional check(s) 2 PASS
+  VERIFY OK, 24 target(s) 24 PASS, 10 pair(s) 10 PASS, 3 functional check(s) 3 PASS
   ```
   and when something is red, the same line turns into `VERIFY FAILED:` followed by the
   failed rows (`vulkan_<demo>`, `<demo> (pixels)`, `<demo> vulkan (functional)`), so a

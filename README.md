@@ -14,7 +14,7 @@ built from the same HLSL shader and driven by the same command line. The order m
 order in [docs/learning-path.md](docs/learning-path.md); that page also says which demos are still
 in progress.
 
-Current gate (as of master@9d23930, measured 2026-12-29): `VERIFY OK, 20 target(s) 20 PASS, 9 pair(s) 9 PASS, 2 functional check(s) 2 PASS` — 20 targets = 10 demo pairs × 2 backends, 9 pixel pairs, 2 functional checks (resize counted once per demo + the `compute_buffer_readback` negative control); full baseline in [docs/verification.md](docs/verification.md).
+Current gate (as of master@f30b4e7, measured 2026-12-29): `VERIFY OK, 24 target(s) 24 PASS, 10 pair(s) 10 PASS, 3 functional check(s) 3 PASS` — 24 targets = 12 demo pairs × 2 backends, 10 pixel pairs, 3 checks (resize counted once per demo + the `compute_buffer_readback` negative control + the `gpu_timing` structural timing check); full baseline in [docs/verification.md](docs/verification.md).
 
 | Directory | Docs page | Description |
 | --- | --- | --- |

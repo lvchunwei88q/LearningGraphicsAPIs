@@ -86,6 +86,25 @@
     gate runs them with `--expect-failure` and requires a **non-zero** exit plus the
     `negative control OK` line. Default: compute_buffer_readback.
 
+.PARAMETER TimingDemos
+    Demos that measure GPU time and print one `[TIMING] frame=<N> ms=<v>` record per
+    rendered frame (`gpu_timing`). Wall-clock numbers differ by GPU and driver, so these
+    demos are never compared pixel by pixel and never compared across backends. The gate
+    checks the shape of the report instead, on the normal `--frames` run: exactly one
+    record per frame, unique frame numbers, every value finite and inside
+    (0, 60000] ms, and the mean inside [MinTimingAvgMs, MaxTimingAvgMs]. Each demo counts
+    as one structural check (it shares the `functional check(s)` slot of the verdict
+    line). A demo that is not built on any backend is skipped and not counted, so the
+    parameter can name a demo before it lands. Default: gpu_timing.
+
+.PARAMETER MinTimingAvgMs
+    Lower bound for the mean of the `[TIMING]` ms values. Default 0.01: catches a query
+    that was never resolved (all zeros) or an uninitialised timer.
+
+.PARAMETER MaxTimingAvgMs
+    Upper bound for the mean of the `[TIMING]` ms values. Default 5000: catches a unit
+    mix-up (nanoseconds reported as milliseconds) without pinning a real number.
+
 .EXAMPLE
     pwsh scripts/verify.ps1
     Clean rebuild, run all demos with --frames 120, print the table.
@@ -117,7 +136,10 @@ param(
     [int]    $MinResizeEvents = 3,
     [int]    $MinResizeStages = 4,
     [string[]] $NumericDemos = @('compute_buffer_readback'),
-    [string[]] $NegativeControlDemos = @('compute_buffer_readback')
+    [string[]] $NegativeControlDemos = @('compute_buffer_readback'),
+    [string[]] $TimingDemos = @('gpu_timing'),
+    [double] $MinTimingAvgMs = 0.01,
+    [double] $MaxTimingAvgMs = 5000
 )
 
 Set-StrictMode -Version Latest
@@ -215,6 +237,7 @@ if ($SkipBuild) {
 $results = @()
 $pixelRows = @()
 $functionalRows = @()
+$timingRows = @()
 $patterns = Get-Whitelist
 
 if ($buildOk) {
@@ -365,6 +388,69 @@ if ($buildOk) {
                 }
             }
 
+            # Timing demos (`gpu_timing`) measure wall-clock GPU time. Those numbers differ
+            # between GPUs and drivers, so there is nothing to compare pixel by pixel or
+            # backend against backend; what the gate can and must check is the shape of the
+            # report. The three ways a broken timing demo still exits 0 with a clean log:
+            # the queries were never resolved (every value is 0), only the first frame was
+            # measured (one record instead of one per frame), or a unit mix-up reports
+            # nanoseconds as milliseconds. Each one is caught below; none of the checks
+            # pins a real timing value.
+            if ($TimingDemos -contains $demoName) {
+                $timingValues = New-Object 'System.Collections.Generic.List[double]'
+                $timingFrames = New-Object 'System.Collections.Generic.HashSet[int]'
+                $timingUnparsed = 0
+                foreach ($line in $outLines) {
+                    if ($line -notmatch '\[TIMING\]\s+frame\s*=\s*(\d+)\s+ms\s*=\s*(\S+)') { continue }
+                    $frameNo = 0
+                    [void][int]::TryParse($Matches[1], [ref]$frameNo)
+                    [void]$timingFrames.Add($frameNo)
+                    $ms = 0.0
+                    $parsed = [double]::TryParse($Matches[2], [System.Globalization.NumberStyles]::Float,
+                        [System.Globalization.CultureInfo]::InvariantCulture, [ref]$ms)
+                    if (-not $parsed -or [double]::IsNaN($ms) -or [double]::IsInfinity($ms)) {
+                        $timingUnparsed++
+                        continue
+                    }
+                    $timingValues.Add($ms)
+                }
+                $timingAvg = 0.0
+                if ($timingValues.Count -gt 0) {
+                    $timingAvg = ($timingValues | Measure-Object -Average).Average
+                }
+                $timingReasons = @()
+                if ($timingValues.Count -ne $Frames) {
+                    $timingReasons += ('saw {0} [TIMING] record(s), expected {1} (one per frame)' -f $timingValues.Count, $Frames)
+                }
+                if ($timingFrames.Count -ne ($timingValues.Count + $timingUnparsed)) {
+                    $timingReasons += 'frame numbers repeat or do not parse'
+                }
+                if ($timingUnparsed -gt 0) {
+                    $timingReasons += ('{0} ms value(s) did not parse as a finite number' -f $timingUnparsed)
+                }
+                $outOfRange = @($timingValues | Where-Object { $_ -le 0 -or $_ -gt 60000 })
+                if ($outOfRange.Count -gt 0) {
+                    $timingReasons += ('{0} value(s) outside 0 < ms <= 60000' -f $outOfRange.Count)
+                }
+                if ($timingValues.Count -gt 0 -and ($timingAvg -lt $MinTimingAvgMs -or $timingAvg -gt $MaxTimingAvgMs)) {
+                    $timingReasons += ('mean {0:N3} ms outside [{1}, {2}]' -f $timingAvg, $MinTimingAvgMs, $MaxTimingAvgMs)
+                }
+                $timingPassed = ($timingReasons.Count -eq 0)
+                if (-not $timingPassed) {
+                    $passed = $false
+                    $note = $note + '; timing check FAIL: ' + ($timingReasons -join '; ')
+                }
+                $backendName = $(if ($exe.BaseName.StartsWith('vulkan_')) { 'vulkan' } else { 'd3d12' })
+                $timingRows += [pscustomobject]@{
+                    Demo    = $demoName
+                    Backend = $backendName
+                    Records = $timingValues.Count
+                    AvgMs   = ('{0:N3}' -f $timingAvg)
+                    Result  = $(if ($timingPassed) { 'PASS' } else { 'FAIL' })
+                    Note    = $(if ($timingPassed) { 'shape OK' } else { $timingReasons -join '; ' })
+                }
+            }
+
             $results += [pscustomobject]@{
                 Target      = $exe.BaseName
                 ExitCode    = $exitCode
@@ -377,6 +463,27 @@ if ($buildOk) {
             # Show the offending records immediately; the full stdout stays in the log file.
             foreach ($rec in (@($errorRecords) + @($badWarns) | Select-Object -First 3)) {
                 Write-Host "    $($exe.BaseName): $($rec.Text)" -ForegroundColor Yellow
+            }
+        }
+
+        # A timing demo is promised on both backends as well. The pixel loop skips it, so the
+        # "only one backend was built" rule of step 6 does not reach it; apply the same rule
+        # here, otherwise a half-landed timing demo (only d3d12 built) would count as a green
+        # structural check instead of showing up as a red row.
+        foreach ($name in $TimingDemos) {
+            $built = @($timingRows | Where-Object { $_.Demo -eq $name })
+            if ($built.Count -eq 1) {
+                $present = ($built | ForEach-Object { $_.Backend }) -join '/'
+                $absent = $(if ($present -eq 'd3d12') { 'vulkan' } else { 'd3d12' })
+                $timingRows += [pscustomobject]@{
+                    Demo    = $name
+                    Backend = $absent
+                    Records = '-'
+                    AvgMs   = '-'
+                    Result  = 'FAIL'
+                    Note    = "only $present built; ${absent}_$name is missing"
+                }
+                Write-Host "    ${name}: only $present built - ${absent}_${name} is missing" -ForegroundColor Yellow
             }
         }
 
@@ -406,6 +513,14 @@ if ($buildOk) {
                 $pair = $pairs[$name]
                 if ($FunctionalDemos -contains $name) {
                     continue   # not a pixel-comparable demo: checked functionally below
+                }
+                if ($TimingDemos -contains $name) {
+                    # A timing demo reports wall-clock milliseconds, which differ by GPU and
+                    # driver; there is nothing to compare across backends. Leaving it in the
+                    # pair loop would both compare meaningless pixels and - while only one
+                    # backend has landed - fail on "only d3d12 built"; its structural check
+                    # is in the main loop instead.
+                    continue
                 }
                 if (-not ($pair.ContainsKey('d3d12') -and $pair.ContainsKey('vulkan'))) {
                     # A demo is promised as a pair, so "only one backend was built" is a
@@ -643,32 +758,49 @@ if (-not $SkipPixel) {
     Write-Host "Screenshots: $(Join-Path $buildDir 'verify-pixels')"
 }
 
-# Functional checks are counted per demo (one row per backend), because "resize works"
-# is a property of the demo pair, not of a single executable.
+# Functional checks and structural (timing) checks are both counted per demo (one row per
+# backend, one check per demo), because "resize works" or "the timing report has the right
+# shape" is a property of the demo pair, not of a single executable. Both share the
+# `functional check(s)` slot of the verdict line so the line keeps its canonical shape;
+# a timing demo that is not built on any backend contributes no row and no count, so the
+# slot only grows from 2 to 3 once `gpu_timing` actually exists.
 $functionalFailed = @($functionalRows | Where-Object { $_.Result -ne 'PASS' })
 $functionalDemosChecked = @($functionalRows | ForEach-Object { $_.Demo } | Select-Object -Unique)
 $functionalDemosPassed = @($functionalDemosChecked | Where-Object {
     $demo = $_
     @($functionalRows | Where-Object { $_.Demo -eq $demo -and $_.Result -ne 'PASS' }).Count -eq 0
 })
-if ($functionalDemosChecked.Count -gt 0) {
+$timingFailed = @($timingRows | Where-Object { $_.Result -ne 'PASS' })
+$timingDemosChecked = @($timingRows | ForEach-Object { $_.Demo } | Select-Object -Unique)
+$timingDemosPassed = @($timingDemosChecked | Where-Object {
+    $demo = $_
+    @($timingRows | Where-Object { $_.Demo -eq $demo -and $_.Result -ne 'PASS' }).Count -eq 0
+})
+if ($timingDemosChecked.Count -gt 0) {
+    Write-Header 'Structural check summary (timing demos)'
+    $timingRows | Format-Table -AutoSize | Out-String | Write-Host
+}
+$checkDemos  = @($functionalDemosChecked) + @($timingDemosChecked)
+$checkPassed = @($functionalDemosPassed) + @($timingDemosPassed)
+$checkFailed = @($functionalFailed) + @($timingFailed)
+if ($checkDemos.Count -gt 0) {
     Write-Header 'Functional check summary'
-    Write-Host ('{0} functional check(s): {1} PASS, {2} FAIL' -f $functionalDemosChecked.Count,
-        $functionalDemosPassed.Count, ($functionalDemosChecked.Count - $functionalDemosPassed.Count))
+    Write-Host ('{0} functional check(s): {1} PASS, {2} FAIL' -f $checkDemos.Count,
+        $checkPassed.Count, ($checkDemos.Count - $checkPassed.Count))
     Write-Host "Per-check logs: $logDir (*.resize-test.log)"
 }
 
 $verdict = 'VERIFY OK, {0} target(s) {1} PASS, {2} pair(s) {3} PASS, {4} functional check(s) {5} PASS' -f `
     $results.Count, ($results.Count - $failed.Count), $pixelRows.Count,
-    ($pixelRows.Count - $pixelFailed.Count), $functionalDemosChecked.Count, $functionalDemosPassed.Count
+    ($pixelRows.Count - $pixelFailed.Count), $checkDemos.Count, $checkPassed.Count
 
-if ($failed.Count -eq 0 -and $pixelFailed.Count -eq 0 -and $functionalFailed.Count -eq 0) {
+if ($failed.Count -eq 0 -and $pixelFailed.Count -eq 0 -and $checkFailed.Count -eq 0) {
     Write-Host $verdict -ForegroundColor Green
     exit 0
 }
 $reasons = @()
 if ($failed.Count -gt 0) { $reasons += (($failed | ForEach-Object { $_.Target }) -join ', ') }
 if ($pixelFailed.Count -gt 0) { $reasons += (($pixelFailed | ForEach-Object { $_.Pair + ' (pixels)' }) -join ', ') }
-if ($functionalFailed.Count -gt 0) { $reasons += (($functionalFailed | ForEach-Object { $_.Demo + ' ' + $_.Backend + ' (functional)' }) -join ', ') }
+if ($checkFailed.Count -gt 0) { $reasons += (($checkFailed | ForEach-Object { $_.Demo + ' ' + $_.Backend + ' (functional)' }) -join ', ') }
 Write-Host ('VERIFY FAILED: ' + ($reasons -join ' | ')) -ForegroundColor Red
 exit 1
