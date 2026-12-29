@@ -533,6 +533,45 @@ add_graphics_demo(compute_buffer_readback
     VULKAN_SOURCES
         ${COMPUTE_BUFFER_READBACK_VULKAN_SOURCES})
 
+# Shadow map: two passes, both compiling to one d3d12_shadow_map / vulkan_shadow_map target pair.
+#   Pass 1 (shadow pass, shaders/shadow_map_depth.hlsl, VS only): the scene is rendered from a
+#   directional light (orthographic LookAt * Orthographic) into a 1024x1024 D32_FLOAT shadow map
+#   cleared to 1.0; depth test LESS + write ON keeps the nearest-to-light depth per texel.
+#   Pass 2 (main pass, shaders/shadow_map.hlsl): camera view of a ground plane + rotating cube +
+#   pillar + low box; the PS maps each fragment's light clip position to shadow-map UV + depth,
+#   subtracts a constant kShadowBias, and does a fixed 3x3 PCF with SampleCmpLevelZero against a
+#   COMPARISON sampler (LESS_EQUAL, POINT, CLAMP): 4 indexed draws in each pass (8 per frame).
+#   Both passes read the same 192-byte b0 constants block {viewProj, lightViewProj, world}.
+# The Vulkan sources live in source/shadow_map/vulkan/*. Same placeholder pattern as the other
+# demos: until that directory has its main.cpp, a generated stub keeps vulkan_shadow_map linkable;
+# a re-configure (build.bat) swaps in the real sources once they exist.
+set(SHADOW_MAP_VULKAN_SOURCES "")
+if (EXISTS ${SOURCE_DIR}/shadow_map/vulkan/main.cpp)
+    file(GLOB SHADOW_MAP_VULKAN_SOURCES CONFIGURE_DEPENDS
+        ${SOURCE_DIR}/shadow_map/vulkan/*.cpp
+        ${SOURCE_DIR}/shadow_map/vulkan/*.h)
+else()
+    set(SHADOW_MAP_VULKAN_PLACEHOLDER ${CMAKE_BINARY_DIR}/generated/shadow_map_vulkan_placeholder.cpp)
+    file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/generated)
+    # Generated into the build tree only; never committed and never copied to source/.
+    file(WRITE ${SHADOW_MAP_VULKAN_PLACEHOLDER}
+        "// Generated placeholder from CMakeLists.txt: source/shadow_map/vulkan/main.cpp is not present yet.\n"
+        "// It only exists so the vulkan_shadow_map target links while the Vulkan demo is in progress.\n"
+        "int main() { return 0; }\n")
+    set(SHADOW_MAP_VULKAN_SOURCES ${SHADOW_MAP_VULKAN_PLACEHOLDER})
+endif()
+add_graphics_demo(shadow_map
+    SHADER_SET shadow_map
+    HLSL ${SHADER_DIR}/shadow_map.hlsl
+    EXTRA_SHADER_SET shadow_map_depth
+    EXTRA_HLSL ${SHADER_DIR}/shadow_map_depth.hlsl
+    D3D12_SOURCES
+        ${SOURCE_DIR}/shadow_map/d3d12/main.cpp
+        ${SOURCE_DIR}/shadow_map/d3d12/ShadowMapResources.h
+        ${SOURCE_DIR}/shadow_map/d3d12/ShadowMapDemo.h
+    VULKAN_SOURCES
+        ${SHADOW_MAP_VULKAN_SOURCES})
+
 # Build all HLSL outputs first; every demo executable depends on this target.
 add_custom_target(shaders DEPENDS ${SHADER_OUTPUTS})
 foreach(_demo_target IN LISTS GRAPHICS_DEMO_TARGETS)
