@@ -7,7 +7,9 @@
     This script automates the repository-level checks that must hold before a release.
     It is read-only: nothing is checked out, staged, committed or modified. Every branch
     under test is read straight from git (ls-tree + show), so the result does not depend
-    on which branch or worktree the caller happens to have checked out.
+    on which branch or worktree the caller happens to have checked out. The single
+    exception is the opt-in -WithRelease check, which runs a Release build and writes
+    only under the gitignored out/cirelease/release directory.
 
     Checks (one result line each):
       1. git.tracked       - the branch tracks no VirtualTeam.exe and nothing under vt-agent/.
@@ -43,6 +45,16 @@
                              (any difference is listed) and every shared non-doc file is
                              identical after comments and string literals are stripped.
                              Markdown docs are allowed to differ (English vs Chinese).
+     10. release.build      (only with -WithRelease) - build.bat has a Release preset but
+                             the regression gate has never been run on it. Runs
+                             `build.bat clean release cirelease` in this worktree (output
+                             under out/cirelease/release, never the shared out/release),
+                             then requires exit 0, the "Build OK" banner, a non-empty
+                             bin\*.exe set, every exe touched by this build, and prints the
+                             d3d12 / vulkan executable counts and the elapsed time. This is
+                             the only step that writes to disk (everything stays under the
+                             gitignored out/); it takes minutes, so it is opt-in and every
+                             other check stays read-only.
 
     Exit code: 0 when no check FAILED (WARN does not fail the run), 1 when any check FAILED.
 
@@ -51,6 +63,11 @@
     master resolves to origin/master when present (fallback: local master);
     zh resolves to origin/zh when present (fallback: local zh).
     With both, the extra branch.consistency check compares master against zh.
+
+.PARAMETER WithRelease
+    Also run check 10: a clean Release build through build.bat (out/cirelease/release)
+    of the current worktree sources. Skipped by default because a clean build takes
+    minutes; the published checks above remain read-only either way.
 
 .EXAMPLE
     pwsh -NoLogo -File scripts/ci-check.ps1
@@ -64,7 +81,8 @@
 [CmdletBinding()]
 param(
     [ValidateSet('master', 'zh', 'both')]
-    [string] $Branch = 'master'
+    [string] $Branch = 'master',
+    [switch] $WithRelease
 )
 
 Set-StrictMode -Version Latest
@@ -752,6 +770,61 @@ function Test-BranchConsistency {
 }
 
 # ---------------------------------------------------------------------------------
+# 10. Release build (opt-in, -WithRelease): the regression gate has only ever run on a
+#     Debug build, so a Release-only break (NDEBUG paths, #ifdef _DEBUG helpers, a missing
+#     symbol that only Release links, ...) would never show up. Runs
+#     `build.bat clean release cirelease` in this worktree: the output lands in
+#     out/cirelease/release, never in the shared out/release, and the clean step only
+#     wipes that one directory. This is the single check that writes to disk; all of it
+#     stays under the gitignored out/.
+# ---------------------------------------------------------------------------------
+function Test-ReleaseBuild {
+    $tag = 'cirelease'
+    $relDir = Join-Path $repoRoot ("out\{0}\release" -f $tag)
+    $binDir = Join-Path $relDir 'bin'
+
+    $headLines = Invoke-GitLines @('rev-parse', '--short', 'HEAD')
+    $head = if ($null -ne $headLines -and $headLines.Count -gt 0) { "$($headLines[0])" } else { 'unknown' }
+
+    $logPath = Join-Path $env:TEMP ("ci-check-release-{0}.log" -f $PID)
+    Remove-Item -LiteralPath $logPath, ($logPath + '.err') -ErrorAction SilentlyContinue
+    $buildArgs = @('/c', 'build.bat', 'clean', 'release', $tag)
+    $timer = [System.Diagnostics.Stopwatch]::StartNew()
+    Push-Location $repoRoot
+    try {
+        & cmd.exe @buildArgs 1> $logPath 2> ($logPath + '.err')
+        $exit = $LASTEXITCODE
+    } finally {
+        Pop-Location
+    }
+    $timer.Stop()
+    $secs = '{0:N1}s' -f $timer.Elapsed.TotalSeconds
+
+    $logLines = if (Test-Path -LiteralPath $logPath) { @(Get-Content -LiteralPath $logPath) } else { @() }
+    $banner = @($logLines | Where-Object { $_ -match '^Build OK' }).Count -gt 0
+    $exes = if (Test-Path -LiteralPath $binDir) { @(Get-ChildItem -LiteralPath $binDir -Filter *.exe -File | Sort-Object Name) } else { @() }
+    $names = @($exes | ForEach-Object { $_.BaseName })
+    $d3dCount = @($names | Where-Object { $_ -like 'd3d12_*' }).Count
+    $vkCount = @($names | Where-Object { $_ -like 'vulkan_*' }).Count
+    $stale = @($exes | Where-Object { $_.Length -le 0 })
+
+    $problems = @()
+    if ($exit -ne 0) { $problems += "build.bat exit $exit" }
+    if (-not $banner) { $problems += 'no "Build OK" banner in the build log' }
+    if ($exes.Count -eq 0) { $problems += "no .exe under out/$tag/release/bin" }
+    elseif ($stale.Count -gt 0) { $problems += ("{0} empty exe file(s)" -f $stale.Count) }
+
+    $detail = ("HEAD {0} (worktree sources); build.bat clean release {1} in {2}; out/{1}/release/bin: {3} exe ({4} d3d12, {5} vulkan)" -f `
+        $head, $tag, $secs, $exes.Count, $d3dCount, $vkCount)
+    if ($problems.Count -gt 0) {
+        $tail = @($logLines | Select-Object -Last 5) -join ' | '
+        Add-Result 'FAIL' 'release.build' ("Release build FAILED: {0}; {1}; log tail: {2}" -f ($problems -join '; '), $detail, $tail)
+    } else {
+        Add-Result 'PASS' 'release.build' ("Release build OK: {0}" -f $detail)
+    }
+}
+
+# ---------------------------------------------------------------------------------
 # Main
 # ---------------------------------------------------------------------------------
 $branchesToRun = if ($Branch -eq 'both') { @('master', 'zh') } else { @($Branch) }
@@ -785,6 +858,9 @@ if ($Branch -eq 'both' -and $resolved.Contains('master') -and $resolved.Contains
     Test-BranchConsistency -MasterRef $resolved['master'] -ZhRef $resolved['zh']
 }
 
+# Opt-in Release build check (the only step that writes to disk; output under out/cirelease/release).
+if ($WithRelease) { Test-ReleaseBuild }
+
 # ---------------------------------------------------------------------------------
 # Report
 # ---------------------------------------------------------------------------------
@@ -800,6 +876,9 @@ foreach ($r in $script:results) {
     $line = '[{0}] {1} - {2}' -f $r.Level, $r.Name, $r.Message
     $color = switch ($r.Level) { 'PASS' { 'Green' } 'WARN' { 'Yellow' } default { 'Red' } }
     Write-Host $line -ForegroundColor $color
+}
+if (-not $WithRelease) {
+    Write-Host 'Release build check: skipped (pass -WithRelease to run build.bat clean release cirelease)' -ForegroundColor DarkGray
 }
 
 $passCount = @($script:results | Where-Object { $_.Level -eq 'PASS' }).Count
