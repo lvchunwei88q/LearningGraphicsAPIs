@@ -95,8 +95,9 @@
 | `--screenshot` 输出 | 1280x720 PPM P6，2,764,816 字节 | 1280x720 PPM P6，2,764,816 字节 |
 | `--self-test`（`--frames 30 --freeze-time 0.723 --screenshot … --self-test`） | PASS —— 233363 个像素与清屏色不同 | PASS —— 233363 个像素与清屏色不同 |
 | 截图比较（99.5% 像素 `ΔRGB ≤ 8`） | `d3d.ppm`：SHA-256 `4B9CCA51BBAE10F0EB2F355498CA37AE69BFCE4B26E79D5EAB4A3F58186AEE8F` | **0 个不同像素（0.000%）**，与 D3D12 的 PPM 逐字节一致（`vk.ppm`，SHA-256 同为 `4B9CCA51BBAE10F0EB2F355498CA37AE69BFCE4B26E79D5EAB4A3F58186AEE8F`，2,764,816 字节）—— **PASS** |
+| 回归门禁（`pwsh scripts/verify.ps1 -BuildTag snap -SkipBuild`） | **20 target(s): 20 PASS, 0 FAIL**；跨后端像素表 **9 pair(s): 9 PASS, 0 FAIL**；**2 functional check(s): 2 PASS, 0 FAIL** —— `VERIFY OK, 20 target(s) 20 PASS, 9 pair(s) 9 PASS, 2 functional check(s) 2 PASS`（截至 master@9d23930，2026-12-29 实测）；`instancing` 对 `0.000%` / `maxDelta 0` | 同一次门禁运行 |
 
-结果：PASS —— 冻结时刻两个后端生成逐字节一致的帧（0 个不同像素，非清屏像素数同为 233363），验证了相同几何、相同实例数据生成、相同深度遮挡与一次索引实例化绘制。
+结果：PASS —— 冻结时刻两个后端生成逐字节一致的帧（0 个不同像素，非清屏像素数同为 233363），验证了相同几何、相同实例数据生成、相同深度遮挡与一次索引实例化绘制。当前门禁（截至 master@9d23930，2026-12-29 实测）为 20/20 target、9/9 pair、2/2 functional 全 PASS。
 工具：`scripts/verify.ps1` 负责全部 demo 的构建与 `--frames` 门禁（基线见 [verification.md](verification.md)）。截图比较用两条 `--frames 30 --freeze-time 0.723 --screenshot … --self-test` 命令加 PPM 比较（阈值 `ΔRGB > 8`）；没有 `--freeze-time` 时两个进程会落在不同旋转角度，只能作为烟雾信号。
 
 ---
