@@ -572,6 +572,42 @@ add_graphics_demo(shadow_map
     VULKAN_SOURCES
         ${SHADOW_MAP_VULKAN_SOURCES})
 
+# GPU timing: measures how long one frame of GPU work takes with hardware timestamp queries.
+# No new HLSL: the rendered frame is depth_test's rotating cube unchanged (REUSE_SHADER_SET depth_test,
+# SHADER_DIR/depth_test.{vs,ps}.{cso,spv}), so --screenshot/--self-test stay on the same scene.
+# D3D12 side: D3D12_QUERY_HEAP_TYPE_TIMESTAMP heap (2 queries per frame: begin=0, end=1), EndQuery at
+# the top and the bottom of the command list, ResolveQueryData into a 16-byte READBACK buffer, then
+# Context::WaitForGpu() before Map(); ms = (end - begin) * 1000 / queue->GetTimestampFrequency().
+# Every rendered frame prints one fixed-format line on stdout: "[TIMING] frame=<N> ms=<value>" (N is
+# the 0-based frameIndex). The structural gate check counts these lines against --frames instead of
+# comparing pixels, so this demo is NOT a pixel pair. The closing summary is an [INFO] line.
+# The Vulkan sources live in source/gpu_timing/vulkan/*. Same placeholder pattern as the other
+# demos: until that directory has its main.cpp, a generated stub keeps vulkan_gpu_timing linkable;
+# a re-configure (build.bat) swaps in the real sources once they exist.
+set(GPU_TIMING_VULKAN_SOURCES "")
+if (EXISTS ${SOURCE_DIR}/gpu_timing/vulkan/main.cpp)
+    file(GLOB GPU_TIMING_VULKAN_SOURCES CONFIGURE_DEPENDS
+        ${SOURCE_DIR}/gpu_timing/vulkan/*.cpp
+        ${SOURCE_DIR}/gpu_timing/vulkan/*.h)
+else()
+    set(GPU_TIMING_VULKAN_PLACEHOLDER ${CMAKE_BINARY_DIR}/generated/gpu_timing_vulkan_placeholder.cpp)
+    file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/generated)
+    # Generated into the build tree only; never committed and never copied to source/.
+    file(WRITE ${GPU_TIMING_VULKAN_PLACEHOLDER}
+        "// Generated placeholder from CMakeLists.txt: source/gpu_timing/vulkan/main.cpp is not present yet.\n"
+        "// It only exists so the vulkan_gpu_timing target links while the Vulkan demo is in progress.\n"
+        "int main() { return 0; }\n")
+    set(GPU_TIMING_VULKAN_SOURCES ${GPU_TIMING_VULKAN_PLACEHOLDER})
+endif()
+add_graphics_demo(gpu_timing
+    REUSE_SHADER_SET depth_test
+    D3D12_SOURCES
+        ${SOURCE_DIR}/gpu_timing/d3d12/main.cpp
+        ${SOURCE_DIR}/gpu_timing/d3d12/GpuTimingResources.h
+        ${SOURCE_DIR}/gpu_timing/d3d12/GpuTimingDemo.h
+    VULKAN_SOURCES
+        ${GPU_TIMING_VULKAN_SOURCES})
+
 # Build all HLSL outputs first; every demo executable depends on this target.
 add_custom_target(shaders DEPENDS ${SHADER_OUTPUTS})
 foreach(_demo_target IN LISTS GRAPHICS_DEMO_TARGETS)
