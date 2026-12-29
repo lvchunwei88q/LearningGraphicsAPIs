@@ -123,8 +123,9 @@ D3D12 <-> Vulkan 差异：
 | `--self-test`（`--frames 30 --freeze-time 0.723`） | PASS —— `157839 pixels differ from the clear color` | PASS —— `157839 pixels differ from the clear color` |
 | 截图 SHA-256（`--frames 30 --freeze-time 0.723`） | `BB09455D36B3C683998C51A4B9FE1F6B07778AF88EC1730C12FF282C17A0DB24` | `BB09455D36B3C683998C51A4B9FE1F6B07778AF88EC1730C12FF282C17A0DB24`（相同） |
 | 跨后端像素差异（`ΔRGB > 8` 为超容差） | 超容差 `0` 像素（`0.000%`），`maxDelta 0`；阈值 0 下 921600 像素中不同像素也为 `0`（`0.00%`）—— **逐字节一致，PASS** | 同一比较 |
+| 回归门禁（`pwsh scripts/verify.ps1 -BuildTag snap -SkipBuild`） | `d3d12_blending_msaa` PASS；**20 target(s): 20 PASS, 0 FAIL**；跨后端像素表 **9 pair(s): 9 PASS, 0 FAIL**；**2 functional check(s): 2 PASS, 0 FAIL** —— `VERIFY OK, 20 target(s) 20 PASS, 9 pair(s) 9 PASS, 2 functional check(s) 2 PASS`（截至 master@9d23930，2026-12-29 实测）；`blending_msaa` 对 `0.000%` / `maxDelta 0` | `vulkan_blending_msaa` PASS；同一次门禁运行 |
 
-结果：两个后端的 `blending_msaa` 均 PASS —— 在 `--freeze-time 0.723` 下两帧逐字节一致（各自 157839 个非清屏像素，delta 0 下 0 个不同像素，SHA-256 相同），120 帧运行干净（exit 0，0 错误，Vulkan 1 条白名单 swap-chain 警告）。
+结果：两个后端的 `blending_msaa` 均 PASS —— 在 `--freeze-time 0.723` 下两帧逐字节一致（各自 157839 个非清屏像素，delta 0 下 0 个不同像素，SHA-256 相同），120 帧运行干净（exit 0，0 错误，Vulkan 1 条白名单 swap-chain 警告）。当前门禁（截至 master@9d23930，2026-12-29 实测）为 20/20 target、9/9 pair、2/2 functional 全 PASS。
 工具：`scripts/verify.ps1 -BuildTag <tag>` 构建并运行每个 `--frames 120` 目标以及 `--frames 30 --freeze-time 0.723` 跨后端像素比较（基线见 `docs/verification.md`）；上述 SHA-256 和 delta-0 比较使用相同截图（`d3d.ppm` / `vk.ppm`）。
 
 ## 踩坑
