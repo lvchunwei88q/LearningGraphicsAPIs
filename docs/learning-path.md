@@ -124,7 +124,7 @@ Status meanings: **done** = both backends implemented, reviewed and green in the
 | `blending_msaa` | [blending_msaa.md](blending_msaa.md) | `d3d12_blending_msaa` | `vulkan_blending_msaa` | done |
 | `resize_swapchain_rebuild` | [resize_swapchain_rebuild.md](resize_swapchain_rebuild.md) | `d3d12_resize_swapchain_rebuild` | `vulkan_resize_swapchain_rebuild` | done |
 | `compute_buffer_readback` | [compute_buffer_readback.md](compute_buffer_readback.md) | `d3d12_compute_buffer_readback` | `vulkan_compute_buffer_readback` | done |
-| `shadow_map` | [shadow_map.md](shadow_map.md) | `d3d12_shadow_map` | `vulkan_shadow_map` | done (both backends implemented and pixel-checked: 6/921600 pixels differ, 0.0007%; `scripts/verify.ps1` pair registration follows in ORION's gate update) |
+| `shadow_map` | [shadow_map.md](shadow_map.md) | `d3d12_shadow_map` | `vulkan_shadow_map` | done (both backends implemented; `verify.ps1` auto-discovers the pair and passes: 22 targets / 10 pairs / 2 functional; shadow_map `BeyondTol 0.001%`, `MaxDelta 29`; dated baseline lines below refresh in a separate docs task) |
 | `gpu_timing` (optional) | page not written yet | `d3d12_gpu_timing` | `vulkan_gpu_timing` | planned |
 
 Only demos marked **done** have a page under `docs/`; `min_triangle` and `resource_binding`
