@@ -158,7 +158,7 @@ inline common::float4x4 LightViewProjection() {
 //   3 低盒          : 静态盒，半边 (0.8, 0.6, 0.8)，位于 (2.4, 0.6, -1.4)
 // ---------------------------------------------------------------------------
 struct ShadowObjectRange {
-    std::uint32_t firstIndex = 0; // offset into ShadowSceneData::indices
+    std::uint32_t firstIndex = 0; // 在 ShadowSceneData::indices 中的偏移
     std::uint32_t indexCount = 0;
 };
 
@@ -275,9 +275,9 @@ public:
     //   struct ShadowConstants { float4x4 viewProj; float4x4 lightViewProj; float4x4 world; };
     // D3D12 root constants <-> Vulkan push constants（两者都把字节内联在命令流里）。
     struct ShadowConstants {
-        common::float4x4 viewProj;      // camera view * projection (main pass VS)
-        common::float4x4 lightViewProj; // light view * orthographic (shadow pass VS + main pass VS)
-        common::float4x4 world;         // per-object model matrix (both VS)
+        common::float4x4 viewProj;      // 相机 view * projection（主 pass VS）
+        common::float4x4 lightViewProj; // 光源 view * orthographic（阴影 pass VS + 主 pass VS）
+        common::float4x4 world;         // 每物体模型矩阵（两个 VS 都用）
     };
     static_assert(sizeof(ShadowConstants) == 192, "ShadowConstants must stay 192 bytes (48 DWORDs)");
 
