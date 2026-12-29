@@ -104,6 +104,8 @@
 | 截图比较（`--frames 30 --freeze-time 0.723`，99.5% 像素 `ΔRGB ≤ 8`） | `d3d.ppm`：SHA-256 `DE0748E749065E1673C37BD1F3C26F24F871EB394A7F6704A5314C33240E9121` | **0 个不同像素（0.000%）**，与 D3D12 的 PPM 逐字节一致（`vk.ppm`，SHA-256 同为 `DE0748E7…0E9121`，2,764,816 字节）—— **PASS** |
 
 结果：PASS —— 冻结时刻两个后端生成逐字节一致的帧（0 个不同像素）；两个后端 `--frames 120` 均为 exit 0 / 0 `[ERROR]`，D3D12 无警告，Vulkan 仅 1 条白名单内的已知误报。
+
+当前门禁（截至 master@9d23930，2026-12-29 实测）：`VERIFY OK, 20 target(s) 20 PASS, 9 pair(s) 9 PASS, 2 functional check(s) 2 PASS` —— 20 个目标 = 10 对 demo × 2 后端，9 个像素对，2 个功能检查；详见 [verification.md](verification.md)。
 工具：`scripts/verify.ps1` 负责构建与全部 demo 的 `--frames` 门禁；上面的截图比较用两条 `--frames 30 --freeze-time 0.723 --screenshot …` 命令加 PPM 比较即可复现。
 
 ---
