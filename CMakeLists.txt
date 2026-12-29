@@ -696,6 +696,46 @@ add_graphics_demo(resource_states
     VULKAN_SOURCES
         ${RESOURCE_STATES_VULKAN_SOURCES})
 
+# Cubemap skybox: a procedural 64x64 RGBA8 cube map (6 faces: +X,-X,+Y,-Y,+Z,-Z, generated in
+# source/cubemap_skybox/CubemapSkyboxData.h) sampled twice in the same frame:
+#   1. sky pass (shaders/cubemap_skybox_sky.hlsl): fullscreen triangle, no vertex buffer, depth OFF,
+#      VS builds the camera view ray from SV_VertexID + pushed basis, PS samples the cubemap;
+#   2. object pass (shaders/cubemap_skybox.hlsl): the depth_test cube spinning with POSITION+NORMAL
+#      input, depth LESS + write, back-face culling; PS samples the cubemap with reflect(-V, N).
+# Both passes share one root signature / pipeline layout, one descriptor set (SAMPLED_IMAGE cube
+# view + SAMPLER, LINEAR + CLAMP), and a 128-byte root-constant / push-constant range
+# (sky pushes 64 bytes, object pushes 128 bytes = mvp + world).
+# D3D12: Texture2D DepthOrArraySize=6 + TEXTURECUBE SRV; Vulkan: CUBE_COMPATIBLE image +
+# VK_IMAGE_VIEW_TYPE_CUBE; both upload the same 6 faces top-first.
+set(CUBEMAP_SKYBOX_VULKAN_SOURCES "")
+if (EXISTS ${SOURCE_DIR}/cubemap_skybox/vulkan/main.cpp)
+    file(GLOB CUBEMAP_SKYBOX_VULKAN_SOURCES CONFIGURE_DEPENDS
+        ${SOURCE_DIR}/cubemap_skybox/vulkan/*.cpp
+        ${SOURCE_DIR}/cubemap_skybox/vulkan/*.h)
+else()
+    set(CUBEMAP_SKYBOX_VULKAN_PLACEHOLDER ${CMAKE_BINARY_DIR}/generated/cubemap_skybox_vulkan_placeholder.cpp)
+    file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/generated)
+    # Generated into the build tree only; never committed and never copied to source/.
+    file(WRITE ${CUBEMAP_SKYBOX_VULKAN_PLACEHOLDER}
+        "// Generated placeholder from CMakeLists.txt: source/cubemap_skybox/vulkan/main.cpp is not present yet.\n"
+        "// It only exists so the vulkan_cubemap_skybox target links while the Vulkan demo is in progress.\n"
+        "int main() { return 0; }\n")
+    set(CUBEMAP_SKYBOX_VULKAN_SOURCES ${CUBEMAP_SKYBOX_VULKAN_PLACEHOLDER})
+endif()
+add_graphics_demo(cubemap_skybox
+    SHADER_SET cubemap_skybox
+    HLSL ${SHADER_DIR}/cubemap_skybox.hlsl
+    EXTRA_SHADER_SET cubemap_skybox_sky
+    EXTRA_HLSL ${SHADER_DIR}/cubemap_skybox_sky.hlsl
+    D3D12_SOURCES
+        ${SOURCE_DIR}/cubemap_skybox/CubemapSkyboxData.h
+        ${SOURCE_DIR}/cubemap_skybox/d3d12/main.cpp
+        ${SOURCE_DIR}/cubemap_skybox/d3d12/CubemapSkyboxResources.h
+        ${SOURCE_DIR}/cubemap_skybox/d3d12/CubemapSkyboxDemo.h
+    VULKAN_SOURCES
+        ${SOURCE_DIR}/cubemap_skybox/CubemapSkyboxData.h
+        ${CUBEMAP_SKYBOX_VULKAN_SOURCES})
+
 # Build all HLSL outputs first; every demo executable depends on this target.
 add_custom_target(shaders DEPENDS ${SHADER_OUTPUTS})
 foreach(_demo_target IN LISTS GRAPHICS_DEMO_TARGETS)
