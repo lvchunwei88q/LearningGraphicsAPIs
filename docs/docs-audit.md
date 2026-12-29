@@ -2,7 +2,7 @@
 
 本页记录对八篇 `docs/<demo>.md` 中 Vulkan 相关声明与当前 `master` 源码树
 （`source/<demo>/vulkan/*.h|*.cpp`、`shaders/*.hlsl`、`source/common/vulkan/VkContext.*`）
-的逐条核对。只修改了 `docs/*.md` 下的文档；没有触碰任何源码、CMake、脚本或验证数字。
+的逐条核对。只修改了 `docs/*.md` 下的文档；T32 没有触碰任何源码、CMake、脚本或验证数字（T34 之后刷新了过期的当前门禁计数并标注取证基准，见文末说明）。
 
 ## 方法
 
@@ -16,7 +16,7 @@
    `source/common/vulkan/VkContext.h` / `.cpp`、`source/common/DemoRunner.h`、
    `source/common/Window.h` 和 `source/common/Vertex.h`。
 3. 下表每一行要么是 **OK**（文档文本与所写代码一致），要么是 **FIXED**（页面文本与代码矛盾，已在同一提交中修正）。
-   验证数字/测量结果作为历史事实记录，并按任务规则刻意保持不变（与当前门禁总数的差异在文末说明，而不是改回页面）。
+   验证数字/测量结果作为历史事实记录，T32 按任务规则刻意保持不变（与当前门禁总数的差异在文末说明；T34 之后刷新了当前门禁计数并标注历史快照）。
 
 | demo | 文档声称 | 代码实际 | 结论(OK/FIXED) |
 | --- | --- | --- | --- |
@@ -71,7 +71,7 @@
 | blending_msaa #7 | Pitfall "MSAA targets are not rebuilt on resize — `vk::Context` has no swap-chain rebuild path today (fixed-size window, `BeginFrame` returns `frame.cmd == VK_NULL_HANDLE` on out-of-date ...)" | same drift as #5; updated to state demo non-resizable + VkContext rebuilds context-owned resources only | FIXED |
 | blending_msaa #8 | Pitfalls 列表未把"半透明必须在不透明之后且按固定远→近顺序"列为独立坑 | `RenderFrame` 先画 opaque cube（depth write ON、cull BACK）再画 5 个 transparent quads（depth write OFF、cull NONE、blend SRC_ALPHA/ONE_MINUS_SRC_ALPHA），`kQuads` 深度 5.2/3.0/2.6/2.2/1.8 固定 far→near；blend 不可交换，顺序错误会改色但不报错。已补入 Pitfalls | FIXED |
 | blending_msaa #9 | render pass deps / barriers 4 条闭环 / `vkCmdResolveImage` region（color aspect, mip0 layer0 layerCount1, full extent）/ present pass context render pass + `vkCmdDraw(3,1,0,0)` | `BlendingMsaaDemo.h` `RenderFrame` 与 `BlendingMsaaResources.h` barriers/resolve/present 完全对应 | OK |
-| blending_msaa #10 | 两 MSAA pipeline（opaque blend off depth write on cull BACK；transparent SRC_ALPHA/ONE_MINUS_SRC_ALPHA + ADD color&alpha depth write off cull NONE；均 4x；VRAM 28B `VertexPCAAttributes` loc0 pos loc1 color4；push 64B VERTEX；layout 0 sets）；present pipeline samples 1 在 context pass；状态表 draw 数 `vkCmdDrawIndexed(36)` / `vkCmdDraw(30)`；swapchain format B8G8R8A8_UNORM；verification 数字（self-test 157839、SHA、maxDelta 0、旧门禁 18/17 PASS/1 FAIL、8 pair 8 PASS） | `CreatePipelines` / `CreateSamplerAndDescriptor`: states match; `kCubeIndexCount = 36`, `kQuadVertexCount = 30`, `kSampleCount = 4`; `VkContext.cpp` prefers `VK_FORMAT_B8G8R8A8_UNORM`; verification numbers left untouched as historical measurement | OK |
+| blending_msaa #10 | 两 MSAA pipeline（opaque blend off depth write on cull BACK；transparent SRC_ALPHA/ONE_MINUS_SRC_ALPHA + ADD color&alpha depth write off cull NONE；均 4x；VRAM 28B `VertexPCAAttributes` loc0 pos loc1 color4；push 64B VERTEX；layout 0 sets）；present pipeline samples 1 在 context pass；状态表 draw 数 `vkCmdDrawIndexed(36)` / `vkCmdDraw(30)`；swapchain format B8G8R8A8_UNORM；verification 数字（self-test 157839、SHA、maxDelta 0、旧门禁 18/17 PASS/1 FAIL、8 pair 8 PASS） | `CreatePipelines` / `CreateSamplerAndDescriptor`: states match; `kCubeIndexCount = 36`, `kQuadVertexCount = 30`, `kSampleCount = 4`; `VkContext.cpp` prefers `VK_FORMAT_B8G8R8A8_UNORM`; verification numbers left untouched in T32 as historical measurement（T34 已刷新当前门禁计数为 20/9/2） | OK |
 
 ## 结果汇总
 
@@ -87,10 +87,10 @@
   7. Pitfalls 新增"半透明必须在不透明之后 + 固定远→近（kQuads 5.2/3.0/2.6/2.2/1.8）"真实坑条目。
 - 已核对每页真实坑条目的 Pitfalls / Things that bite 覆盖（8/8）：texture_sampling（UV 不翻 + top-first 行上传）、instancing（xorshift32 seed 逐位一致）、render_to_texture（POINT+CLAMP 全屏三角形 + 两套布局语义）、compute_shader（storage image 仅 GENERAL + 两套 DSL/set）、compute_buffer_readback（DEFAULT 不能 Map + fence 之后 Map + tolerance 0 依赖 2 的幂分数）、blending_msaa（MSAA color 带 TRANSFER_SRC + resolve 中间单采样再 present + 半透明顺序，本次已补齐顺序坑）、resize_swapchain_rebuild（Win32 maxImageExtent==currentExtent==客户区 + SetWindowPos + oldSwapchain 握手 + render pass/pipeline 不重建）、depth_test（frontFace/CCW 与负高度视口 + depth attachment/framebuffer 顺序）。
 
-## 关于验证数字的说明（未改动）
+## 关于验证数字的说明（T32 → T34）
 
-按任务规则，没有改动任何验收数字。旧页面中引用的门禁计数（`10 / 12 / 14 / 18 target(s)`、`5 / 6 / 7 / 8 pair(s)`，以及
-`blending_msaa.md` 的历史记录 "18 target(s): 17 PASS, 1 FAIL — only
-`vulkan_resize_swapchain_rebuild` placeholder; 8 pair(s): 8 PASS"）是那些早期运行的快照，保持原文不变。
-当前 `master` 上的门禁报告 20 个目标 / 9 对 / 2 个功能检查，全部 PASS（见由 ORION 维护的 `docs/verification.md`）。
-这些差异在 T32 报告中上报给经理，而不是在这里悄悄改写。
+T32 没有改动任何验收数字。各 demo 页面中引用的当前门禁计数后来由 T34 在 2026-12-29 依据 `master@9d23930` 的干净 `snap` 构建与门禁实跑统一刷新为：
+
+`VERIFY OK, 20 target(s) 20 PASS, 9 pair(s) 9 PASS, 2 functional check(s) 2 PASS`
+
+计数口径：20 个目标 = 10 对 demo × 2 后端；9 个像素对 = 除仅做功能检查的 `resize_swapchain_rebuild` 外的所有 demo；2 个功能检查 = resize（四阶段按 demo 计 1 个）+ `compute_buffer_readback` 负向对照（计 1 个），不按后端行计 4 个。每个刷新后的数字都带有 `（截至 master@9d23930，2026-12-29 实测）` 标注。更早的读数（`10 / 12 / 14 / 18 target(s)`、`5 / 6 / 7 / 8 pair(s)`，以及 18 个目标时 `vulkan_resize_swapchain_rebuild` 占位符失败的记录）只在受影响页面中作为明确标注的历史说明保留。实时基线仍以 `docs/verification.md` 为准。
