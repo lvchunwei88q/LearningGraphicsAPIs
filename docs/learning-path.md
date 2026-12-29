@@ -68,6 +68,7 @@ only relies on concepts introduced earlier (especially the shared scaffolding: `
 | --- | --- | --- |
 | `shadow_map` | Depth-only pass rendered from the light, then sampled as a texture in the main pass — ties depth, render-to-texture and sampling together. | shadow map as depth target + `SRV` ↔ depth image sampled in a shader (`VK_IMAGE_ASPECT_DEPTH_BIT`), shadow pass PSO with no color attachment ↔ render pass with a depth-only subpass, comparison sampler (`SamplerComparisonState` ↔ `VK_COMPARE_OP_LESS_OR_EQUAL`) |
 | `gpu_timing` | Measure GPU time of a pass with timestamps. | `EndQuery`/`ResolveQueryData` on a timestamp query heap ↔ `vkCmdResetQueryPool` + `vkCmdWriteTimestamp` + `vkGetQueryPoolResults` / `vkCmdCopyQueryPoolResults`; tick → ms via `GetTimestampFrequency` ↔ `timestampPeriod` |
+| `deferred_mrt` | G-buffer pass writes two color targets (albedo + world normal) plus a D32 depth buffer in one draw, then a fullscreen lighting pass samples all three (left half lit, right half depth visualization). | two RTVs + `NumRenderTargets = 2` ↔ render pass with `colorAttachmentCount = 2`; `RENDER_TARGET`/`DEPTH_WRITE` → `PIXEL_SHADER_RESOURCE` ↔ explicit `VkImageMemoryBarrier` `COLOR_ATTACHMENT_OPTIMAL`/`DEPTH_STENCIL_ATTACHMENT_OPTIMAL` → `SHADER_READ_ONLY_OPTIMAL`; `DXGI_FORMAT_R32_FLOAT` SRV over `D32_FLOAT` ↔ `VK_FORMAT_D32_SFLOAT` depth-view `SAMPLED_IMAGE` |
 
 ## Cross-cutting mapping table
 
@@ -106,6 +107,8 @@ The full tables live on each demo page; this one lists the concepts that appear 
 | Compute barrier loop | `ResourceBarrier` UAV -> UAV, and `UNORDERED_ACCESS` <-> `PIXEL_SHADER_RESOURCE` | `vkCmdPipelineBarrier` (`COMPUTE_SHADER` -> `COMPUTE_SHADER`, then -> `FRAGMENT_SHADER`) + `VkImageMemoryBarrier` |
 | Blend state (batch 3) | PSO `D3D12_RENDER_TARGET_BLEND_DESC` (`SrcBlend` / `DestBlend` / `BlendOp`) | `VkPipelineColorBlendAttachmentState` |
 | MSAA sample count (batch 3) | `DXGI_SAMPLE_DESC` in the PSO plus a multisampled resource | `VkSampleCountFlagBits` plus a multisampled `VkImage` |
+| Multiple render targets (MRT) | PSO `NumRenderTargets = 2` + `RTVFormats[0..1]`, `OMSetRenderTargets(2, rtvs, FALSE, &dsv)` | render pass with `colorAttachmentCount = 2` + two color attachments, `VkPipelineColorBlendStateCreateInfo::attachmentCount = 2` |
+| Depth sampled as a texture | `DXGI_FORMAT_R32_FLOAT` SRV over the `D32_FLOAT` depth resource | `VK_FORMAT_D32_SFLOAT` / `DEPTH`-aspect `VkImageView` bound as `SAMPLED_IMAGE` (depth arrives in `.r`) |
 
 ## Status board
 
@@ -126,13 +129,14 @@ Status meanings: **done** = both backends implemented, reviewed and green in the
 | `compute_buffer_readback` | [compute_buffer_readback.md](compute_buffer_readback.md) | `d3d12_compute_buffer_readback` | `vulkan_compute_buffer_readback` | done |
 | `shadow_map` | [shadow_map.md](shadow_map.md) | `d3d12_shadow_map` | `vulkan_shadow_map` | done (both backends implemented; `verify.ps1` auto-discovers the pair and passes: 24 targets / 10 pairs / 3 functional checks; `shadow_map` `BeyondTol 0.001%`, `MaxDelta 29` — 6 of 921,600 pixels, accepted known boundary, see [verification.md](verification.md)) |
 | `gpu_timing` (optional) | [gpu_timing.md](gpu_timing.md) | `d3d12_gpu_timing` | `vulkan_gpu_timing` | done (both backends implemented: one `[TIMING]` line per rendered frame with positive finite ms, exit 0, zero `[ERROR]`; the `verify.ps1` structural timing check runs both backends — `gpu_timing d3d12 120 0.099 PASS`, `gpu_timing vulkan 120 0.089 PASS` — and keeps it out of the pixel table) |
+| `deferred_mrt` | [deferred_mrt.md](deferred_mrt.md) | `d3d12_deferred_mrt` | `vulkan_deferred_mrt` | done (both backends implemented; `verify.ps1` auto-discovers the pair and passes: 26 targets / 11 pairs / 3 functional checks; `deferred_mrt` `BeyondTol 0.000%`, `MaxDelta 0` — frozen screenshot byte-identical across backends) |
 
 Only demos marked **done** have a page under `docs/`; `min_triangle` and `resource_binding`
 predate the one-page-per-demo convention and are covered by
-[graphics-pipeline-notes.md](graphics-pipeline-notes.md) instead. Current gate (as of
-master@f30b4e7, measured 2026-12-29):
-`VERIFY OK, 24 target(s) 24 PASS, 10 pair(s) 10 PASS, 3 functional check(s) 3 PASS`
-— 24 targets = 12 demo pairs × 2 backends, 10 pixel pairs = every demo except the
+[graphics-pipeline-notes.md](graphics-pipeline-notes.md) instead. Current gate (as of the
+`deferred_mrt` docs commit, measured 2026-12-29):
+`VERIFY OK, 26 target(s) 26 PASS, 11 pair(s) 11 PASS, 3 functional check(s) 3 PASS`
+— 26 targets = 13 demo pairs × 2 backends, 11 pixel pairs = every demo except the
 functional-only `resize_swapchain_rebuild` and the timing-only `gpu_timing`, 3 functional
 checks = resize (one check per demo, its four stages count as one) + the
 `compute_buffer_readback` negative control + the `gpu_timing` structural timing check
