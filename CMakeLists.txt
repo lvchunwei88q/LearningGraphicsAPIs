@@ -608,6 +608,46 @@ add_graphics_demo(gpu_timing
     VULKAN_SOURCES
         ${GPU_TIMING_VULKAN_SOURCES})
 
+# Deferred MRT: two passes, both compiling to one d3d12_deferred_mrt / vulkan_deferred_mrt target pair.
+#   Pass 1 (G-buffer, shaders/deferred_mrt_gbuffer.hlsl): the depth_test rotating cube writes two
+#   color attachments — SV_Target0 R8G8B8A8_UNORM albedo and SV_Target1 R16G16B16A16_FLOAT world
+#   normal encoded as n*0.5+0.5 — plus D32_FLOAT depth. The face normal is rebuilt per fragment
+#   from the interpolated cube-local position and rotated by the 128-byte b0 {mvp, world} block.
+#   Pass 2 (lighting, shaders/deferred_mrt_lighting.hlsl): a fullscreen SV_VertexID triangle samples
+#   albedo (t0), normal (t1) and depth (t2, R32_FLOAT SRV over the D32_FLOAT texture) with one
+#   POINT/CLAMP sampler and writes the back buffer: left half N.L lighting, right half linearized
+#   depth visualization. Explicit barriers: both colors RENDER_TARGET -> PIXEL_SHADER_RESOURCE and
+#   depth DEPTH_WRITE -> PIXEL_SHADER_RESOURCE before pass 2, and the reverse after it.
+# The Vulkan sources live in source/deferred_mrt/vulkan/*. Same placeholder pattern as the other
+# demos: until that directory has its main.cpp, a generated stub keeps vulkan_deferred_mrt linkable;
+# a re-configure (build.bat) swaps in the real sources once they exist.
+set(DEFERRED_MRT_VULKAN_SOURCES "")
+if (EXISTS ${SOURCE_DIR}/deferred_mrt/vulkan/main.cpp)
+    file(GLOB DEFERRED_MRT_VULKAN_SOURCES CONFIGURE_DEPENDS
+        ${SOURCE_DIR}/deferred_mrt/vulkan/*.cpp
+        ${SOURCE_DIR}/deferred_mrt/vulkan/*.h)
+else()
+    set(DEFERRED_MRT_VULKAN_PLACEHOLDER ${CMAKE_BINARY_DIR}/generated/deferred_mrt_vulkan_placeholder.cpp)
+    file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/generated)
+    # Generated into the build tree only; never committed and never copied to source/.
+    file(WRITE ${DEFERRED_MRT_VULKAN_PLACEHOLDER}
+        "// Generated placeholder from CMakeLists.txt: source/deferred_mrt/vulkan/main.cpp is not present yet.\n"
+        "// It only exists so the vulkan_deferred_mrt target links while the Vulkan demo is in progress.\n"
+        "int main() { return 0; }\n")
+    set(DEFERRED_MRT_VULKAN_SOURCES ${DEFERRED_MRT_VULKAN_PLACEHOLDER})
+endif()
+add_graphics_demo(deferred_mrt
+    SHADER_SET deferred_mrt_gbuffer
+    HLSL ${SHADER_DIR}/deferred_mrt_gbuffer.hlsl
+    EXTRA_SHADER_SET deferred_mrt_lighting
+    EXTRA_HLSL ${SHADER_DIR}/deferred_mrt_lighting.hlsl
+    D3D12_SOURCES
+        ${SOURCE_DIR}/deferred_mrt/d3d12/main.cpp
+        ${SOURCE_DIR}/deferred_mrt/d3d12/DeferredMrtResources.h
+        ${SOURCE_DIR}/deferred_mrt/d3d12/DeferredMrtDemo.h
+    VULKAN_SOURCES
+        ${DEFERRED_MRT_VULKAN_SOURCES})
+
 # Build all HLSL outputs first; every demo executable depends on this target.
 add_custom_target(shaders DEPENDS ${SHADER_OUTPUTS})
 foreach(_demo_target IN LISTS GRAPHICS_DEMO_TARGETS)
