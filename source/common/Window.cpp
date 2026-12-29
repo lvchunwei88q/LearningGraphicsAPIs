@@ -50,11 +50,19 @@ void Window::Create(int width, int height, const char* title, bool resizable) {
     // Only the resize_swapchain_rebuild demo opts into a resizable window; every other example
     // keeps the old fixed-size window (no swap chain recreation needed).
     glfwWindowHint(GLFW_RESIZABLE, resizable ? GLFW_TRUE : GLFW_FALSE);
+    // Background mode: verify / test runs must never steal focus from the window the user is
+    // working in. Create the window unfocused and show it without activating it (WM_SIZE is
+    // still delivered normally, so resize demos and --screenshot are unaffected).
+    glfwWindowHint(GLFW_FOCUS_ON_SHOW, GLFW_FALSE);
+    glfwWindowHint(GLFW_FOCUSED, GLFW_FALSE);
 
     m_window = glfwCreateWindow(width, height, title, nullptr, nullptr);
     if (!m_window) {
         throw std::runtime_error("glfwCreateWindow failed");
     }
+    // Win32: show without activating (SW_SHOWNOACTIVATE). Done before the resize subclass is
+    // installed so the initial show cannot look like a user resize request.
+    ShowWindow(glfwGetWin32Window(m_window), SW_SHOWNOACTIVATE);
     m_width = width;
     m_height = height;
     m_resizable = resizable;
