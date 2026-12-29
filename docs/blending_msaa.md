@@ -114,7 +114,7 @@ Verification (run on this machine, 2026-12-28, tag `vega2`):
 
 | Check | D3D12 | Vulkan |
 | --- | --- | --- |
-| Build (`build.bat clean vega2`) | PASS — `Build OK`, 18 executables listed, `d3d12_blending_msaa` linked from the real sources | PASS — `vulkan_blending_msaa` linked from `source/blending_msaa/vulkan/*.cpp` (the CMake placeholder is replaced once `main.cpp` exists); `scripts/verify.ps1 -BuildTag vega2` reported `Build exit code: 0 (16.9s)` |
+| Build (`build.bat clean <tag>`) | PASS — `Build OK`, 20 executables listed (as of master@9d23930, measured 2026-12-29), `d3d12_blending_msaa` linked from the real sources | PASS — `vulkan_blending_msaa` linked from `source/blending_msaa/vulkan/*.cpp` (the CMake placeholder is replaced once `main.cpp` exists); `scripts/verify.ps1` also runs a clean rebuild |
 | `--frames 120` exit code | 0 | 0 |
 | `[ERROR]` lines | 0 | 0 |
 | `[WARN]` / validation lines | 0 | 1 — whitelisted `vkCreateSwapchainKHR` `MUTABLE_FORMAT` false positive from `vk::Context` (see `docs/verification.md`); no validation warnings from the MSAA images, barriers or resolve |
@@ -123,11 +123,11 @@ Verification (run on this machine, 2026-12-28, tag `vega2`):
 | `--self-test` (`--frames 30 --freeze-time 0.723`) | PASS — `157839 pixels differ from the clear color` | PASS — `157839 pixels differ from the clear color` |
 | Screenshot SHA-256 (`--frames 30 --freeze-time 0.723`) | `BB09455D36B3C683998C51A4B9FE1F6B07778AF88EC1730C12FF282C17A0DB24` | `BB09455D36B3C683998C51A4B9FE1F6B07778AF88EC1730C12FF282C17A0DB24` (equal) |
 | Cross-backend pixel diff (`ΔRGB > 8` = beyond tolerance) | `0` pixels beyond tolerance (`0.000%`), `maxDelta 0`; at threshold 0 also `0` differing pixels of 921600 (`0.00%`) — **byte-identical, PASS** | same comparison |
-| Gate `pwsh scripts/verify.ps1 -BuildTag vega2` — targets | `d3d12_blending_msaa` `PASS` (3.0s, 0 errors, 0 bad warnings) | `vulkan_blending_msaa` `PASS` (2.9s, 0 errors, 0 bad warnings) |
-| Gate — target summary | `18 target(s): 17 PASS, 1 FAIL`: the only FAIL is `vulkan_resize_swapchain_rebuild` (the placeholder target added in `e855490`, the next Vulkan demo, not part of `blending_msaa`); all other 17 targets PASS | same gate run |
-| Gate — pixel pairs | `8 pair(s): 8 PASS, 0 FAIL`: `blending_msaa 0.000% maxDelta 0 PASS`, `compute_shader 0.000% 1`, `render_to_texture 0.000% 1`, and `depth_test`, `instancing`, `min_triangle`, `resource_binding`, `texture_sampling` all `0.000% maxDelta 0` | same gate run |
+| Gate `pwsh scripts/verify.ps1 -BuildTag <tag>` — targets | `d3d12_blending_msaa` `PASS` (3.9s, 0 errors, 0 bad warnings) | `vulkan_blending_msaa` `PASS` (4.0s, 0 errors, 0 bad warnings) — as of master@9d23930, measured 2026-12-29 |
+| Gate — target summary | `VERIFY OK, 20 target(s) 20 PASS, 9 pair(s) 9 PASS, 2 functional check(s) 2 PASS` (as of master@9d23930, measured 2026-12-29). Historical `vega2` snapshot (2026-12-28): `18 target(s): 17 PASS, 1 FAIL` — the only FAIL was the `vulkan_resize_swapchain_rebuild` placeholder added in `e855490`; all other 17 targets PASS | same gate run |
+| Gate — pixel pairs | **9 pair(s): 9 PASS, 0 FAIL** (as of master@9d23930, measured 2026-12-29): `blending_msaa 0.000% maxDelta 0 PASS`, `compute_buffer_readback 0.000% 0`, `compute_shader 0.000% 1`, `render_to_texture 0.000% 1`, and `depth_test`, `instancing`, `min_triangle`, `resource_binding`, `texture_sampling` all `0.000% maxDelta 0`; the earlier `vega2` run reported 8 pair(s): 8 PASS (historical, before the 9th pair existed) | same gate run |
 
-Result: PASS for `blending_msaa` on both backends — at `--freeze-time 0.723` the two frames are byte-identical (157839 non-clear pixels each, 0 pixels differing even at delta 0, identical SHA-256), 120-frame runs are clean (exit 0, 0 errors, 1 whitelisted swap-chain warning on Vulkan), and the gate reports both `blending_msaa` targets PASS and the `blending_msaa` pixel pair `0.000%` beyond tolerance with `maxDelta 0`. The gate's overall `VERIFY FAILED` line comes only from the `vulkan_resize_swapchain_rebuild` placeholder, which is outside this demo (see `docs/resize_swapchain_rebuild.md`).
+Result: PASS for `blending_msaa` on both backends — at `--freeze-time 0.723` the two frames are byte-identical (157839 non-clear pixels each, 0 pixels differing even at delta 0, identical SHA-256), 120-frame runs are clean (exit 0, 0 errors, 1 whitelisted swap-chain warning on Vulkan), and the gate reports both `blending_msaa` targets PASS and the `blending_msaa` pixel pair `0.000%` beyond tolerance with `maxDelta 0`. Current gate: `VERIFY OK, 20 target(s) 20 PASS, 9 pair(s) 9 PASS, 2 functional check(s) 2 PASS` (as of master@9d23930, measured 2026-12-29). Historical note: the earlier `vega2` run's overall `VERIFY FAILED` line came only from the `vulkan_resize_swapchain_rebuild` placeholder, which was outside this demo (see `docs/resize_swapchain_rebuild.md`).
 Tooling: `scripts/verify.ps1 -BuildTag <tag>` builds the tag's tree and runs every `--frames 120` target plus the `--frames 30 --freeze-time 0.723` cross-backend pixel comparison (baseline in `docs/verification.md`); the SHA-256 and delta-0 comparison above use the same screenshots (`t23_ft_d3d.ppm` / `t23_ft_vk.ppm`).
 
 ## Pitfalls
@@ -150,6 +150,6 @@ Tooling: `scripts/verify.ps1 -BuildTag <tag>` builds the tag's tree and runs eve
 
 - [x] The page has the seven sections: Overview / What you see / Pipeline & state (blend, depth, cull, order) / MSAA & resolve / Code map / Run & verify / Pitfalls.
 - [x] Target names, shader files, `common::VertexPCA` attributes and every function/constant named here appear verbatim in the source.
-- [x] The verification numbers (self-test counts, SHA-256, `maxDelta`, gate target/pair rows) come from the real `vega2` run, not estimates.
+- [x] The verification numbers (self-test counts, SHA-256, `maxDelta`, gate target/pair rows) come from the real `vega2` run and the 2026-12-29 `snap` gate refresh, not estimates.
 - [x] The two-API differences (intermediate resolved image + fullscreen present vs direct `ResolveSubresource`, barriers, swap-chain ownership) are explained with the reason for the choice.
 - [ ] `docs/learning-path.md` / `README.md` link to this page and no longer mark `blending_msaa` as pending. (Status board is updated by the manager / release of the batch.)
