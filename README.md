@@ -14,6 +14,8 @@ built from the same HLSL shader and driven by the same command line. The order m
 order in [docs/learning-path.md](docs/learning-path.md); that page also says which demos are still
 in progress.
 
+Current gate (as of master@9d23930, measured 2026-12-29): `VERIFY OK, 20 target(s) 20 PASS, 9 pair(s) 9 PASS, 2 functional check(s) 2 PASS` — 20 targets = 10 demo pairs × 2 backends, 9 pixel pairs, 2 functional checks (resize counted once per demo + the `compute_buffer_readback` negative control); full baseline in [docs/verification.md](docs/verification.md).
+
 | Directory | Docs page | Description |
 | --- | --- | --- |
 | `source/common/` | [graphics-pipeline-notes.md](docs/graphics-pipeline-notes.md) | Platform-independent shared code (GLFW window, logging, HRESULT assertions, shader loading, command-line parsing, `DemoRunner.h` main loop, `CommonMath.h`/`Vertex.h`, `--screenshot`/`--self-test`/`--freeze-time`) + shared constants |
@@ -96,7 +98,7 @@ out/release/bin/...                            # same names for Release
 out/<tag>/debug/bin/...                        # tagged build, see below
 ```
 
-`<demo>` is every demo in the Contents table — 20 executables today (10 pairs). A tagged build keeps
+`<demo>` is every demo in the Contents table — 20 executables today (10 pairs; as of master@9d23930, measured 2026-12-29). A tagged build keeps
 its own tree (`build.bat clean orion` -> `out/orion/debug`), so two people can build at the same time
 without deleting each other's binaries; `pwsh scripts/verify.ps1 -BuildTag orion` uses the same tree.
 The default `out/debug` is unchanged.
