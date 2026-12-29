@@ -293,7 +293,7 @@ Vulkan 侧实现位于 `source/resize_swapchain_rebuild/vulkan/ResizeSwapchainDe
 | 用于 self-test 的后台缓冲捕获 | `Context::CaptureBackBuffer`：屏障到 `COPY_SOURCE`，`CopyTextureRegion` 到回读缓冲，映射 | `VkContext` staging `VkBuffer` + present 之前在独立命令缓冲中 `vkCmdCopyImageToBuffer`；swap-chain `imageUsage` 已包含 `VK_IMAGE_USAGE_TRANSFER_SRC_BIT`；`CancelCaptureRequest()` 在捕获帧后解除；`DestroyCaptureResources()` 在 resize 时丢弃 staging 状态 |
 | 脚本化 `--resize-test` | 4 阶段 x 10 帧：`{1280x720, 960x540, 1600x900, 1280x720}`；第 10 帧一次性捕获；PPM `resize_<W>x<H>.ppm` | 相同四个尺寸、每阶段 10 帧、阶段间调用同一个 `Resize()` 方法、相同 `VerifyStage`/`WriteStagePpm`；`VerifyStage` 把捕获尺寸与期望尺寸和 `context.Extent()` 比较；日志 `[resize-test] finished: 4 sizes x 10 frames verified, result=PASS` |
 
-功能门禁（`scripts/verify.ps1`）在窗口 resize 过程中不做逐字节后端比较：它对每个可用目标运行 `--resize-test`，要求退出码 0、零 `[ERROR]` 行且每个目标至少三条 resize 记录。本次构建中 `d3d12_resize_swapchain_rebuild` 和 `vulkan_resize_swapchain_rebuild` 都通过该检查（见下方实测表）。
+功能门禁（`scripts/verify.ps1`）在窗口 resize 过程中不做逐字节后端比较：它对每个可用目标运行 `--resize-test`，要求退出码 0、零 `[ERROR]` 行、至少 4 条 `[resize-test] stage N/M` 记录（`-MinResizeStages 4`）且每个目标至少三条 resize 记录（`-MinResizeEvents 3`）。本次构建中 `d3d12_resize_swapchain_rebuild` 和 `vulkan_resize_swapchain_rebuild` 都通过该检查（见下方实测表）。
 
 ## 代码地图 + 运行与验证
 
@@ -366,6 +366,8 @@ Vulkan 侧实现位于 `source/resize_swapchain_rebuild/vulkan/ResizeSwapchainDe
 | 门禁（`pwsh scripts/verify.ps1 -BuildTag zhmgr`） | 目标行 PASS；功能检查 PASS：exit 0、零 `[ERROR]`、4 stage(s) / 25 resize record(s) |
 
 阶段像素数在运行间不是确定的，因为 `time` 是真实墙钟；门禁内相同脚本运行给出不同计数（相同尺寸、相同 PASS）。只有冻结时间运行（`--freeze-time 0.723`）可逐位复现，并且与 D3D12 完全一致。
+
+当前 master 门禁（截至 master@9d23930，2026-12-29 实测；`build.bat clean snap` + `pwsh scripts/verify.ps1 -BuildTag snap -SkipBuild`）：`VERIFY OK, 20 target(s) 20 PASS, 9 pair(s) 9 PASS, 2 functional check(s) 2 PASS`。计数口径：20 个目标 = 10 对 demo × 2 后端；9 个像素对 = 除本 demo（仅功能检查）外的所有 demo；2 个功能检查 = 本 demo 的 resize 四阶段（按 demo 计 1 个）+ `compute_buffer_readback` 负向对照（计 1 个），不按后端行计 4 个。详见 [verification.md](verification.md)。
 
 各阶段像素数不同是因为立方体随 `time` 持续旋转：960x540 阶段的像素数约为 1280x720 阶段的四分之一（总像素 518,400 对 921,600），两个 1280x720 阶段在不同动画相位捕获，所以非清屏像素数不同。冻结运行（`--freeze-time 0.723`）固定了相位，因此与 `depth_test` 冻结帧一致（170120 个非清屏像素）。
 
