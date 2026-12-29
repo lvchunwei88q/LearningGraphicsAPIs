@@ -85,7 +85,7 @@ The point of this demo is **instance data as a second vertex stream**: one mesh 
 
 | Check | D3D12 | Vulkan |
 | --- | --- | --- |
-| Build (`build.bat clean`) | PASS — built clean in the D3D12 batch (commit `a74514d`) and in the gate run below | PASS — `build.bat`: `Build OK`, 10 executables, `vulkan_instancing` linked from the real sources (`source/instancing/vulkan/*`, placeholder no longer compiled); clean rebuild also done by `scripts/verify.ps1` |
+| Build (`build.bat clean`) | PASS — built clean in the D3D12 batch (commit `a74514d`) and in the gate run below | PASS — `build.bat`: `Build OK`, 20 executables, `vulkan_instancing` linked from the real sources (`source/instancing/vulkan/*`, placeholder no longer compiled); clean rebuild also done by `scripts/verify.ps1` (as of master@9d23930, measured 2026-12-29) |
 | `--frames 120` exit code | 0 | 0 |
 | `[ERROR]` lines in stdout | 0 | 0 |
 | `[WARN]` / validation lines | 0 | 1 — whitelisted `vkCreateSwapchainKHR` MUTABLE_FORMAT false positive (see `docs/verification.md`) |
@@ -93,9 +93,9 @@ The point of this demo is **instance data as a second vertex stream**: one mesh 
 | `--screenshot` output | 1280x720 PPM P6, 2764816 bytes | 1280x720 PPM P6, 2764816 bytes |
 | `--self-test` (`--frames 30 --freeze-time 0.723 --screenshot … --self-test`) | PASS — 233363 pixels differ from the clear color | PASS — 233363 pixels differ from the clear color |
 | Screenshot comparison (`99.5%` of pixels with `ΔRGB ≤ 8`) | `d3d12_instancing --frames 30 --freeze-time 0.723 --screenshot d3d.ppm` | `vulkan_instancing --frames 30 --freeze-time 0.723 --screenshot vk.ppm` → **0 differing pixels (0.000%)**, byte-identical PPM files (same SHA-256 `4B9CCA51BBAE10F0EB2F355498CA37AE69BFCE4B26E79D5EAB4A3F58186AEE8F`, 2764816 bytes) — **PASS** |
-| Regression gate `pwsh scripts/verify.ps1` | **10 target(s): 10 PASS, 0 FAIL**; cross-backend pixel table **5 pair(s): 5 PASS, 0 FAIL** (all pairs `0.000%` beyond tolerance, `maxDelta 0`; `instancing` pair `0.000%` / `0`) — `VERIFY OK` | same gate run (`scripts/verify.ps1` builds and runs both backends) |
+| Regression gate `pwsh scripts/verify.ps1` | **20 target(s): 20 PASS, 0 FAIL**; cross-backend pixel table **9 pair(s): 9 PASS, 0 FAIL**; **2 functional check(s): 2 PASS, 0 FAIL** — `VERIFY OK, 20 target(s) 20 PASS, 9 pair(s) 9 PASS, 2 functional check(s) 2 PASS` (as of master@9d23930, measured 2026-12-29); `instancing` pair `0.000%` / `maxDelta 0` | same gate run (`scripts/verify.ps1` builds and runs both backends) |
 
-Result: PASS — at a frozen time both backends produce byte-identical frames (0 differing pixels, same non-clear pixel count 233363), and the whole gate is green (10/10 targets, 5/5 cross-backend pairs at 0.000% difference).
+Result: PASS — at a frozen time both backends produce byte-identical frames (0 differing pixels, same non-clear pixel count 233363), and the whole gate is green (20/20 targets, 9/9 cross-backend pairs, 2/2 functional checks at 0.000% beyond tolerance; as of master@9d23930, measured 2026-12-29).
 Tooling: `scripts/verify.ps1` runs the build + `--frames 120` table + the `--freeze-time 0.723` cross-backend pixel comparison for every d3d12/vulkan pair (baseline in [verification.md](verification.md)); the two screenshot rows above are the same commands the gate runs, plus a PPM diff (`ΔRGB > 8` threshold) and SHA-256.
 
 ---
