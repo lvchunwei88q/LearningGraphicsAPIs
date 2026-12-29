@@ -90,9 +90,9 @@ out/release/bin/...                            # Release 同名文件
 out/<tag>/debug/bin/...                        # 带 tag 的构建，见下文
 ```
 
-`<demo>` 是「目录」表中的每个 demo —— 当前共 20 个可执行文件（10 对）。带 tag 的构建保留独立构建树（`build.bat clean orion` -> `out/orion/debug`），因此两个人可以同时构建而不会删除对方的二进制文件；`pwsh scripts/verify.ps1 -BuildTag orion` 使用同一构建树。默认的 `out/debug` 保持不变。
+`<demo>` 是「目录」表中的每个 demo —— 当前共 20 个可执行文件（10 对；截至 master@9d23930，2026-12-29 实测）。带 tag 的构建保留独立构建树（`build.bat clean orion` -> `out/orion/debug`），因此两个人可以同时构建而不会删除对方的二进制文件；`pwsh scripts/verify.ps1 -BuildTag orion` 使用同一构建树。默认的 `out/debug` 保持不变。
 
-当前验证状态：10 个示例的 D3D12 与 Vulkan 双端均已实现；`pwsh scripts/verify.ps1` 在 zh 分支输出 `VERIFY OK, 20 target(s) 20 PASS, 9 pair(s) 9 PASS, 2 functional check(s) 2 PASS`。详见 [docs/verification.md](docs/verification.md)。
+当前验证状态：10 个示例的 D3D12 与 Vulkan 双端均已实现；当前门禁（截至 master@9d23930，2026-12-29 实测）输出 `VERIFY OK, 20 target(s) 20 PASS, 9 pair(s) 9 PASS, 2 functional check(s) 2 PASS`（20 个目标 = 10 对 demo × 2 后端；9 个像素对；2 个功能检查 = resize 四阶段按 demo 计 1 个 + `compute_buffer_readback` 负向对照计 1 个）。详见 [docs/verification.md](docs/verification.md)。
 
 ## 运行
 
