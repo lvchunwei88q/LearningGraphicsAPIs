@@ -105,7 +105,7 @@ The point of this demo is **the depth attachment**: every other piece (index buf
 
 Result: PASS — at a frozen time both backends produce byte-identical frames (0 differing pixels); before `--freeze-time` existed, the same-phase scratch comparison agreed to within 0.06% (silhouette-edge rounding only), and the D3D12 frame matches an independent CPU reference rasterizer to 0.034%.
 
-Current gate (as of master@9d23930, measured 2026-12-29): `VERIFY OK, 20 target(s) 20 PASS, 9 pair(s) 9 PASS, 2 functional check(s) 2 PASS` — 10 demo pairs × 2 backends = 20 targets, 9 pixel pairs, 2 functional checks; see [verification.md](verification.md).
+Historical snapshot (as of master@9d23930, measured 2026-12-29, before `shadow_map` and `gpu_timing` landed): 20 targets / 9 pairs / 2 functional checks. Current gate baseline: see [verification.md](verification.md) (kept in sync with README.md and docs/learning-path.md by `scripts/ci-check.ps1`).
 Tooling: `scripts/verify.ps1` runs the build + `--frames` table for all demos (baseline in [verification.md](verification.md)). The screenshot rows are two plain commands (`--frames 30 --freeze-time 0.723 --screenshot …` on each backend) + a PPM diff; the scratch rows were measured before `--freeze-time` landed with external tooling (PPM diff with ΔRGB > 8 threshold, phase probe by silhouette bounding box, CPU rasterizer in JS). A raw `--frames 30` pair **without** `--freeze-time` lands at different points of the rotation (~19.9% differing pixels from phase alone) — a smoke signal only, not regression evidence.
 
 ---

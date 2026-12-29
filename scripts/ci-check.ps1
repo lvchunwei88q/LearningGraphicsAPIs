@@ -32,7 +32,14 @@
                               N functional check(s) N PASS` and all quote the same
                              numbers. WARN only (numbers cross documents are allowed to
                              lag while a task is in flight).
-      8. branch.consistency (only with -Branch both) - master and zh track the same files
+      8. docs.gate.pages   - every other docs/*.md page (demo pages, audit notes) that
+                             quotes a canonical `VERIFY OK, ...` summary must quote the
+                             same numbers as docs/verification.md, the baseline source.
+                             Pages should point to verification.md for the current
+                             baseline and keep old readings as dated snapshots without
+                             the canonical wording; any disagreement is WARN (a stale
+                             historical snapshot is surfaced but does not fail the run).
+      9. branch.consistency (only with -Branch both) - master and zh track the same files
                              (any difference is listed) and every shared non-doc file is
                              identical after comments and string literals are stripped.
                              Markdown docs are allowed to differ (English vs Chinese).
@@ -621,7 +628,56 @@ function Test-DocsGate {
 }
 
 # ---------------------------------------------------------------------------------
-# 8. Branch consistency (master vs zh): same file set; shared non-doc files
+# 8. Gate wording on the other docs pages: any canonical VERIFY OK summary quoted
+#    outside the three files above (demo pages, audit notes, ...) must carry the
+#    same numbers as docs/verification.md (the baseline source). WARN level, like
+#    docs.gate: a stale snapshot left in a page is reported but never blocks a run.
+# ---------------------------------------------------------------------------------
+function Test-DocsGatePages {
+    param([string] $Scope, [string] $Ref)
+    $canonical = 'VERIFY OK,\s*(\d+)\s+target\(s\)\s+(\d+)\s+PASS,\s*(\d+)\s+pair\(s\)\s+(\d+)\s+PASS,\s*(\d+)\s+functional check\(s\)\s+(\d+)\s+PASS'
+    $gateFiles = @('README.md', 'docs/learning-path.md', 'docs/verification.md')
+
+    # The current baseline is whatever docs/verification.md quotes.
+    $baseline = $null
+    $verText = Get-RefFileText $Ref 'docs/verification.md'
+    if ($null -ne $verText) {
+        $verSummaries = @([regex]::Matches($verText, $canonical) | ForEach-Object { $_.Value } | Sort-Object -Unique)
+        if ($verSummaries.Count -eq 1) { $baseline = $verSummaries[0] }
+    }
+    if ($null -eq $baseline) {
+        Add-Result 'WARN' "docs.gate.pages[$Scope]" 'cannot determine the canonical baseline from docs/verification.md (missing, or not exactly one canonical VERIFY OK summary); page wording not checked'
+        return
+    }
+
+    $files = @(Get-TreeFiles $Ref | Where-Object { $_ -match '^docs/[^/]+\.md$' -and $gateFiles -notcontains $_ } | Sort-Object)
+    $pagesChecked = 0
+    $quotedOk = @()
+    $stale = @()
+    foreach ($file in $files) {
+        $text = Get-RefFileText $Ref $file
+        if ($null -eq $text) { continue }
+        $pagesChecked++
+        foreach ($m in @([regex]::Matches($text, $canonical))) {
+            $summary = $m.Value
+            if ($summary -ceq $baseline) { $quotedOk += "$file"; continue }
+            $lineNo = ([regex]::Matches($text.Substring(0, $m.Index), "`n")).Count + 1
+            $stale += "$file`:$lineNo quotes '$summary'"
+        }
+    }
+    if ($stale.Count -gt 0) {
+        Add-Result 'WARN' "docs.gate.pages[$Scope]" ("{0} page quote(s) disagree with the current baseline '{1}': {2}" -f $stale.Count, $baseline, ($stale -join '; '))
+        return
+    }
+    if ($quotedOk.Count -gt 0) {
+        Add-Result 'PASS' "docs.gate.pages[$Scope]" ("{0} docs page(s) checked; {1} other page(s) quote the same baseline '{2}'" -f $pagesChecked, $quotedOk.Count, $baseline)
+        return
+    }
+    Add-Result 'PASS' "docs.gate.pages[$Scope]" ("{0} docs page(s) checked; none quotes a canonical VERIFY OK summary (current baseline from docs/verification.md: '{1}')" -f $pagesChecked, $baseline)
+}
+
+# ---------------------------------------------------------------------------------
+# 9. Branch consistency (master vs zh): same file set; shared non-doc files
 #    identical after comments and string literals are stripped.
 # ---------------------------------------------------------------------------------
 
@@ -721,6 +777,7 @@ foreach ($name in $resolved.Keys) {
     Test-DocsLinks   -Scope $name -Ref $ref
     Test-DocsDemos   -Scope $name -Ref $ref
     Test-DocsGate    -Scope $name -Ref $ref
+    Test-DocsGatePages -Scope $name -Ref $ref
 }
 
 # Cross-branch consistency (only with -Branch both and both refs resolved).

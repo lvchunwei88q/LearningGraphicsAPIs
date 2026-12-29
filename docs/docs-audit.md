@@ -102,16 +102,19 @@ counts; see the notes at the bottom).
 
 T32 left acceptance numbers untouched. The current-gate counts quoted in the demo
 pages were later refreshed by T34 (2026-12-29) from a clean `snap` build + gate run
-on `master@9d23930`:
+on `master@9d23930`; that batch-3 snapshot read:
 
-`VERIFY OK, 20 target(s) 20 PASS, 9 pair(s) 9 PASS, 2 functional check(s) 2 PASS`
+20 targets / 9 pairs / 2 functional checks (master@9d23930, measured 2026-12-29)
 
-Counting rules: 20 targets = 10 demo pairs × 2 backends; 9 pairs = every demo except
-the functional-only `resize_swapchain_rebuild`; 2 functional checks = resize (four
-stages count as one check per demo) + the `compute_buffer_readback` negative control
-(not four backend rows). Every refreshed number carries its own
+Counting rules of that snapshot: 20 targets = 10 demo pairs × 2 backends; 9 pairs = every
+demo except the functional-only `resize_swapchain_rebuild`; 2 functional checks = resize
+(four stages count as one check per demo) + the `compute_buffer_readback` negative
+control (not four backend rows). Every refreshed number carries its own
 `(as of master@9d23930, measured 2026-12-29)` tag. Older readings
 (`10/12/14/18 target(s)`, `5/6/7/8 pair(s)`, and the 18-target run with one
 `vulkan_resize_swapchain_rebuild` placeholder failure) are kept only as explicitly
 labelled historical notes in the affected pages. The live baseline stays in
-`docs/verification.md`.
+`docs/verification.md`. Since T43/T49 the affected pages state these numbers only as dated
+historical snapshots and point to `verification.md` for the current baseline;
+`scripts/ci-check.ps1` (`docs.gate.pages`) warns if a page quotes a canonical
+`VERIFY OK` summary that disagrees with the current one.
