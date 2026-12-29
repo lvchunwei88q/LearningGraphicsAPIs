@@ -107,6 +107,8 @@ The point of this demo is **the sampled-image path**: texture bytes → transfer
 | Screenshot comparison (`99.5%` of pixels with `ΔRGB ≤ 8`) | `d3d12_texture_sampling --frames 30 --freeze-time 0.723 --screenshot d3d.ppm` | `vulkan_texture_sampling --frames 30 --freeze-time 0.723 --screenshot vk.ppm` → **0 differing pixels (0.000%)**, byte-identical PPM files (same SHA-256 `3106D391…F7EA4444`, 2764816 bytes) — **PASS** |
 
 Result: PASS — at a frozen time both backends produce byte-identical frames (0 differing pixels, same non-clear pixel count 167722): same geometry, same culling, same texture upload and sampling, with the UVs and texel rows copied verbatim (no flip).
+
+Current gate (as of master@9d23930, measured 2026-12-29): `VERIFY OK, 20 target(s) 20 PASS, 9 pair(s) 9 PASS, 2 functional check(s) 2 PASS` — 10 demo pairs × 2 backends = 20 targets, 9 pixel pairs, 2 functional checks; see [verification.md](verification.md).
 Tooling: `scripts/verify.ps1` runs the build + `--frames` table for all demos (baseline in [verification.md](verification.md)). The screenshot rows are two plain commands (`--frames 30 --freeze-time 0.723 --screenshot … --self-test` on each backend) + a PPM diff (`ΔRGB > 8` threshold); the comparison uses the same frozen timestamp on both sides, because `--frames 30` without `--freeze-time` lands the two processes at different rotation angles (phase-only differences, a smoke signal at best).
 
 ---
