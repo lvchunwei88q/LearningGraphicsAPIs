@@ -124,7 +124,7 @@ Status meanings: **done** = both backends implemented, reviewed and green in the
 | `blending_msaa` | [blending_msaa.md](blending_msaa.md) | `d3d12_blending_msaa` | `vulkan_blending_msaa` | done |
 | `resize_swapchain_rebuild` | [resize_swapchain_rebuild.md](resize_swapchain_rebuild.md) | `d3d12_resize_swapchain_rebuild` | `vulkan_resize_swapchain_rebuild` | done |
 | `compute_buffer_readback` | [compute_buffer_readback.md](compute_buffer_readback.md) | `d3d12_compute_buffer_readback` | `vulkan_compute_buffer_readback` | done |
-| `shadow_map` (optional) | page not written yet | `d3d12_shadow_map` | `vulkan_shadow_map` | planned |
+| `shadow_map` | [shadow_map.md](shadow_map.md) | `d3d12_shadow_map` | `vulkan_shadow_map` | done (both backends implemented and pixel-checked: 6/921600 pixels differ, 0.0007%; `scripts/verify.ps1` pair registration follows in ORION's gate update) |
 | `gpu_timing` (optional) | page not written yet | `d3d12_gpu_timing` | `vulkan_gpu_timing` | planned |
 
 Only demos marked **done** have a page under `docs/`; `min_triangle` and `resource_binding`
