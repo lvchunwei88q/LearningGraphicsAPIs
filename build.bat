@@ -4,7 +4,7 @@ rem  One-click build script (Ninja)
 rem
 rem    build.bat            build Debug   -> out\debug\bin\
 rem    build.bat release    build Release -> out\release\bin\
-rem    build.bat clean      wipe out\ then rebuild (Debug default)
+rem    build.bat clean      wipe out\debug then rebuild (Debug default; with a tag: out\<tag>\debug)
 rem    build.bat clean release
 rem
 rem  Debug configure also writes out\debug\compile_commands.json and
@@ -29,7 +29,7 @@ set "BUILD_TAG="
 
 rem Arguments, in any order:
 rem   release   build Release instead of Debug
-rem   clean     wipe the output folder first
+rem   clean     wipe this build's own output folder first: out\<config>, or out\<tag>\<config>
 rem   <tag>     any other word is a build tag: output goes to out\<tag>\<config> instead of
 rem             out\<config>. Use it when several people build the same checkout at the
 rem             same time - a shared out folder means one clean wipes the other's binaries.
