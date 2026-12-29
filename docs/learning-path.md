@@ -109,6 +109,8 @@ The full tables live on each demo page; this one lists the concepts that appear 
 | MSAA sample count (batch 3) | `DXGI_SAMPLE_DESC` in the PSO plus a multisampled resource | `VkSampleCountFlagBits` plus a multisampled `VkImage` |
 | Multiple render targets (MRT) | PSO `NumRenderTargets = 2` + `RTVFormats[0..1]`, `OMSetRenderTargets(2, rtvs, FALSE, &dsv)` | render pass with `colorAttachmentCount = 2` + two color attachments, `VkPipelineColorBlendStateCreateInfo::attachmentCount = 2` |
 | Depth sampled as a texture | `DXGI_FORMAT_R32_FLOAT` SRV over the `D32_FLOAT` depth resource | `VK_FORMAT_D32_SFLOAT` / `DEPTH`-aspect `VkImageView` bound as `SAMPLED_IMAGE` (depth arrives in `.r`) |
+| Cube map resource + view (batch 5) | `Texture2D` with `DepthOrArraySize = 6` + SRV `D3D12_SRV_DIMENSION_TEXTURECUBE` | `VkImage` with `VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT`, `arrayLayers = 6` + `VkImageView` `VK_IMAGE_VIEW_TYPE_CUBE`, `layerCount = 6` |
+| Cube map sampler (batch 5) | static sampler `s0` `D3D12_FILTER_MIN_MAG_MIP_LINEAR` + `CLAMP` on U/V/W | `VkSampler` `VK_FILTER_LINEAR` + `VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE` on U/V/W |
 
 ## Status board
 
@@ -130,6 +132,7 @@ Status meanings: **done** = both backends implemented, reviewed and green in the
 | `shadow_map` | [shadow_map.md](shadow_map.md) | `d3d12_shadow_map` | `vulkan_shadow_map` | done (both backends implemented; `verify.ps1` auto-discovers the pair and passes: 24 targets / 10 pairs / 3 functional checks; `shadow_map` `BeyondTol 0.001%`, `MaxDelta 29` — 6 of 921,600 pixels, accepted known boundary, see [verification.md](verification.md)) |
 | `gpu_timing` (optional) | [gpu_timing.md](gpu_timing.md) | `d3d12_gpu_timing` | `vulkan_gpu_timing` | done (both backends implemented: one `[TIMING]` line per rendered frame with positive finite ms, exit 0, zero `[ERROR]`; the `verify.ps1` structural timing check runs both backends — `gpu_timing d3d12 120 0.099 PASS`, `gpu_timing vulkan 120 0.089 PASS` — and keeps it out of the pixel table) |
 | `deferred_mrt` | [deferred_mrt.md](deferred_mrt.md) | `d3d12_deferred_mrt` | `vulkan_deferred_mrt` | done (both backends implemented; `verify.ps1` auto-discovers the pair and passes: 26 targets / 11 pairs / 3 functional checks; `deferred_mrt` `BeyondTol 0.000%`, `MaxDelta 0` — frozen screenshot byte-identical across backends) |
+| `cubemap_skybox` | [cubemap_skybox.md](cubemap_skybox.md) | `d3d12_cubemap_skybox` | `vulkan_cubemap_skybox` | done (both backends implemented: procedural 6-face cube map, sky pass depth OFF + reflective cube pass depth LESS; 120 frames exit 0, zero `[ERROR]`; pixel pair `0.000%` beyond tolerance, `maxDelta 1` — 4 pixels of ±1 LSB, see [cubemap_skybox.md](cubemap_skybox.md)) |
 
 Only demos marked **done** have a page under `docs/`; `min_triangle` and `resource_binding`
 predate the one-page-per-demo convention and are covered by
