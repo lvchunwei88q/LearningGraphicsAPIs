@@ -4,7 +4,8 @@ This page records a line-by-line audit of the Vulkan claims in the eight
 `docs/<demo>.md` pages against the current `master` source tree
 (`source/<demo>/vulkan/*.h|*.cpp`, `shaders/*.hlsl`, `source/common/vulkan/VkContext.*`).
 Only documentation under `docs/*.md` was changed; no source, CMake, script or
-verification number was touched.
+verification number was touched in T32 (T34 later refreshed the stale current-gate
+counts; see the notes at the bottom).
 
 ## Method
 
@@ -22,8 +23,9 @@ verification number was touched.
 3. Each row below is either **OK** (document text matches the code as written) or
    **FIXED** (page text contradicted the code and was corrected in the same commit).
    Verification numbers/measurements are recorded as historical facts and were
-   deliberately left unchanged per the task rule (discrepancies with the current
-   gate total are noted at the bottom instead of being edited into the pages).
+   deliberately left unchanged in T32 per the task rule (discrepancies with the
+   current gate total are noted at the bottom; T34 later refreshed the
+   current-gate counts and labelled the historical snapshots).
 
 ## Audit table
 
@@ -80,7 +82,7 @@ verification number was touched.
 | blending_msaa #7 | Pitfall "MSAA targets are not rebuilt on resize — `vk::Context` has no swap-chain rebuild path today (fixed-size window, `BeginFrame` returns `frame.cmd == VK_NULL_HANDLE` on out-of-date ...)" | same drift as #5; updated to state demo non-resizable + VkContext rebuilds context-owned resources only | FIXED |
 | blending_msaa #8 | Pitfalls 列表未把"半透明必须在不透明之后且按固定远→近顺序"列为独立坑 | `RenderFrame` 先画 opaque cube（depth write ON、cull BACK）再画 5 个 transparent quads（depth write OFF、cull NONE、blend SRC_ALPHA/ONE_MINUS_SRC_ALPHA），`kQuads` 深度 5.2/3.0/2.6/2.2/1.8 固定 far→near；blend 不可交换，顺序错误会改色但不报错。已补入 Pitfalls | FIXED |
 | blending_msaa #9 | render pass deps / barriers 4 条闭环 / `vkCmdResolveImage` region（color aspect, mip0 layer0 layerCount1, full extent）/ present pass context render pass + `vkCmdDraw(3,1,0,0)` | `BlendingMsaaDemo.h` `RenderFrame` 与 `BlendingMsaaResources.h` barriers/resolve/present 完全对应 | OK |
-| blending_msaa #10 | 两 MSAA pipeline（opaque blend off depth write on cull BACK；transparent SRC_ALPHA/ONE_MINUS_SRC_ALPHA + ADD color&alpha depth write off cull NONE；均 4x；VRAM 28B `VertexPCAAttributes` loc0 pos loc1 color4；push 64B VERTEX；layout 0 sets）；present pipeline samples 1 在 context pass；状态表 draw 数 `vkCmdDrawIndexed(36)` / `vkCmdDraw(30)`；swapchain format B8G8R8A8_UNORM；verification 数字（self-test 157839、SHA、maxDelta 0、旧门禁 18/17 PASS/1 FAIL、8 pair 8 PASS） | `CreatePipelines` / `CreateSamplerAndDescriptor`: states match; `kCubeIndexCount = 36`, `kQuadVertexCount = 30`, `kSampleCount = 4`; `VkContext.cpp` prefers `VK_FORMAT_B8G8R8A8_UNORM`; verification numbers left untouched as historical measurement | OK |
+| blending_msaa #10 | 两 MSAA pipeline（opaque blend off depth write on cull BACK；transparent SRC_ALPHA/ONE_MINUS_SRC_ALPHA + ADD color&alpha depth write off cull NONE；均 4x；VRAM 28B `VertexPCAAttributes` loc0 pos loc1 color4；push 64B VERTEX；layout 0 sets）；present pipeline samples 1 在 context pass；状态表 draw 数 `vkCmdDrawIndexed(36)` / `vkCmdDraw(30)`；swapchain format B8G8R8A8_UNORM；verification 数字（self-test 157839、SHA、maxDelta 0、旧门禁 18/17 PASS/1 FAIL、8 pair 8 PASS） | `CreatePipelines` / `CreateSamplerAndDescriptor`: states match; `kCubeIndexCount = 36`, `kQuadVertexCount = 30`, `kSampleCount = 4`; `VkContext.cpp` prefers `VK_FORMAT_B8G8R8A8_UNORM`; verification numbers left untouched in T32 as historical measurement (T34 refreshed the current-gate counts to 20/9/2) | OK |
 
 ## Result summary
 
@@ -96,13 +98,20 @@ verification number was touched.
   7. Pitfalls 新增"半透明必须在不透明之后 + 固定远→近（kQuads 5.2/3.0/2.6/2.2/1.8）"真实坑条目。
 - Pitfalls / Things that bite coverage verified for the required real pitfalls on every page (8/8): texture_sampling (UV 不翻 + top-first 行上传), instancing (xorshift32 seed 逐位一致), render_to_texture (POINT+CLAMP 全屏三角形 + 两套布局语义), compute_shader (storage image 仅 GENERAL + 两套 DSL/set), compute_buffer_readback (DEFAULT 不能 Map + fence 之后 Map + tolerance 0 依赖 2 的幂分数), blending_msaa (MSAA color 带 TRANSFER_SRC + resolve 中间单采样再 present + 半透明顺序，本次已补齐顺序坑), resize_swapchain_rebuild (Win32 maxImageExtent==currentExtent==客户区 + SetWindowPos + oldSwapchain 握手 + render pass/pipeline 不重建), depth_test (frontFace/CCW 与负高度视口 + depth attachment/framebuffer 顺序)。
 
-## Notes on verification numbers (not edited)
+## Notes on verification numbers (T32 → T34)
 
-Per task rule, no acceptance numbers were changed. The gate counts quoted in
-older pages (`10 / 12 / 14 / 18 target(s)`, `5 / 6 / 7 / 8 pair(s)`, and
-`blending_msaa.md`'s historical "18 target(s): 17 PASS, 1 FAIL — only
-`vulkan_resize_swapchain_rebuild` placeholder; 8 pair(s): 8 PASS") are snapshots
-from those earlier runs and are kept verbatim. The current gate on `master`
-reports 20 targets / 9 pairs / 2 functional checks, all PASS (see
-`docs/verification.md`, maintained by ORION). Flagged to the manager in the T32
-report rather than silently rewritten here.
+T32 left acceptance numbers untouched. The current-gate counts quoted in the demo
+pages were later refreshed by T34 (2026-12-29) from a clean `snap` build + gate run
+on `master@9d23930`:
+
+`VERIFY OK, 20 target(s) 20 PASS, 9 pair(s) 9 PASS, 2 functional check(s) 2 PASS`
+
+Counting rules: 20 targets = 10 demo pairs × 2 backends; 9 pairs = every demo except
+the functional-only `resize_swapchain_rebuild`; 2 functional checks = resize (four
+stages count as one check per demo) + the `compute_buffer_readback` negative control
+(not four backend rows). Every refreshed number carries its own
+`(as of master@9d23930, measured 2026-12-29)` tag. Older readings
+(`10/12/14/18 target(s)`, `5/6/7/8 pair(s)`, and the 18-target run with one
+`vulkan_resize_swapchain_rebuild` placeholder failure) are kept only as explicitly
+labelled historical notes in the affected pages. The live baseline stays in
+`docs/verification.md`.
