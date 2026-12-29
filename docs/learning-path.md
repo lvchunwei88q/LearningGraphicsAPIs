@@ -67,7 +67,7 @@ only relies on concepts introduced earlier (especially the shared scaffolding: `
 | Demo | Concept | D3D12 ↔ Vulkan highlights |
 | --- | --- | --- |
 | `shadow_map` | Depth-only pass rendered from the light, then sampled as a texture in the main pass — ties depth, render-to-texture and sampling together. | shadow map as depth target + `SRV` ↔ depth image sampled in a shader (`VK_IMAGE_ASPECT_DEPTH_BIT`), shadow pass PSO with no color attachment ↔ render pass with a depth-only subpass, comparison sampler (`SamplerComparisonState` ↔ `VK_COMPARE_OP_LESS_OR_EQUAL`) |
-| `gpu_timing` | Measure GPU time of a pass with timestamps. | `EndQuery`/`ResolveQueryData` on a timestamp query heap ↔ `vkCmdWriteTimestamp` + `vkGetQueryPoolResults` / `vkCmdCopyQueryPoolResults` |
+| `gpu_timing` | Measure GPU time of a pass with timestamps. | `EndQuery`/`ResolveQueryData` on a timestamp query heap ↔ `vkCmdResetQueryPool` + `vkCmdWriteTimestamp` + `vkGetQueryPoolResults` / `vkCmdCopyQueryPoolResults`; tick → ms via `GetTimestampFrequency` ↔ `timestampPeriod` |
 
 ## Cross-cutting mapping table
 
@@ -125,7 +125,7 @@ Status meanings: **done** = both backends implemented, reviewed and green in the
 | `resize_swapchain_rebuild` | [resize_swapchain_rebuild.md](resize_swapchain_rebuild.md) | `d3d12_resize_swapchain_rebuild` | `vulkan_resize_swapchain_rebuild` | done |
 | `compute_buffer_readback` | [compute_buffer_readback.md](compute_buffer_readback.md) | `d3d12_compute_buffer_readback` | `vulkan_compute_buffer_readback` | done |
 | `shadow_map` | [shadow_map.md](shadow_map.md) | `d3d12_shadow_map` | `vulkan_shadow_map` | done (both backends implemented; `verify.ps1` auto-discovers the pair and passes: 22 targets / 10 pairs / 2 functional; shadow_map `BeyondTol 0.001%`, `MaxDelta 29`; dated baseline lines below refresh in a separate docs task) |
-| `gpu_timing` (optional) | page not written yet | `d3d12_gpu_timing` | `vulkan_gpu_timing` | planned |
+| `gpu_timing` (optional) | [gpu_timing.md](gpu_timing.md) | `d3d12_gpu_timing` | `vulkan_gpu_timing` | done (both backends implemented: one `[TIMING]` line per rendered frame with positive finite ms, exit 0, zero `[ERROR]`; frozen screenshot byte-identical; the `verify.ps1` structural row for `gpu_timing` and the dated gate baseline refresh land in the separate docs/verification task) |
 
 Only demos marked **done** have a page under `docs/`; `min_triangle` and `resource_binding`
 predate the one-page-per-demo convention and are covered by
