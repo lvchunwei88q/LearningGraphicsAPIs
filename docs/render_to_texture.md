@@ -89,7 +89,7 @@ Targets: `d3d12_render_to_texture`, `vulkan_render_to_texture` — HLSL: `shader
 
 | Check | D3D12 | Vulkan |
 | --- | --- | --- |
-| Build (`build.bat clean`) | PASS — clean build by the gate; 12 executables listed by `Build OK` | PASS — `build.bat`: `Build OK`, 12 executables, `vulkan_render_to_texture` linked from the real sources (`source/render_to_texture/vulkan/*.cpp`, placeholder no longer compiled); clean rebuild also done by `scripts/verify.ps1` |
+| Build (`build.bat clean`) | PASS — clean build by the gate; 20 executables listed by `Build OK` | PASS — `build.bat`: `Build OK`, 20 executables, `vulkan_render_to_texture` linked from the real sources (`source/render_to_texture/vulkan/*.cpp`, placeholder no longer compiled); clean rebuild also done by `scripts/verify.ps1` (as of master@9d23930, measured 2026-12-29) |
 | `--frames 120` exit code | 0 | 0 |
 | `[ERROR]` lines in stdout | 0 | 0 |
 | `[WARN]` / validation lines | 0 | 1 — whitelisted `vkCreateSwapchainKHR` MUTABLE_FORMAT false positive (see `docs/verification.md`) |
@@ -97,9 +97,9 @@ Targets: `d3d12_render_to_texture`, `vulkan_render_to_texture` — HLSL: `shader
 | `--screenshot` output | 1280x720 PPM P6, 2764816 bytes | 1280x720 PPM P6, 2764816 bytes |
 | `--self-test` (`--frames 30 --freeze-time 0.723 --screenshot … --self-test`) | PASS — 170120 pixels differ from the clear color | PASS — 170120 pixels differ from the clear color |
 | Screenshot comparison (`99.5%` of pixels with `ΔRGB ≤ 8`) | `d3d12_render_to_texture --frames 30 --freeze-time 0.723 --screenshot d3d.ppm` → SHA-256 `C31999FE429EDB8E3142A51701F1108669F814718E1DC2C7360A6D57AAEB7EA5` | `vulkan_render_to_texture --frames 30 --freeze-time 0.723 --screenshot vk.ppm` → **0 differing pixels (0.000%)** beyond tolerance 8, `max channel delta 1` (2 pixels differ by 1 LSB; 921,598 of 921,600 pixels identical), SHA-256 `3B2D4711472790A5CB1A937B14B0090ADA3D1EA664472787288CAD2223F47609` — **PASS** |
-| Regression gate `pwsh scripts/verify.ps1` | **12 target(s): 12 PASS, 0 FAIL**; cross-backend pixel table **6 pair(s): 6 PASS, 0 FAIL** (all pairs `0.000%` beyond tolerance; `render_to_texture` pair `0.000%` / `maxDelta 1`, other pairs `maxDelta 0`) — `VERIFY OK` | same gate run (`scripts/verify.ps1` builds and runs both backends) |
+| Regression gate `pwsh scripts/verify.ps1` | **20 target(s): 20 PASS, 0 FAIL**; cross-backend pixel table **9 pair(s): 9 PASS, 0 FAIL**; **2 functional check(s): 2 PASS, 0 FAIL** — `VERIFY OK, 20 target(s) 20 PASS, 9 pair(s) 9 PASS, 2 functional check(s) 2 PASS` (as of master@9d23930, measured 2026-12-29); all pairs `0.000%` beyond tolerance, `render_to_texture` and `compute_shader` pairs `maxDelta 1`, other 7 pairs `maxDelta 0` | same gate run (`scripts/verify.ps1` builds and runs both backends) |
 
-Result: PASS — at a frozen time both backends produce the same frame (170120 non-clear pixels each, 0 pixels beyond tolerance 8, max channel delta 1 from 2 pixels of ±1 LSB shader rounding), and the whole gate is green (12/12 targets, 6/6 cross-backend pairs at 0.000% beyond tolerance).
+Result: PASS — at a frozen time both backends produce the same frame (170120 non-clear pixels each, 0 pixels beyond tolerance 8, max channel delta 1 from 2 pixels of ±1 LSB shader rounding), and the whole gate is green (20/20 targets, 9/9 cross-backend pairs, 2/2 functional checks at 0.000% beyond tolerance; as of master@9d23930, measured 2026-12-29).
 Tooling: `scripts/verify.ps1` runs the build + `--frames 120` table + the `--freeze-time 0.723` cross-backend pixel comparison for every d3d12/vulkan pair (baseline in [verification.md](verification.md)); the two screenshot rows above are the same commands the gate runs, plus a PPM diff (`ΔRGB > 8` threshold), exact-delta check and SHA-256.
 
 ---
