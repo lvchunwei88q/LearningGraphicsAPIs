@@ -109,6 +109,8 @@
 | 截图比较（99.5% 像素 `ΔRGB ≤ 8`） | `d3d.ppm`：SHA-256 `3106D391E9BC4B7A4A3AE1D1AC000DF64E7B601762ED7867B9A71F13F7EA4444` | **0 个不同像素（0.000%）**，与 D3D12 的 PPM 逐字节一致（`vk.ppm`，SHA-256 同为 `3106D391…F7EA4444`，2,764,816 字节）—— **PASS** |
 
 结果：PASS —— 冻结时刻两个后端生成逐字节一致的帧（0 个不同像素，非清屏像素数同为 167722）：相同几何、相同剔除、相同纹理上传与采样，UV 和纹素行都原样复制（无翻转）。
+
+当前门禁（截至 master@9d23930，2026-12-29 实测）：`VERIFY OK, 20 target(s) 20 PASS, 9 pair(s) 9 PASS, 2 functional check(s) 2 PASS` —— 20 个目标 = 10 对 demo × 2 后端，9 个像素对，2 个功能检查；详见 [verification.md](verification.md)。
 工具：`scripts/verify.ps1` 负责全部 demo 的构建与 `--frames` 门禁（基线见 [verification.md](verification.md)）。截图比较用两条 `--frames 30 --freeze-time 0.723 --screenshot … --self-test` 命令加 PPM 比较（阈值 `ΔRGB > 8`）；没有 `--freeze-time` 时两个进程会落在不同旋转角度，只能作为烟雾信号。
 
 ---
