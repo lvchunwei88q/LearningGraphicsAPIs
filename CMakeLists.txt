@@ -648,6 +648,54 @@ add_graphics_demo(deferred_mrt
     VULKAN_SOURCES
         ${DEFERRED_MRT_VULKAN_SOURCES})
 
+# Resource states: one offscreen R8G8B8A8_UNORM texture walks an explicit state cycle every
+# frame with ResourceBarrier + fixed [STATE] logs (D3D12 + Vulkan target pair).
+#   Pass 1 (shaders/resource_states_scene.hlsl): depth_test rotating cube -> offscreen texture
+#   (RENDER_TARGET) + D32_FLOAT depth (DEPTH_WRITE).
+#   Pass 2 (shaders/resource_states_display.hlsl): fullscreen SV_VertexID triangle samples offscreen
+#   as t0 SRV (POINT/CLAMP) and writes inverted colors to the back buffer.
+#   Copy: RENDER_TARGET -> PIXEL_SHADER_RESOURCE -> COPY_SOURCE, CopyTextureRegion offscreen ->
+#   copyTarget (copyTarget stays COPY_DEST all run).
+#   Compute (shaders/resource_states_compute.hlsl, 8x8 CSMain): COPY_SOURCE -> UNORDERED_ACCESS,
+#   u0 UAV tints offscreen in place: rgb = rgb * 0.8 + (0.10, 0.04, 0), UAV barrier, then
+#   UNORDERED_ACCESS -> PIXEL_SHADER_RESOURCE and a final display pass, then
+#   PIXEL_SHADER_RESOURCE -> RENDER_TARGET to close the cycle.
+#   Log: 5 lines per frame "[STATE] offscreen: <from> -> <to>" (RENDER_TARGET ->
+#   PIXEL_SHADER_RESOURCE -> COPY_SOURCE -> UNORDERED_ACCESS -> PIXEL_SHADER_RESOURCE ->
+#   RENDER_TARGET), 150 lines over --frames 30.
+# The Vulkan sources live in source/resource_states/vulkan/*. Same placeholder pattern as the
+# other demos: until that directory has its main.cpp, a generated stub keeps
+# vulkan_resource_states linkable; a re-configure (build.bat) swaps in the real sources once
+# they exist.
+set(RESOURCE_STATES_VULKAN_SOURCES "")
+if (EXISTS ${SOURCE_DIR}/resource_states/vulkan/main.cpp)
+    file(GLOB RESOURCE_STATES_VULKAN_SOURCES CONFIGURE_DEPENDS
+        ${SOURCE_DIR}/resource_states/vulkan/*.cpp
+        ${SOURCE_DIR}/resource_states/vulkan/*.h)
+else()
+    set(RESOURCE_STATES_VULKAN_PLACEHOLDER ${CMAKE_BINARY_DIR}/generated/resource_states_vulkan_placeholder.cpp)
+    file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/generated)
+    # Generated into the build tree only; never committed and never copied to source/.
+    file(WRITE ${RESOURCE_STATES_VULKAN_PLACEHOLDER}
+        "// Generated placeholder from CMakeLists.txt: source/resource_states/vulkan/main.cpp is not present yet.\n"
+        "// It only exists so the vulkan_resource_states target links while the Vulkan demo is in progress.\n"
+        "int main() { return 0; }\n")
+    set(RESOURCE_STATES_VULKAN_SOURCES ${RESOURCE_STATES_VULKAN_PLACEHOLDER})
+endif()
+add_graphics_demo(resource_states
+    SHADER_SET resource_states_scene
+    HLSL ${SHADER_DIR}/resource_states_scene.hlsl
+    EXTRA_SHADER_SET resource_states_display
+    EXTRA_HLSL ${SHADER_DIR}/resource_states_display.hlsl
+    COMPUTE_SHADER_SET resource_states_compute
+    COMPUTE_HLSL ${SHADER_DIR}/resource_states_compute.hlsl
+    D3D12_SOURCES
+        ${SOURCE_DIR}/resource_states/d3d12/main.cpp
+        ${SOURCE_DIR}/resource_states/d3d12/ResourceStatesResources.h
+        ${SOURCE_DIR}/resource_states/d3d12/ResourceStatesDemo.h
+    VULKAN_SOURCES
+        ${RESOURCE_STATES_VULKAN_SOURCES})
+
 # Build all HLSL outputs first; every demo executable depends on this target.
 add_custom_target(shaders DEPENDS ${SHADER_OUTPUTS})
 foreach(_demo_target IN LISTS GRAPHICS_DEMO_TARGETS)
