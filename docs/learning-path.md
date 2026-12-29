@@ -69,6 +69,7 @@ only relies on concepts introduced earlier (especially the shared scaffolding: `
 | `shadow_map` | Depth-only pass rendered from the light, then sampled as a texture in the main pass — ties depth, render-to-texture and sampling together. | shadow map as depth target + `SRV` ↔ depth image sampled in a shader (`VK_IMAGE_ASPECT_DEPTH_BIT`), shadow pass PSO with no color attachment ↔ render pass with a depth-only subpass, comparison sampler (`SamplerComparisonState` ↔ `VK_COMPARE_OP_LESS_OR_EQUAL`) |
 | `gpu_timing` | Measure GPU time of a pass with timestamps. | `EndQuery`/`ResolveQueryData` on a timestamp query heap ↔ `vkCmdResetQueryPool` + `vkCmdWriteTimestamp` + `vkGetQueryPoolResults` / `vkCmdCopyQueryPoolResults`; tick → ms via `GetTimestampFrequency` ↔ `timestampPeriod` |
 | `deferred_mrt` | G-buffer pass writes two color targets (albedo + world normal) plus a D32 depth buffer in one draw, then a fullscreen lighting pass samples all three (left half lit, right half depth visualization). | two RTVs + `NumRenderTargets = 2` ↔ render pass with `colorAttachmentCount = 2`; `RENDER_TARGET`/`DEPTH_WRITE` → `PIXEL_SHADER_RESOURCE` ↔ explicit `VkImageMemoryBarrier` `COLOR_ATTACHMENT_OPTIMAL`/`DEPTH_STENCIL_ATTACHMENT_OPTIMAL` → `SHADER_READ_ONLY_OPTIMAL`; `DXGI_FORMAT_R32_FLOAT` SRV over `D32_FLOAT` ↔ `VK_FORMAT_D32_SFLOAT` depth-view `SAMPLED_IMAGE` |
+| `resource_states` | One offscreen texture walks the full state cycle in a single frame: rendered into, sampled, copied, UAV-tinted by compute, sampled again, returned to its start state — with five `[STATE] offscreen: <from> -> <to>` lines per frame on both backends. | `ResourceBarrier` `RENDER_TARGET → PIXEL_SHADER_RESOURCE → COPY_SOURCE → UNORDERED_ACCESS → PIXEL_SHADER_RESOURCE → RENDER_TARGET` ↔ explicit `VkImageMemoryBarrier` `COLOR_ATTACHMENT_OPTIMAL → SHADER_READ_ONLY_OPTIMAL → TRANSFER_SRC_OPTIMAL → GENERAL → SHADER_READ_ONLY_OPTIMAL → COLOR_ATTACHMENT_OPTIMAL`; three views of one `VkImage` (attachment / sampled / storage) ↔ RTV + SRV + UAV descriptors; `CopyTextureRegion` ↔ `vkCmdCopyImage`; UAV barrier ↔ compute→fragment `VkMemoryBarrier` |
 
 ## Cross-cutting mapping table
 
@@ -111,6 +112,7 @@ The full tables live on each demo page; this one lists the concepts that appear 
 | Depth sampled as a texture | `DXGI_FORMAT_R32_FLOAT` SRV over the `D32_FLOAT` depth resource | `VK_FORMAT_D32_SFLOAT` / `DEPTH`-aspect `VkImageView` bound as `SAMPLED_IMAGE` (depth arrives in `.r`) |
 | Cube map resource + view (batch 5) | `Texture2D` with `DepthOrArraySize = 6` + SRV `D3D12_SRV_DIMENSION_TEXTURECUBE` | `VkImage` with `VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT`, `arrayLayers = 6` + `VkImageView` `VK_IMAGE_VIEW_TYPE_CUBE`, `layerCount = 6` |
 | Cube map sampler (batch 5) | static sampler `s0` `D3D12_FILTER_MIN_MAG_MIP_LINEAR` + `CLAMP` on U/V/W | `VkSampler` `VK_FILTER_LINEAR` + `VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE` on U/V/W |
+| Resource state / layout cycle (batch 5) | `ResourceBarrier` `RENDER_TARGET → PIXEL_SHADER_RESOURCE → COPY_SOURCE → UNORDERED_ACCESS → PIXEL_SHADER_RESOURCE → RENDER_TARGET` on one texture | explicit `VkImageMemoryBarrier` `COLOR_ATTACHMENT_OPTIMAL → SHADER_READ_ONLY_OPTIMAL → TRANSFER_SRC_OPTIMAL → GENERAL → SHADER_READ_ONLY_OPTIMAL → COLOR_ATTACHMENT_OPTIMAL` on one `VkImage` (three views: attachment / sampled / storage) |
 
 ## Status board
 
@@ -133,13 +135,14 @@ Status meanings: **done** = both backends implemented, reviewed and green in the
 | `gpu_timing` (optional) | [gpu_timing.md](gpu_timing.md) | `d3d12_gpu_timing` | `vulkan_gpu_timing` | done (both backends implemented: one `[TIMING]` line per rendered frame with positive finite ms, exit 0, zero `[ERROR]`; the `verify.ps1` structural timing check runs both backends — `gpu_timing d3d12 120 0.099 PASS`, `gpu_timing vulkan 120 0.089 PASS` — and keeps it out of the pixel table) |
 | `deferred_mrt` | [deferred_mrt.md](deferred_mrt.md) | `d3d12_deferred_mrt` | `vulkan_deferred_mrt` | done (both backends implemented; `verify.ps1` auto-discovers the pair and passes: 26 targets / 11 pairs / 3 functional checks; `deferred_mrt` `BeyondTol 0.000%`, `MaxDelta 0` — frozen screenshot byte-identical across backends) |
 | `cubemap_skybox` | [cubemap_skybox.md](cubemap_skybox.md) | `d3d12_cubemap_skybox` | `vulkan_cubemap_skybox` | done (both backends implemented: procedural 6-face cube map, sky pass depth OFF + reflective cube pass depth LESS; 120 frames exit 0, zero `[ERROR]`; pixel pair `0.000%` beyond tolerance, `maxDelta 1` — 4 pixels of ±1 LSB, see [cubemap_skybox.md](cubemap_skybox.md)) |
+| `resource_states` | [resource_states.md](resource_states.md) | `d3d12_resource_states` | `vulkan_resource_states` | done (both backends implemented: one offscreen texture cycles render target → sampled → copy source → UAV → sampled → render target with five `[STATE]` lines per frame on each backend — 600 for `--frames 120`; 120 frames exit 0, zero `[ERROR]`; `verify.ps1` auto-discovers the pair and passes: 30 targets / 13 pairs / 3 functional checks; `resource_states` `BeyondTol 0.000%`, `MaxDelta 0` — frozen screenshot byte-identical across backends, SHA-256 `FC78FF17…97BF79`) |
 
 Only demos marked **done** have a page under `docs/`; `min_triangle` and `resource_binding`
 predate the one-page-per-demo convention and are covered by
 [graphics-pipeline-notes.md](graphics-pipeline-notes.md) instead. Current gate (as of the
-`deferred_mrt` docs commit, measured 2026-12-29):
-`VERIFY OK, 26 target(s) 26 PASS, 11 pair(s) 11 PASS, 3 functional check(s) 3 PASS`
-— 26 targets = 13 demo pairs × 2 backends, 11 pixel pairs = every demo except the
+`resource_states` docs commit, measured 2026-12-29):
+`VERIFY OK, 30 target(s) 30 PASS, 13 pair(s) 13 PASS, 3 functional check(s) 3 PASS`
+— 30 targets = 15 demo pairs × 2 backends, 13 pixel pairs = every demo except the
 functional-only `resize_swapchain_rebuild` and the timing-only `gpu_timing`, 3 functional
 checks = resize (one check per demo, its four stages count as one) + the
 `compute_buffer_readback` negative control + the `gpu_timing` structural timing check

@@ -23,7 +23,11 @@ struct ComputeParams {
 };
 
 #if defined(SPIRV_PUSH_CONSTANTS)
-[[vk::binding(0, 0)]] RWTexture2D<float4> gTarget : register(u0);
+// [[vk::image_format("rgba8")]] is REQUIRED for Vulkan (same as compute_plasma.hlsl): without it
+// dxc's SPIR-V backend types RWTexture2D<float4> as Rgba32f, which does not match the
+// R8G8B8A8_UNORM storage image view the Vulkan host creates (validation error, undefined values).
+// The D3D12 branch below is unaffected (its UAV is created as R8G8B8A8_UNORM).
+[[vk::binding(0, 0)]] [[vk::image_format("rgba8")]] RWTexture2D<float4> gTarget : register(u0);
 [[vk::push_constant]] ConstantBuffer<ComputeParams> Params : register(b0);
 #else
 RWTexture2D<float4> gTarget : register(u0);
