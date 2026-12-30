@@ -12,12 +12,13 @@
     only under the gitignored out/cirelease/release directory.
 
     Checks (one result line each):
-      1. git.tracked       - the branch tracks no VirtualTeam.exe and nothing under vt-agent/.
+      1. git.tracked       - the branch tracks no VirtualTeam.exe and nothing under vt-agent/ or .vt-agent/.
       2. git.index         - `git ls-files` in this worktree has no such entries either
                              (catches files that were force-added but not committed yet).
       3. git.ignore-block  - the worktree's root .gitignore still carries the block marked
-                             with the VirtualTeam marker and containing /VirtualTeam.exe
-                             and /vt-agent/, and git really ignores those paths.
+                             with the VirtualTeam marker and containing /.vt-agent/ (0.19+ layout)
+                             or the legacy /VirtualTeam.exe + /vt-agent/ pair, and git really
+                             ignores the listed paths.
       4. build.hygiene     - build.bat and scripts/*.ps1 are ASCII-only (0 bytes > 127);
                              full-width CJK punctuation under scripts/ is reported as WARN.
       5. docs.links        - every relative Markdown link in docs/*.md resolves to an
@@ -292,9 +293,9 @@ function Get-FirstDiff {
 function Test-GitTracked {
     param([string] $Scope, [string] $Ref)
     $files = Get-TreeFiles $Ref
-    $bad = @($files | Where-Object { $_ -eq 'VirtualTeam.exe' -or $_ -eq 'vt-agent' -or $_ -like 'vt-agent/*' })
+    $bad = @($files | Where-Object { $_ -eq 'VirtualTeam.exe' -or $_ -eq 'vt-agent' -or $_ -like 'vt-agent/*' -or $_ -eq '.vt-agent' -or $_ -like '.vt-agent/*' })
     if ($bad.Count -eq 0) {
-        Add-Result 'PASS' "git.tracked[$Scope]" ("{0} tracked files in {1}; no VirtualTeam.exe and no vt-agent/ entry" -f $files.Count, $Ref)
+        Add-Result 'PASS' "git.tracked[$Scope]" ("{0} tracked files in {1}; no VirtualTeam.exe and no vt-agent/ or .vt-agent/ entry" -f $files.Count, $Ref)
     } else {
         Add-Result 'FAIL' "git.tracked[$Scope]" ("{0} tracks tool file(s) that must never be committed: {1}" -f $Ref, ($bad -join ', '))
     }
@@ -308,18 +309,18 @@ function Test-GitIndex {
         Add-Result 'FAIL' 'git.index[worktree]' 'git ls-files failed'
         return
     }
-    $bad = @($entries | Where-Object { $_ -eq 'VirtualTeam.exe' -or $_ -eq 'vt-agent' -or $_ -like 'vt-agent/*' })
+    $bad = @($entries | Where-Object { $_ -eq 'VirtualTeam.exe' -or $_ -eq 'vt-agent' -or $_ -like 'vt-agent/*' -or $_ -eq '.vt-agent' -or $_ -like '.vt-agent/*' })
     if ($bad.Count -eq 0) {
-        Add-Result 'PASS' 'git.index[worktree]' ("git ls-files ({0} entries): no VirtualTeam.exe / vt-agent/ entry in the index" -f $entries.Count)
+        Add-Result 'PASS' 'git.index[worktree]' ("git ls-files ({0} entries): no VirtualTeam.exe / vt-agent/ or .vt-agent/ entry in the index" -f $entries.Count)
     } else {
         Add-Result 'FAIL' 'git.index[worktree]' ("the index tracks tool file(s): {0}" -f ($bad -join ', '))
     }
 }
 
 # The root .gitignore must keep the block the VirtualTeam launcher maintains.
-# The marker contains non-ASCII characters and this script is ASCII-only, so the
-# four characters after "VirtualTeam " are assembled from their code points:
-# U+8FD0 U+884C U+6587 U+4EF6.
+# Current launcher (0.19+): start line ">>> VirtualTeam runtime files ... >>>" with
+# "/.vt-agent/" inside. Legacy layout: marker with the Chinese words for "runtime
+# files" and "/VirtualTeam.exe" + "/vt-agent/" inside. Both are accepted.
 function Test-GitignoreBlock {
     $path = Join-Path $repoRoot '.gitignore'
     if (-not (Test-Path -LiteralPath $path)) {
@@ -327,36 +328,41 @@ function Test-GitignoreBlock {
         return
     }
     $lines = @(Get-Content -LiteralPath $path -Encoding UTF8)
-    $marker = 'VirtualTeam ' + [char]0x8FD0 + [char]0x884C + [char]0x6587 + [char]0x4EF6
+    # Two marker spellings exist: up to 0.18 the start line carried the Chinese words
+    # for "runtime files", from 0.19 it reads
+    # ">>> VirtualTeam runtime files (software itself, do not commit) >>>".
+    # Accept any ">>> VirtualTeam" start line closed by "<<< VirtualTeam".
     $start = -1
     $end = -1
     for ($i = 0; $i -lt $lines.Count; $i++) {
-        if ($start -lt 0 -and $lines[$i].Contains('>>> VirtualTeam') -and $lines[$i].Contains($marker)) { $start = $i }
+        if ($start -lt 0 -and $lines[$i].Contains('>>> VirtualTeam')) { $start = $i }
         elseif ($start -ge 0 -and $lines[$i].Contains('<<< VirtualTeam')) { $end = $i; break }
     }
     if ($start -lt 0 -or $end -lt 0) {
-        Add-Result 'FAIL' 'git.ignore-block[worktree]' ('.gitignore has no VirtualTeam block: need a ">>> VirtualTeam ... {0} ..." start line and a "<<< VirtualTeam" end line' -f $marker)
+        Add-Result 'FAIL' 'git.ignore-block[worktree]' '.gitignore has no VirtualTeam block: need a ">>> VirtualTeam ..." start line and a "<<< VirtualTeam" end line'
         return
     }
     $block = @($lines[($start + 1)..($end - 1)] | ForEach-Object { $_.Trim() })
-    $missing = @()
-    foreach ($entry in '/VirtualTeam.exe', '/vt-agent/') {
-        if ($block -notcontains $entry) { $missing += $entry }
-    }
-    if ($missing.Count -gt 0) {
-        Add-Result 'FAIL' 'git.ignore-block[worktree]' ("VirtualTeam block at .gitignore lines {0}-{1} is missing: {2}" -f ($start + 1), ($end + 1), ($missing -join ', '))
+    # 0.19 moved the software into .vt-agent/ and ignores only that folder; earlier
+    # versions ignored /VirtualTeam.exe and /vt-agent/. Either layout is accepted.
+    $current = $block -contains '/.vt-agent/'
+    $legacy = ($block -contains '/VirtualTeam.exe') -and ($block -contains '/vt-agent/')
+    if (-not ($current -or $legacy)) {
+        Add-Result 'FAIL' 'git.ignore-block[worktree]' ("VirtualTeam block at .gitignore lines {0}-{1} must contain '/.vt-agent/' (or the legacy '/VirtualTeam.exe' + '/vt-agent/' pair)" -f ($start + 1), ($end + 1))
         return
     }
-    # The block only helps if git actually applies it to the two tool paths.
+    $probes = if ($current) { @('.vt-agent/runtime.json') } else { @('VirtualTeam.exe', 'vt-agent/vt.js') }
+    # The block only helps if git actually applies it to the tool paths.
     $notIgnored = @()
-    foreach ($probe in 'VirtualTeam.exe', 'vt-agent/vt.js') {
+    foreach ($probe in $probes) {
         & git -C $repoRoot check-ignore -q -- $probe 2>$null
         if ($LASTEXITCODE -ne 0) { $notIgnored += $probe }
     }
     if ($notIgnored.Count -gt 0) {
         Add-Result 'FAIL' 'git.ignore-block[worktree]' ("VirtualTeam block exists at .gitignore lines {0}-{1} but git does not ignore: {2}" -f ($start + 1), ($end + 1), ($notIgnored -join ', '))
     } else {
-        Add-Result 'PASS' 'git.ignore-block[worktree]' ("VirtualTeam block at .gitignore lines {0}-{1} has /VirtualTeam.exe and /vt-agent/ and both paths are ignored" -f ($start + 1), ($end + 1))
+        $layout = if ($current) { '/.vt-agent/' } else { '/VirtualTeam.exe and /vt-agent/' }
+        Add-Result 'PASS' 'git.ignore-block[worktree]' ("VirtualTeam block at .gitignore lines {0}-{1} has {2} and git ignores it" -f ($start + 1), ($end + 1), $layout)
     }
 }
 
