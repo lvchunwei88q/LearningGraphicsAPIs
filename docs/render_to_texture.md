@@ -99,9 +99,9 @@
 | `--screenshot` 输出 | 1280x720 PPM P6，2,764,816 字节 | 1280x720 PPM P6，2,764,816 字节 |
 | `--self-test`（`--frames 30 --freeze-time 0.723 --screenshot … --self-test`） | PASS —— 170120 个像素与清屏色不同 | PASS —— 170120 个像素与清屏色不同 |
 | 截图比较（99.5% 像素 `ΔRGB ≤ 8`） | `d3d.ppm`：SHA-256 `C31999FE429EDB8E3142A51701F1108669F814718E1DC2C7360A6D57AAEB7EA5` | **容差 8 之外 0 个不同像素（0.000%）**，`max channel delta = 1`（2 个像素差 1 LSB，其余 921,598 个像素一致），`vk.ppm` SHA-256 `3B2D4711472790A5CB1A937B14B0090ADA3D1EA664472787288CAD2223F47609`，2,764,816 字节 —— **PASS** |
-| 回归门禁（`pwsh scripts/verify.ps1 -BuildTag snap -SkipBuild`） | **20 target(s): 20 PASS, 0 FAIL**；跨后端像素表 **9 pair(s): 9 PASS, 0 FAIL**；**2 functional check(s): 2 PASS, 0 FAIL** —— `VERIFY OK, 20 target(s) 20 PASS, 9 pair(s) 9 PASS, 2 functional check(s) 2 PASS`（截至 master@9d23930，2026-12-29 实测）；全部 9 对超容差 `0.000%`，`render_to_texture` 与 `compute_shader` 两对 `maxDelta 1`，其余 7 对 `maxDelta 0` | 同一次门禁运行 |
+| 回归门禁（`pwsh scripts/verify.ps1 -BuildTag snap -SkipBuild`） | 历史快照（截至 master@9d23930，2026-12-29 实测）：**20 个目标 20 PASS、0 FAIL**；跨后端像素表 **9 对 9 PASS、0 FAIL**；**2 个功能检查 2 PASS、0 FAIL**；全部像素对超容差 `0.000%`，`render_to_texture` 与 `compute_shader` 两对 `maxDelta 1`，其余 7 对 `maxDelta 0`。当前门禁基线见 [verification.md](verification.md) | 同一次门禁运行 |
 
-结果：PASS —— 冻结时刻两个后端产生相同画面（各自 170120 个非清屏像素，容差 8 之外 0 个像素，2 个像素的 ±1 LSB shader 舍入导致最大通道差 1）。当前门禁（截至 master@9d23930，2026-12-29 实测）为 20/20 target、9/9 pair、2/2 functional 全 PASS。
+结果：PASS —— 冻结时刻两个后端产生相同画面（各自 170120 个非清屏像素，容差 8 之外 0 个像素，2 个像素的 ±1 LSB shader 舍入导致最大通道差 1）。历史门禁快照（截至 master@9d23930，2026-12-29 实测）：20 个目标 / 9 个像素对 / 2 个功能检查；当前基线见 [verification.md](verification.md)。
 工具：`scripts/verify.ps1` 负责全部 demo 的构建与 `--frames` 门禁（基线见 [verification.md](verification.md)）。截图比较用 `--frames 30 --freeze-time 0.723` 的跨后端 PPM 比较（阈值 `ΔRGB > 8`）并记录 SHA-256。
 
 ---

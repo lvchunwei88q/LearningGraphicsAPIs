@@ -115,7 +115,7 @@ Vulkan SDK（设置 `VULKAN_SDK`，其中提供 `dxc`）。Debug 构建启用 D3
 ## master 上的历史基线（648d352）
 
 第一次记录的基线，保留用于对比，因为它是最小的一份：4 个目标，当时还没有像素比较步骤。
-**它不是当前期望** —— 现在仓库构建 24 个目标（12 对 demo），门禁还会逐像素比较两个后端；当前数字见下文
+**它不是当前期望** —— 现在仓库构建 30 个目标（15 对 demo），门禁还会逐像素比较两个后端；当前数字见下文
 [跨后端像素门禁](#跨后端像素门禁)。
 
 记录于 2026-12-28，Debug 构建，`--frames 120`，单次运行 `pwsh scripts/verify.ps1`：
@@ -270,7 +270,7 @@ DXIL 与 SPIR-V 对小数坐标最后一位的舍入不同。用“有多少像�
 那个数字是相位差，不是缺陷——不要把它记为回归。冻结在任意固定相位时两个后端逐位一致，这正是
 `resource_binding`（常量由 `sin(0.9t)` 等驱动）不再豁免比较的原因。
 
-在引入本节提交的干净 `git archive` 导出上实测，然后在批次 3 落地后复测（`pwsh scripts/verify.ps1 -BuildTag orion`，Debug，20 个目标）—— 该批次 3 快照作为历史保留。当前表在下一小节。
+在引入本节提交的干净 `git archive` 导出上实测，然后在批次 3 落地后复测（`pwsh scripts/verify.ps1 -BuildTag orion`，Debug，20 个目标）—— 该批次 3 快照作为历史保留。当前表见下方「当前基线：批次 5」小节。
 
 | 像素对 | 超出容差像素占比 | 最大通道差 | 结果 | 备注 |
 | --- | --- | --- | --- | --- |
@@ -287,7 +287,39 @@ DXIL 与 SPIR-V 对小数坐标最后一位的舍入不同。用“有多少像�
 **9 对中 9 对以 0.000% 超出容差通过**（该次运行）：每对最多两个像素不同且只差 1 个单位，出现在使用 `frac()` 亮带的两个 demo 上。
 `resize_swapchain_rebuild` 按设计不进入像素逻辑（它是功能检查，见下），因为窗口调整过程中的两次捕获不可比较。
 
-### 当前基线：批次 4（`shadow_map` + `gpu_timing`）之后 —— 24 targets / 10 pairs / 3 functional checks
+### 当前基线：批次 5（`deferred_mrt` + `cubemap_skybox` + `resource_states`）之后 —— 30 targets / 13 pairs / 3 functional checks
+
+在 `master@a1a19e8` 上重新实测（干净构建 + 全量门禁，Debug，`pwsh scripts/verify.ps1 -BuildTag t53`，2026-12-30 实测）：`VERIFY OK, 30 target(s) 30 PASS, 13 pair(s) 13 PASS, 3 functional check(s) 3 PASS`。30 个目标 = 15 个 demo × 2 后端；13 个像素对见下表；结构化计时检查不是像素对，读数来自同一次运行：`gpu_timing d3d12` 120 条记录、均值 `0.085 ms` PASS，`gpu_timing vulkan` 120 条记录、均值 `0.080 ms` PASS（后端之间、运行之间平均值不同是预期行为——门禁只检查形态）。功能检查：`resize_swapchain_rebuild` 两个后端 PASS（d3d12 4 stages / 26 resize records，vulkan 4 stages / 25 resize records），`compute_buffer_readback` 负向对照两个后端 PASS（按要求 exit 1）。总体判定：OK，30 targets 30 PASS、13 pairs 13 PASS、3 functional checks 3 PASS（尾行见下文「扩展门禁」；机器可读 `out/t53/debug/verify-summary.json`，计数 targets 30/30、pairs 13/13、checks 3/3）。
+
+| 像素对 | 超出容差像素占比 | 最大通道差 | 结果 | 备注 |
+| --- | --- | --- | --- | --- |
+| `depth_test` | 0.000% | 0 | PASS | |
+| `min_triangle` | 0.000% | 0 | PASS | 静态 demo |
+| `resource_binding` | 0.000% | 0 | PASS | 冻结后逐位一致 |
+| `texture_sampling` | 0.000% | 0 | PASS | |
+| `instancing` | 0.000% | 0 | PASS | |
+| `render_to_texture` | 0.000%（921,600 像素中 2 个不同） | 1 | PASS | 2 个像素差 1 LSB（`frac()` 舍入），仍在容差内 |
+| `compute_shader` | 0.000%（921,600 像素中 1,568 个不同） | 1 | PASS | plasma 的 `frac()` 亮带同样差 1 LSB |
+| `blending_msaa` | 0.000% | 0 | PASS | 冻结后逐位一致，包含 4x MSAA resolve |
+| `compute_buffer_readback` | 0.000% | 0 | PASS | 逐字节一致的回读，不只是每个后端与 CPU 参考一致 |
+| `shadow_map` | 0.001%（921,600 像素中 6 个） | 29 | PASS | 阴影轮廓上 3x3 PCF tap 翻转 1 ULP；已知边界，见下 |
+| `deferred_mrt` | 0.000% | 0 | PASS | 冻结 G-buffer/光照截图跨后端逐字节一致（0 个差异像素） |
+| `cubemap_skybox` | 0.000%（921,600 像素中 4 个不同） | 1 | PASS | 立方体贴图面采样舍入导致 4 个像素差 1 LSB；已知 LSB 边界，见下 |
+| `resource_states` | 0.000% | 0 | PASS | 冻结后逐字节一致（离屏纹理走完五态循环，批次 5） |
+
+**13 对中 13 对通过。** 九对逐字节一致（`maxDelta 0`）；`render_to_texture`（2 px）与 `compute_shader`（1,568 px）因 `frac()` 舍入保持 `maxDelta 1`；批次 5 的三对中 `deferred_mrt` 和 `resource_states` 在冻结相位跨后端逐字节一致，`cubemap_skybox` 有 4 个像素差 1 LSB（见下）。`shadow_map` 是唯一 `maxDelta` 既不是 0 也不是 1 的一对，其边界见下文。
+
+**已知边界：`cubemap_skybox` —— 4 个像素差 1 LSB，`maxDelta 1`。** 在 `--frames 30 --freeze-time 0.723` 下，两张 1280x720 截图的 **921,600 个像素中有 4 个不同**（0.00043%），全部位于 8/255 容差带内，因此该对以超容差 0.000% 通过。两个后端生成相同的程序化 6 面立方体贴图并按相同顺序上传各个面；差异位于天空 / 反射像素上，DXIL 与 SPIR-V 对插值后的立方体面采样相差 1 ULP，与上面 `frac()` 行属于同类舍入。已接受为已知 LSB 边界：不是逐字节一致，但没有任何像素越过容差带，而真正的立方体贴图面顺序或接缝错误会表现为成千上万个像素，而不是 4 个。
+
+已知边界：`cubemap_skybox` 的 4 个像素为 `(430,208)`、`(689,484)`、`(611,532)`、`(571,545)`，每个只在单个通道差 1 LSB；本文件**不**声称 `cubemap_skybox` 逐字节一致，若未来这 4 个像素扩大成片即属回归。
+
+**已知边界：`shadow_map` —— 6 个超容差像素，`maxDelta 29`。** 在 `--frames 30 --freeze-time 0.723` 下，两张 1280x720 截图在 **921,600 个像素中有 6 个不同**（0.00065%，表格因列保留三位小数打印为 `0.001%`；`docs/shadow_map.md` 里的 `0.0007%` 是同样的 6 个像素），6 个全部超出 8/255 容差带，单通道最大差 **29**，差异包围盒 x 485..1013、y 361..467。6 个像素都在阴影轮廓边缘：3x3 PCF 比较采样点在两个 API 中落在阴影贴图 texel 的相反两侧（同一个比较在 DXIL 与 SPIR-V 中舍入差 1 ULP 并翻转一个 tap，因此一个后端在该像素上全亮，另一个显示部分 PCF 环；例如 `(678, 467)` Vulkan `(113,113,119)` vs D3D12 `(85,85,90)`）。
+
+两个对照实验排除了 shader 侧原因，而不只是 bias：把 shader 常量 `kShadowBias` 从 `0.0008` 提高到 `0.0009`（两个后端重新构建）后 6 个像素不变；把 `shaders/shadow_map.hlsl` 中的 `refDepth` 量化到 `1/131072` 网格（再加一个 `1/1024` 粗网格做对照）后同样逐字节产生相同的 6 个像素（两次尝试均已回滚，从未提交）。逐像素差值为 `29/29/14/14/10/10`，位置是 `(678,467) (485,408) (846,439) (794,361) (1013,461) (976,407)`；剩余解释来自光栅器本身 —— D3D12 把顶点位置 snap 到 1/256 子像素网格（定点 16.8），而 Vulkan 以浮点精度光栅化，因此在轮廓处某个像素中心在一个 API 中落到 PCF 核内、另一个 API 中落到核外。已接受为已知边界，而不追求 `maxDelta <= 1`：6 px 是 0.00065%，对抗 `-PixelMaxDiffPct 0.5` 上限有两个数量级余量；真实的一致性 bug 会表现为成千上万个像素（上面的 19.9% 相位错位），而不是 6 个。本文件**不**声称：`shadow_map` 逐字节一致，或其 `maxDelta` 为 1。未来改动若把这 6 个像素扩大成环或带，即属回归，该行会变红。
+
+### 历史快照：批次 4（`shadow_map` + `gpu_timing`）之后 —— 24 targets / 10 pairs / 3 functional checks
+
+> 以下为批次 4 收口时的 **dated 历史快照**（2026-12-29 实测），不代表当前门禁；当前数字见上面的「当前基线：批次 5」。
 
 在 `shadow_map` 与 `gpu_timing` 两个后端都落地后，在 master 上重新实测（`pwsh scripts/verify.ps1 -BuildTag oriong`，Debug，干净构建；master 位于 `f30b4e7` 加本次门禁/脚本更新提交，实测于 2026-12-29）。24 个目标 = 12 个 demo × 2 后端；其中 10 个组成像素对（下表）；结构化计时检查不是像素对，读数来自同一次运行：`gpu_timing d3d12` 120 条记录、均值 `0.099 ms` PASS，`gpu_timing vulkan` 120 条记录、均值 `0.089 ms` PASS（日志：D3D12 上 `frames=120 total_ms=11.8542 avg_ms=0.0988 min_ms=0.0700 max_ms=0.1354`，Vulkan 上 `frames=120 total_ms=10.6557 avg_ms=0.0888 min_ms=0.0696 max_ms=0.1390` —— 两个后端不同是预期结果，也正因如此门禁不比较它们）：
 
@@ -340,7 +372,7 @@ out\orion\debug\bin\vulkan_resize_swapchain_rebuild.exe --resize-test
 
 功能检查 `FAIL` 时会带一条注明原因的信息（`only N stage record(s), need >= 4 (does the demo support --resize-test?)`、
 `only N resize record(s), need >= 3 (nothing was rebuilt?)`、`exit N`、`[ERROR] present`、`killed after N s`），
-所以占位目标会被报告为“demo 没有实现 `--resize-test`”，而不是神秘的像素失败。当前状态（`24` 个目标，批次 4 + `gpu_timing` 完成，master 上 `-BuildTag oriong`）：两个后端都 `PASS` —— `d3d12` 4 stages / 26 resize records，`vulkan` 4 stages / 25 resize records（三条
+所以占位目标会被报告为“demo 没有实现 `--resize-test`”，而不是神秘的像素失败。当前状态（`30` 个目标，批次 5 完成，`-BuildTag t53`，master@a1a19e8，2026-12-30 实测）：两个后端都 `PASS` —— `d3d12` 4 stages / 26 resize records，`vulkan` 4 stages / 25 resize records（三条
 `[resize] swap chain rebuilt` 行，960x540、1600x900、1280x720，每次通过 `oldSwapchain` 交接旧交换链）。
 
 ## Negative control gate（负向对照门禁）
@@ -436,12 +468,12 @@ demo 于是让着色器去掉最后一个元素 `X` 通道上的 `+1`，进程�
 - 数值本身就会随 GPU 与驱动变化的新 demo（timing demo）：把名字传给 `-TimingDemos`；它随后每帧打印一次 `[TIMING] frame=<N> ms=<v>`，
   门禁检查该报告的形态，而不是像素或相等（见 [结构化检查：gpu_timing](#结构化检查gpu_timingtiming-demos)）。
 - demo 内新增自检（任何 CPU-vs-GPU 比较）：同时给它 `--expect-failure` 模式并加入 `-NegativeControlDemos`，否则永远无法证明该检查会失败。
-- 最后一行是机器可读判定，因此日志无需解析表格即可抓取。计数口径：`target(s)` = 门禁运行的每个可执行文件（12 个 demo x 2 后端 = 24），
-  `pair(s)` = 跨后端像素比较的 demo 数（10，即除功能检查与计时检查外的所有 demo），`functional check(s)` = 功能 demo 加计时（结构化）demo 数，按 demo 而非按后端行计
+- 最后一行是机器可读判定，因此日志无需解析表格即可抓取。计数口径：`target(s)` = 门禁运行的每个可执行文件（15 个 demo x 2 后端 = 30），
+  `pair(s)` = 跨后端像素比较的 demo 数（13，即除功能检查与计时检查外的所有 demo），`functional check(s)` = 功能 demo 加计时（结构化）demo 数，按 demo 而非按后端行计
   （今天为 3：`resize_swapchain_rebuild` + `compute_buffer_readback` 负向对照 + `gpu_timing`）：
 
   ```
-  VERIFY OK, 24 target(s) 24 PASS, 10 pair(s) 10 PASS, 3 functional check(s) 3 PASS
+  VERIFY OK, 30 target(s) 30 PASS, 13 pair(s) 13 PASS, 3 functional check(s) 3 PASS
   VERIFY FAILED: vulkan_compute_buffer_readback | compute_buffer_readback (pixels) | compute_buffer_readback vulkan (functional)
   ```
 - 新的有意警告：把子串追加到 `scripts/known-warnings.txt`，**并且**在此文件和该文件中记录原因。

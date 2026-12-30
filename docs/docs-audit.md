@@ -2,7 +2,7 @@
 
 本页记录对八篇 `docs/<demo>.md` 中 Vulkan 相关声明与当前 `master` 源码树
 （`source/<demo>/vulkan/*.h|*.cpp`、`shaders/*.hlsl`、`source/common/vulkan/VkContext.*`）
-的逐条核对。只修改了 `docs/*.md` 下的文档；T32 没有触碰任何源码、CMake、脚本或验证数字（T34 之后刷新了过期的当前门禁计数并标注取证基准，见文末说明）。
+的逐条核对。只修改了 `docs/*.md` 下的文档；T32 没有触碰任何源码、CMake、脚本或验证数字（T34 之后刷新了过期的当前门禁计数并标注取证基准，批次 5 文档同步后将旧读数明确标为历史快照并指向 `verification.md`，见文末说明）。
 
 ## 方法
 
@@ -87,10 +87,12 @@
   7. Pitfalls 新增"半透明必须在不透明之后 + 固定远→近（kQuads 5.2/3.0/2.6/2.2/1.8）"真实坑条目。
 - 已核对每页真实坑条目的 Pitfalls / Things that bite 覆盖（8/8）：texture_sampling（UV 不翻 + top-first 行上传）、instancing（xorshift32 seed 逐位一致）、render_to_texture（POINT+CLAMP 全屏三角形 + 两套布局语义）、compute_shader（storage image 仅 GENERAL + 两套 DSL/set）、compute_buffer_readback（DEFAULT 不能 Map + fence 之后 Map + tolerance 0 依赖 2 的幂分数）、blending_msaa（MSAA color 带 TRANSFER_SRC + resolve 中间单采样再 present + 半透明顺序，本次已补齐顺序坑）、resize_swapchain_rebuild（Win32 maxImageExtent==currentExtent==客户区 + SetWindowPos + oldSwapchain 握手 + render pass/pipeline 不重建）、depth_test（frontFace/CCW 与负高度视口 + depth attachment/framebuffer 顺序）。
 
-## 关于验证数字的说明（T32 → T34）
+## 关于验证数字的说明（T32 → T34 → 批次 5）
 
 T32 没有改动任何验收数字。各 demo 页面中引用的当前门禁计数后来由 T34 在 2026-12-29 依据 `master@9d23930` 的干净 `snap` 构建与门禁实跑统一刷新为：
 
-`VERIFY OK, 20 target(s) 20 PASS, 9 pair(s) 9 PASS, 2 functional check(s) 2 PASS`
+20 个目标 / 9 个像素对 / 2 个功能检查（master@9d23930，2026-12-29 实测）
 
-计数口径：20 个目标 = 10 对 demo × 2 后端；9 个像素对 = 除仅做功能检查的 `resize_swapchain_rebuild` 外的所有 demo；2 个功能检查 = resize（四阶段按 demo 计 1 个）+ `compute_buffer_readback` 负向对照（计 1 个），不按后端行计 4 个。每个刷新后的数字都带有 `（截至 master@9d23930，2026-12-29 实测）` 标注。更早的读数（`10 / 12 / 14 / 18 target(s)`、`5 / 6 / 7 / 8 pair(s)`，以及 18 个目标时 `vulkan_resize_swapchain_rebuild` 占位符失败的记录）只在受影响页面中作为明确标注的历史说明保留。实时基线仍以 `docs/verification.md` 为准。
+**这是批次 3 的 dated 历史快照，不再代表当前门禁。** 计数口径：20 个目标 = 10 对 demo × 2 后端；9 个像素对 = 除仅做功能检查的 `resize_swapchain_rebuild` 外的所有 demo；2 个功能检查 = resize（四阶段按 demo 计 1 个）+ `compute_buffer_readback` 负向对照（计 1 个），不按后端行计 4 个。每个刷新后的数字都带有 `（截至 master@9d23930，2026-12-29 实测）` 标注。更早的读数（`10 / 12 / 14 / 18 target(s)`、`5 / 6 / 7 / 8 pair(s)`，以及 18 个目标时 `vulkan_resize_swapchain_rebuild` 占位符失败的记录）只在受影响页面中作为明确标注的历史说明保留。
+
+批次 5（`deferred_mrt`、`cubemap_skybox`、`resource_states`）落地后，旧 demo 页面里的 20/9/2、22/10/2、24/10/3 等读数一律作为 dated 历史快照保留，并在页面指针处统一指向 [verification.md](verification.md) 获取当前基线；`scripts/ci-check.ps1`（`docs.gate.pages`）会在某页引用与当前 canonical 行不一致的 `VERIFY OK` 摘要时给出 WARN。当前基线（master@a1a19e8，2026-12-30 实测）为 `VERIFY OK, 30 target(s) 30 PASS, 13 pair(s) 13 PASS, 3 functional check(s) 3 PASS`：30 targets = 15 对 demo × 2 后端；13 个像素对 = 除仅做功能检查的 `resize_swapchain_rebuild` 与仅做计时检查的 `gpu_timing` 外的所有 demo；3 个功能检查 = resize（按 demo 计 1 个）+ `compute_buffer_readback` 负向对照（计 1 个）+ `gpu_timing` 结构化计时检查（计 1 个）。新增/同步页面 `deferred_mrt.md`、`cubemap_skybox.md`、`resource_states.md`、`cross-api-sync-map.md` 的数字与 master 源页面一致；实时基线仍以 [docs/verification.md](verification.md) 为准。

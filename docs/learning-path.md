@@ -63,6 +63,9 @@
 | --- | --- | --- |
 | `shadow_map` | 从光源渲染仅深度 pass，再在主 pass 中作为纹理采样 —— 把深度、渲染到纹理和采样串起来。 | 深度目标形式阴影贴图 + `SRV` ↔ 在着色器中采样深度图像（`VK_IMAGE_ASPECT_DEPTH_BIT`）、无颜色附件的阴影 pass PSO ↔ 仅深度子 pass 的 render pass、比较采样器（`SamplerComparisonState` ↔ `VK_COMPARE_OP_LESS_OR_EQUAL`） |
 | `gpu_timing` | 使用时间戳测量一个 pass 的 GPU 耗时。 | 在 timestamp query heap 上 `EndQuery`/`ResolveQueryData` ↔ `vkCmdResetQueryPool` + `vkCmdWriteTimestamp` + `vkGetQueryPoolResults` / `vkCmdCopyQueryPoolResults`；tick → ms 用 `GetTimestampFrequency` ↔ `timestampPeriod` |
+| `deferred_mrt` | G-buffer pass 一次绘制写两张颜色目标（albedo + 世界法线）加一张 D32 深度缓冲，随后全屏光照 pass 采样这三张图（左半边光照，右半边深度可视化）。 | 两个 RTV + `NumRenderTargets = 2` ↔ `colorAttachmentCount = 2` 的 render pass；`RENDER_TARGET`/`DEPTH_WRITE` → `PIXEL_SHADER_RESOURCE` ↔ 显式 `VkImageMemoryBarrier` `COLOR_ATTACHMENT_OPTIMAL`/`DEPTH_STENCIL_ATTACHMENT_OPTIMAL` → `SHADER_READ_ONLY_OPTIMAL`；`D32_FLOAT` 上的 `DXGI_FORMAT_R32_FLOAT` SRV ↔ `VK_FORMAT_D32_SFLOAT` 深度视图作 `SAMPLED_IMAGE` |
+| `cubemap_skybox` | 程序化立方体贴图既作天空盒（全屏三角形按相机视线采样），也作旋转立方体的环境反射（`reflect(-V, N)`）；天空 pass 关闭深度，物体 pass 深度 LESS + 写入、背面剔除。 | `Texture2D DepthOrArraySize = 6` + SRV `D3D12_SRV_DIMENSION_TEXTURECUBE` ↔ `VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT`、`arrayLayers = 6` + `VK_IMAGE_VIEW_TYPE_CUBE`；固定 CLAMP + LINEAR 采样器；64/128 字节根常量 ↔ push constants |
+| `resource_states` | 一张离屏纹理在单帧内走完整个状态循环：被渲染、被采样、被拷贝、被计算着色器 UAV 原地调色、再次采样，最后回到起始状态 —— 两个后端每帧都打印五行 `[STATE] offscreen: <from> -> <to>`。 | `ResourceBarrier` `RENDER_TARGET → PIXEL_SHADER_RESOURCE → COPY_SOURCE → UNORDERED_ACCESS → PIXEL_SHADER_RESOURCE → RENDER_TARGET` ↔ 显式 `VkImageMemoryBarrier` `COLOR_ATTACHMENT_OPTIMAL → SHADER_READ_ONLY_OPTIMAL → TRANSFER_SRC_OPTIMAL → GENERAL → SHADER_READ_ONLY_OPTIMAL → COLOR_ATTACHMENT_OPTIMAL`；同一 `VkImage` 的三个视图（附件 / 采样 / 存储）↔ RTV + SRV + UAV 描述符；`CopyTextureRegion` ↔ `vkCmdCopyImage`；UAV 屏障 ↔ compute→fragment `VkMemoryBarrier` |
 
 ## 跨主题对照表
 
@@ -101,6 +104,11 @@
 | 计算 barrier 循环 | `ResourceBarrier` UAV -> UAV，以及 `UNORDERED_ACCESS` <-> `PIXEL_SHADER_RESOURCE` | `vkCmdPipelineBarrier`（`COMPUTE_SHADER` -> `COMPUTE_SHADER`，再 -> `FRAGMENT_SHADER`）+ `VkImageMemoryBarrier` |
 | 混合状态（批次 3） | PSO `D3D12_RENDER_TARGET_BLEND_DESC`（`SrcBlend` / `DestBlend` / `BlendOp`） | `VkPipelineColorBlendAttachmentState` |
 | MSAA 采样数（批次 3） | PSO 中的 `DXGI_SAMPLE_DESC` 加多采样资源 | `VkSampleCountFlagBits` 加多采样 `VkImage` |
+| 多渲染目标（MRT） | PSO `NumRenderTargets = 2` + `RTVFormats[0..1]`，`OMSetRenderTargets(2, rtvs, FALSE, &dsv)` | `colorAttachmentCount = 2` + 两个颜色附件的 render pass，`VkPipelineColorBlendStateCreateInfo::attachmentCount = 2` |
+| 深度作为纹理采样 | `D32_FLOAT` 深度资源上的 `DXGI_FORMAT_R32_FLOAT` SRV | `VK_FORMAT_D32_SFLOAT` / `DEPTH` aspect `VkImageView` 作为 `SAMPLED_IMAGE` 绑定（深度从 `.r` 返回） |
+| 立方体贴图资源 + 视图（批次 5） | `Texture2D`，`DepthOrArraySize = 6` + SRV `D3D12_SRV_DIMENSION_TEXTURECUBE` | `VkImage` 带 `VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT`、`arrayLayers = 6` + `VkImageView` `VK_IMAGE_VIEW_TYPE_CUBE`、`layerCount = 6` |
+| 立方体贴图采样器（批次 5） | 静态采样器 `s0` `D3D12_FILTER_MIN_MAG_MIP_LINEAR` + U/V/W `CLAMP` | `VkSampler` `VK_FILTER_LINEAR` + U/V/W `VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE` |
+| 资源状态 / 布局循环（批次 5） | 一张纹理上的 `ResourceBarrier` `RENDER_TARGET → PIXEL_SHADER_RESOURCE → COPY_SOURCE → UNORDERED_ACCESS → PIXEL_SHADER_RESOURCE → RENDER_TARGET` | 一张 `VkImage` 上的显式 `VkImageMemoryBarrier` `COLOR_ATTACHMENT_OPTIMAL → SHADER_READ_ONLY_OPTIMAL → TRANSFER_SRC_OPTIMAL → GENERAL → SHADER_READ_ONLY_OPTIMAL → COLOR_ATTACHMENT_OPTIMAL`（三个视图：附件 / 采样 / 存储） |
 
 ## 状态板
 
@@ -118,12 +126,15 @@
 | `blending_msaa` | [blending_msaa.md](blending_msaa.md) | `d3d12_blending_msaa` | `vulkan_blending_msaa` | done |
 | `resize_swapchain_rebuild` | [resize_swapchain_rebuild.md](resize_swapchain_rebuild.md) | `d3d12_resize_swapchain_rebuild` | `vulkan_resize_swapchain_rebuild` | done |
 | `compute_buffer_readback` | [compute_buffer_readback.md](compute_buffer_readback.md) | `d3d12_compute_buffer_readback` | `vulkan_compute_buffer_readback` | done |
-| `shadow_map` | [shadow_map.md](shadow_map.md) | `d3d12_shadow_map` | `vulkan_shadow_map` | done（两个后端均已实现；`verify.ps1` 自动发现该 pair 并通过：24 targets / 10 pairs / 3 functional checks；`shadow_map` `BeyondTol 0.001%`、`MaxDelta 29` —— 921,600 像素中 6 个，已接受为已知边界，见 [verification.md](verification.md)） |
-| `gpu_timing` | [gpu_timing.md](gpu_timing.md) | `d3d12_gpu_timing` | `vulkan_gpu_timing` | done（两个后端均已实现：每渲染一帧一行 `[TIMING]`，毫秒为正且有限，退出码 0，零 `[ERROR]`；`verify.ps1` 的结构化计时检查同时跑两个后端 —— `gpu_timing d3d12 120 0.099 PASS`、`gpu_timing vulkan 120 0.089 PASS` —— 不进入像素表） |
+| `shadow_map` | [shadow_map.md](shadow_map.md) | `d3d12_shadow_map` | `vulkan_shadow_map` | done（两个后端均已实现；`verify.ps1` 自动发现该 pair 并通过：`shadow_map` `BeyondTol 0.001%`、`MaxDelta 29` —— 921,600 像素中 6 个，已接受为已知边界，见 [verification.md](verification.md)） |
+| `gpu_timing`（可选） | [gpu_timing.md](gpu_timing.md) | `d3d12_gpu_timing` | `vulkan_gpu_timing` | done（两个后端均已实现：每渲染一帧一行 `[TIMING]`，毫秒为正且有限，退出码 0，零 `[ERROR]`；`verify.ps1` 的结构化计时检查同时跑两个后端 —— `gpu_timing d3d12 120 0.085 PASS`、`gpu_timing vulkan 120 0.080 PASS` —— 不进入像素表） |
+| `deferred_mrt` | [deferred_mrt.md](deferred_mrt.md) | `d3d12_deferred_mrt` | `vulkan_deferred_mrt` | done（两个后端均已实现；`verify.ps1` 自动发现该 pair 并通过：`deferred_mrt` `BeyondTol 0.000%`、`MaxDelta 0` —— 冻结截图跨后端逐字节一致） |
+| `cubemap_skybox` | [cubemap_skybox.md](cubemap_skybox.md) | `d3d12_cubemap_skybox` | `vulkan_cubemap_skybox` | done（两个后端均已实现：程序化 6 面立方体贴图，天空 pass 关闭深度 + 反射立方体 pass 深度 LESS；120 帧 exit 0、零 `[ERROR]`；像素对 `0.000%` 超容差、`maxDelta 1` —— 4 个像素 ±1 LSB，见 [cubemap_skybox.md](cubemap_skybox.md)） |
+| `resource_states` | [resource_states.md](resource_states.md) | `d3d12_resource_states` | `vulkan_resource_states` | done（两个后端均已实现：一张离屏纹理走 渲染目标 → 采样 → 拷贝源 → UAV → 采样 → 渲染目标，两个后端每帧五行 `[STATE]` —— `--frames 120` 共 600 行；120 帧 exit 0、零 `[ERROR]`；`verify.ps1` 自动发现该 pair 并通过：`resource_states` `BeyondTol 0.000%`、`MaxDelta 0` —— 冻结截图跨后端逐字节一致，SHA-256 `FC78FF17…97BF79`） |
 
 只有标记为 **done** 的 demo 在 `docs/` 下有自己的页面；`min_triangle` 和 `resource_binding` 早于「每 demo 一页」的约定，因此由 [graphics-pipeline-notes.md](graphics-pipeline-notes.md) 覆盖。每行的当前门禁数字见 [verification.md](verification.md)。
 
-**当前状态**：12 个示例（24 个目标，D3D12 + Vulkan）全部为 **done**。当前门禁（截至 master@f30b4e7，2026-12-29 实测）：`VERIFY OK, 24 target(s) 24 PASS, 10 pair(s) 10 PASS, 3 functional check(s) 3 PASS` —— 24 个目标 = 12 对 demo × 2 后端；10 个像素对 = 除仅做功能检查的 `resize_swapchain_rebuild` 与仅做计时检查的 `gpu_timing` 外的所有 demo；3 个功能检查 = `resize_swapchain_rebuild`（四阶段按 demo 计 1 个）+ `compute_buffer_readback` 负向对照（计 1 个）+ `gpu_timing` 结构化计时检查（计 1 个；每帧一条 `[TIMING]` 记录、毫秒为正、均值在范围内；计时值从不跨后端或跨运行比较）。完整基线见 [verification.md](verification.md)。
+**当前状态**：15 个示例（30 个目标，D3D12 + Vulkan）全部为 **done**。当前门禁（截至 master@a1a19e8，2026-12-30 实测）：`VERIFY OK, 30 target(s) 30 PASS, 13 pair(s) 13 PASS, 3 functional check(s) 3 PASS` —— 30 个目标 = 15 对 demo × 2 后端；13 个像素对 = 除仅做功能检查的 `resize_swapchain_rebuild` 与仅做计时检查的 `gpu_timing` 外的所有 demo；3 个功能检查 = `resize_swapchain_rebuild`（四阶段按 demo 计 1 个）+ `compute_buffer_readback` 负向对照（计 1 个）+ `gpu_timing` 结构化计时检查（计 1 个；每帧一条 `[TIMING]` 记录、毫秒为正、均值在范围内；计时值从不跨后端或跨运行比较）。完整基线见 [verification.md](verification.md)。
 
 ## 所有 demo 遵循的约定
 
@@ -132,3 +143,7 @@
 - **骨架共享，API 保持可见。** `common/DemoRunner.h` 处理窗口/循环/命令行样板（`RunDemo<Context, Demo>`）；demo 只实现 `Init`、`DrawFrame`、`Shutdown`，直接调用原生 D3D12 / Vulkan API——不在上面隐藏封装层。
 - **注释解释「为什么」。** 每个不直观的步骤都说明省略它会导致什么问题，以及它对应 D3D12 ↔ Vulkan 的哪一部分。
 - **验证可重复。** `scripts/verify.ps1` 用 `--frames 120` 构建并运行所有 demo，`docs/verification.md` 保存结果表；像素比较使用 `CaptureBackBuffer` 的共享截图回读。
+
+## 跨 API 速查
+
+- [cross-api-sync-map.md](cross-api-sync-map.md) —— 一页速查资源状态 / 图像布局、屏障、pass 边界、队列提交与 CPU-GPU 同步，每一行都指向用到它的 demo。

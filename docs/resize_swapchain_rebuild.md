@@ -367,7 +367,7 @@ Vulkan 侧实现位于 `source/resize_swapchain_rebuild/vulkan/ResizeSwapchainDe
 
 阶段像素数在运行间不是确定的，因为 `time` 是真实墙钟；门禁内相同脚本运行给出不同计数（相同尺寸、相同 PASS）。只有冻结时间运行（`--freeze-time 0.723`）可逐位复现，并且与 D3D12 完全一致。
 
-当前 master 门禁（截至 master@9d23930，2026-12-29 实测；`build.bat clean snap` + `pwsh scripts/verify.ps1 -BuildTag snap -SkipBuild`）：`VERIFY OK, 20 target(s) 20 PASS, 9 pair(s) 9 PASS, 2 functional check(s) 2 PASS`。计数口径：20 个目标 = 10 对 demo × 2 后端；9 个像素对 = 除本 demo（仅功能检查）外的所有 demo；2 个功能检查 = 本 demo 的 resize 四阶段（按 demo 计 1 个）+ `compute_buffer_readback` 负向对照（计 1 个），不按后端行计 4 个。详见 [verification.md](verification.md)。
+历史门禁快照（截至 master@9d23930，2026-12-29 实测；`build.bat clean snap` + `pwsh scripts/verify.ps1 -BuildTag snap -SkipBuild`，批次 3 时点）：20 个目标 / 9 个像素对 / 2 个功能检查。计数口径：20 个目标 = 10 对 demo × 2 后端；9 个像素对 = 除本 demo（仅功能检查）外的所有 demo；2 个功能检查 = 本 demo 的 resize 四阶段（按 demo 计 1 个）+ `compute_buffer_readback` 负向对照（计 1 个），不按后端行计 4 个。当前门禁基线见 [verification.md](verification.md)。
 
 各阶段像素数不同是因为立方体随 `time` 持续旋转：960x540 阶段的像素数约为 1280x720 阶段的四分之一（总像素 518,400 对 921,600），两个 1280x720 阶段在不同动画相位捕获，所以非清屏像素数不同。冻结运行（`--freeze-time 0.723`）固定了相位，因此与 `depth_test` 冻结帧一致（170120 个非清屏像素）。
 
