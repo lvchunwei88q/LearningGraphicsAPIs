@@ -278,7 +278,7 @@ if (EXISTS ${SOURCE_DIR}/depth_test/vulkan/main.cpp)
 else()
     set(DEPTH_TEST_VULKAN_PLACEHOLDER ${CMAKE_BINARY_DIR}/generated/depth_test_vulkan_placeholder.cpp)
     file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/generated)
-    # Generated into the build tree only; never committed and never copied to source/.
+    # 只生成到构建目录；从不提交，也不复制到 source/。
     file(WRITE ${DEPTH_TEST_VULKAN_PLACEHOLDER}
         "// Generated placeholder from CMakeLists.txt: source/depth_test/vulkan/main.cpp is not present yet.\n"
         "// It only exists so the vulkan_depth_test target links while the Vulkan demo is in progress.\n"
@@ -307,7 +307,7 @@ if (EXISTS ${SOURCE_DIR}/texture_sampling/vulkan/main.cpp)
 else()
     set(TEXTURE_SAMPLING_VULKAN_PLACEHOLDER ${CMAKE_BINARY_DIR}/generated/texture_sampling_vulkan_placeholder.cpp)
     file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/generated)
-    # Generated into the build tree only; never committed and never copied to source/.
+    # 只生成到构建目录；从不提交，也不复制到 source/。
     file(WRITE ${TEXTURE_SAMPLING_VULKAN_PLACEHOLDER}
         "// Generated placeholder from CMakeLists.txt: source/texture_sampling/vulkan/main.cpp is not present yet.\n"
         "// It only exists so the vulkan_texture_sampling target links while the Vulkan demo is in progress.\n"
@@ -339,7 +339,7 @@ if (EXISTS ${SOURCE_DIR}/instancing/vulkan/main.cpp)
 else()
     set(INSTANCING_VULKAN_PLACEHOLDER ${CMAKE_BINARY_DIR}/generated/instancing_vulkan_placeholder.cpp)
     file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/generated)
-    # Generated into the build tree only; never committed and never copied to source/.
+    # 只生成到构建目录；从不提交，也不复制到 source/。
     file(WRITE ${INSTANCING_VULKAN_PLACEHOLDER}
         "// Generated placeholder from CMakeLists.txt: source/instancing/vulkan/main.cpp is not present yet.\n"
         "// It only exists so the vulkan_instancing target links while the Vulkan demo is in progress.\n"
@@ -364,7 +364,7 @@ add_graphics_demo(instancing
 #   shaders/render_to_texture_scene.hlsl   (VSMain/PSMain: pos+color + mvp -> offscreen bands)
 #   shaders/render_to_texture_present.hlsl (VSMain/PSMain: SV_VertexID fullscreen triangle + sampler)
 # The Vulkan sources live in source/render_to_texture/vulkan/*. Same placeholder pattern as the
-# other demos: until that directory has its main.cpp, a generated stub keeps vulkan_render_to_texture
+# 在该目录有 main.cpp 之前，生成的占位符保证 vulkan_render_to_texture
 # linkable; a re-configure (build.bat) swaps in the real sources once they exist.
 set(RENDER_TO_TEXTURE_VULKAN_SOURCES "")
 if (EXISTS ${SOURCE_DIR}/render_to_texture/vulkan/main.cpp)
@@ -374,7 +374,7 @@ if (EXISTS ${SOURCE_DIR}/render_to_texture/vulkan/main.cpp)
 else()
     set(RENDER_TO_TEXTURE_VULKAN_PLACEHOLDER ${CMAKE_BINARY_DIR}/generated/render_to_texture_vulkan_placeholder.cpp)
     file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/generated)
-    # Generated into the build tree only; never committed and never copied to source/.
+    # 只生成到构建目录；从不提交，也不复制到 source/。
     file(WRITE ${RENDER_TO_TEXTURE_VULKAN_PLACEHOLDER}
         "// Generated placeholder from CMakeLists.txt: source/render_to_texture/vulkan/main.cpp is not present yet.\n"
         "// It only exists so the vulkan_render_to_texture target links while the Vulkan demo is in progress.\n"
@@ -411,7 +411,7 @@ if (EXISTS ${SOURCE_DIR}/compute_shader/vulkan/main.cpp)
 else()
     set(COMPUTE_SHADER_VULKAN_PLACEHOLDER ${CMAKE_BINARY_DIR}/generated/compute_shader_vulkan_placeholder.cpp)
     file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/generated)
-    # Generated into the build tree only; never committed and never copied to source/.
+    # 只生成到构建目录；从不提交，也不复制到 source/。
     file(WRITE ${COMPUTE_SHADER_VULKAN_PLACEHOLDER}
         "// Generated placeholder from CMakeLists.txt: source/compute_shader/vulkan/main.cpp is not present yet.\n"
         "// It only exists so the vulkan_compute_shader target links while the Vulkan demo is in progress.\n"
@@ -435,7 +435,7 @@ add_graphics_demo(compute_shader
 # resolved to the single-sampled back buffer with ResolveSubresource + explicit transition barriers.
 # The Vulkan sources live in source/blending_msaa/vulkan/*. Same placeholder pattern as the other
 # demos: until that directory has its main.cpp, a generated stub keeps vulkan_blending_msaa linkable;
-# a re-configure (build.bat) swaps in the real sources once they exist.
+# 重新配置（build.bat）后一旦真实源文件存在就会换入。
 set(BLENDING_MSAA_VULKAN_SOURCES "")
 if (EXISTS ${SOURCE_DIR}/blending_msaa/vulkan/main.cpp)
     file(GLOB BLENDING_MSAA_VULKAN_SOURCES CONFIGURE_DEPENDS
@@ -444,7 +444,7 @@ if (EXISTS ${SOURCE_DIR}/blending_msaa/vulkan/main.cpp)
 else()
     set(BLENDING_MSAA_VULKAN_PLACEHOLDER ${CMAKE_BINARY_DIR}/generated/blending_msaa_vulkan_placeholder.cpp)
     file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/generated)
-    # Generated into the build tree only; never committed and never copied to source/.
+    # 只生成到构建目录；从不提交，也不复制到 source/。
     file(WRITE ${BLENDING_MSAA_VULKAN_PLACEHOLDER}
         "// Generated placeholder from CMakeLists.txt: source/blending_msaa/vulkan/main.cpp is not present yet.\n"
         "// It only exists so the vulkan_blending_msaa target links while the Vulkan demo is in progress.\n"
@@ -478,7 +478,7 @@ if (EXISTS ${SOURCE_DIR}/resize_swapchain_rebuild/vulkan/main.cpp)
 else()
     set(RESIZE_SWAPCHAIN_VULKAN_PLACEHOLDER ${CMAKE_BINARY_DIR}/generated/resize_swapchain_rebuild_vulkan_placeholder.cpp)
     file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/generated)
-    # Generated into the build tree only; never committed and never copied to source/.
+    # 只生成到构建目录；从不提交，也不复制到 source/。
     file(WRITE ${RESIZE_SWAPCHAIN_VULKAN_PLACEHOLDER}
         "// Generated placeholder from CMakeLists.txt: source/resize_swapchain_rebuild/vulkan/main.cpp is not present yet.\n"
         "// It only exists so the vulkan_resize_swapchain_rebuild target links while the Vulkan demo is in progress.\n"
@@ -514,7 +514,7 @@ if (EXISTS ${SOURCE_DIR}/compute_buffer_readback/vulkan/main.cpp)
 else()
     set(COMPUTE_BUFFER_READBACK_VULKAN_PLACEHOLDER ${CMAKE_BINARY_DIR}/generated/compute_buffer_readback_vulkan_placeholder.cpp)
     file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/generated)
-    # Generated into the build tree only; never committed and never copied to source/.
+    # 只生成到构建目录；从不提交，也不复制到 source/。
     file(WRITE ${COMPUTE_BUFFER_READBACK_VULKAN_PLACEHOLDER}
         "// Generated placeholder from CMakeLists.txt: source/compute_buffer_readback/vulkan/main.cpp is not present yet.\n"
         "// It only exists so the vulkan_compute_buffer_readback target links while the Vulkan demo is in progress.\n"
@@ -544,7 +544,7 @@ add_graphics_demo(compute_buffer_readback
 #   Both passes read the same 192-byte b0 constants block {viewProj, lightViewProj, world}.
 # The Vulkan sources live in source/shadow_map/vulkan/*. Same placeholder pattern as the other
 # demos: until that directory has its main.cpp, a generated stub keeps vulkan_shadow_map linkable;
-# a re-configure (build.bat) swaps in the real sources once they exist.
+# 重新配置（build.bat）后一旦真实源文件存在就会换入。
 set(SHADOW_MAP_VULKAN_SOURCES "")
 if (EXISTS ${SOURCE_DIR}/shadow_map/vulkan/main.cpp)
     file(GLOB SHADOW_MAP_VULKAN_SOURCES CONFIGURE_DEPENDS
@@ -553,7 +553,7 @@ if (EXISTS ${SOURCE_DIR}/shadow_map/vulkan/main.cpp)
 else()
     set(SHADOW_MAP_VULKAN_PLACEHOLDER ${CMAKE_BINARY_DIR}/generated/shadow_map_vulkan_placeholder.cpp)
     file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/generated)
-    # Generated into the build tree only; never committed and never copied to source/.
+    # 只生成到构建目录；从不提交，也不复制到 source/。
     file(WRITE ${SHADOW_MAP_VULKAN_PLACEHOLDER}
         "// Generated placeholder from CMakeLists.txt: source/shadow_map/vulkan/main.cpp is not present yet.\n"
         "// It only exists so the vulkan_shadow_map target links while the Vulkan demo is in progress.\n"
@@ -583,7 +583,7 @@ add_graphics_demo(shadow_map
 # comparing pixels, so this demo is NOT a pixel pair. The closing summary is an [INFO] line.
 # The Vulkan sources live in source/gpu_timing/vulkan/*. Same placeholder pattern as the other
 # demos: until that directory has its main.cpp, a generated stub keeps vulkan_gpu_timing linkable;
-# a re-configure (build.bat) swaps in the real sources once they exist.
+# 重新配置（build.bat）后一旦真实源文件存在就会换入。
 set(GPU_TIMING_VULKAN_SOURCES "")
 if (EXISTS ${SOURCE_DIR}/gpu_timing/vulkan/main.cpp)
     file(GLOB GPU_TIMING_VULKAN_SOURCES CONFIGURE_DEPENDS
@@ -592,7 +592,7 @@ if (EXISTS ${SOURCE_DIR}/gpu_timing/vulkan/main.cpp)
 else()
     set(GPU_TIMING_VULKAN_PLACEHOLDER ${CMAKE_BINARY_DIR}/generated/gpu_timing_vulkan_placeholder.cpp)
     file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/generated)
-    # Generated into the build tree only; never committed and never copied to source/.
+    # 只生成到构建目录；从不提交，也不复制到 source/。
     file(WRITE ${GPU_TIMING_VULKAN_PLACEHOLDER}
         "// Generated placeholder from CMakeLists.txt: source/gpu_timing/vulkan/main.cpp is not present yet.\n"
         "// It only exists so the vulkan_gpu_timing target links while the Vulkan demo is in progress.\n"
@@ -607,6 +607,134 @@ add_graphics_demo(gpu_timing
         ${SOURCE_DIR}/gpu_timing/d3d12/GpuTimingDemo.h
     VULKAN_SOURCES
         ${GPU_TIMING_VULKAN_SOURCES})
+
+# Deferred MRT：两个 pass，共同编成一个 d3d12_deferred_mrt / vulkan_deferred_mrt 目标对。
+#   Pass 1（G-buffer，shaders/deferred_mrt_gbuffer.hlsl）：depth_test 的旋转立方体写两个
+#   颜色附件 —— SV_Target0 R8G8B8A8_UNORM albedo 与 SV_Target1 R16G16B16A16_FLOAT 世界
+#   法线（编码为 n*0.5+0.5）—— 外加 D32_FLOAT 深度。面法线在每个片元里由插值后的
+#   立方体局部位置重建，并由 128 字节的 b0 {mvp, world} 块旋转。
+#   Pass 2（光照，shaders/deferred_mrt_lighting.hlsl）：全屏 SV_VertexID 三角形采样
+#   albedo（t0）、normal（t1）和 depth（t2，D32_FLOAT 纹理上的 R32_FLOAT SRV），用一个
+#   POINT/CLAMP 采样器，并写出后备缓冲：左半边 N.L 光照，右半边线性化
+#   深度可视化。显式 barrier：pass 2 之前两个颜色 RENDER_TARGET -> PIXEL_SHADER_RESOURCE，
+#   深度 DEPTH_WRITE -> PIXEL_SHADER_RESOURCE，pass 2 之后反向迁回。
+# Vulkan 源文件位于 source/deferred_mrt/vulkan/*。与其他示例相同的占位模式：
+# 在该目录有 main.cpp 之前，生成的占位符保证 vulkan_deferred_mrt 可链接；
+# 重新配置（build.bat）后一旦真实源文件存在就会换入。
+set(DEFERRED_MRT_VULKAN_SOURCES "")
+if (EXISTS ${SOURCE_DIR}/deferred_mrt/vulkan/main.cpp)
+    file(GLOB DEFERRED_MRT_VULKAN_SOURCES CONFIGURE_DEPENDS
+        ${SOURCE_DIR}/deferred_mrt/vulkan/*.cpp
+        ${SOURCE_DIR}/deferred_mrt/vulkan/*.h)
+else()
+    set(DEFERRED_MRT_VULKAN_PLACEHOLDER ${CMAKE_BINARY_DIR}/generated/deferred_mrt_vulkan_placeholder.cpp)
+    file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/generated)
+    # 只生成到构建目录；从不提交，也不复制到 source/。
+    file(WRITE ${DEFERRED_MRT_VULKAN_PLACEHOLDER}
+        "// Generated placeholder from CMakeLists.txt: source/deferred_mrt/vulkan/main.cpp is not present yet.\n"
+        "// It only exists so the vulkan_deferred_mrt target links while the Vulkan demo is in progress.\n"
+        "int main() { return 0; }\n")
+    set(DEFERRED_MRT_VULKAN_SOURCES ${DEFERRED_MRT_VULKAN_PLACEHOLDER})
+endif()
+add_graphics_demo(deferred_mrt
+    SHADER_SET deferred_mrt_gbuffer
+    HLSL ${SHADER_DIR}/deferred_mrt_gbuffer.hlsl
+    EXTRA_SHADER_SET deferred_mrt_lighting
+    EXTRA_HLSL ${SHADER_DIR}/deferred_mrt_lighting.hlsl
+    D3D12_SOURCES
+        ${SOURCE_DIR}/deferred_mrt/d3d12/main.cpp
+        ${SOURCE_DIR}/deferred_mrt/d3d12/DeferredMrtResources.h
+        ${SOURCE_DIR}/deferred_mrt/d3d12/DeferredMrtDemo.h
+    VULKAN_SOURCES
+        ${DEFERRED_MRT_VULKAN_SOURCES})
+
+# Resource states：一张离屏 R8G8B8A8_UNORM 纹理每帧走一遍显式状态循环，
+# 用 ResourceBarrier + 固定的 [STATE] 日志（D3D12 + Vulkan 目标对）。
+#   Pass 1（shaders/resource_states_scene.hlsl）：depth_test 旋转立方体 -> 离屏纹理
+#   （RENDER_TARGET）+ D32_FLOAT 深度（DEPTH_WRITE）。
+#   Pass 2（shaders/resource_states_display.hlsl）：全屏 SV_VertexID 三角形把 offscreen
+#   作为 t0 SRV（POINT/CLAMP）采样，并把取反的颜色写到后备缓冲。
+#   拷贝：RENDER_TARGET -> PIXEL_SHADER_RESOURCE -> COPY_SOURCE，CopyTextureRegion offscreen ->
+#   copyTarget（copyTarget 全程保持 COPY_DEST）。
+#   计算（shaders/resource_states_compute.hlsl，8x8 CSMain）：COPY_SOURCE -> UNORDERED_ACCESS，
+#   u0 UAV 原地给 offscreen 上色：rgb = rgb * 0.8 + (0.10, 0.04, 0)，UAV barrier，然后
+#   UNORDERED_ACCESS -> PIXEL_SHADER_RESOURCE 再做一次最终 display pass，然后
+#   PIXEL_SHADER_RESOURCE -> RENDER_TARGET 闭合循环。
+#   日志：每帧 5 行「[STATE] offscreen: <from> -> <to>」（RENDER_TARGET ->
+#   PIXEL_SHADER_RESOURCE -> COPY_SOURCE -> UNORDERED_ACCESS -> PIXEL_SHADER_RESOURCE ->
+#   RENDER_TARGET），--frames 30 共 150 行。
+# Vulkan 源文件位于 source/resource_states/vulkan/*。与其他示例相同的占位模式：
+# 在该目录有 main.cpp 之前，生成的占位符保证
+# vulkan_resource_states 可链接；重新配置（build.bat）后一旦真实源文件存在
+# 就会换入。
+set(RESOURCE_STATES_VULKAN_SOURCES "")
+if (EXISTS ${SOURCE_DIR}/resource_states/vulkan/main.cpp)
+    file(GLOB RESOURCE_STATES_VULKAN_SOURCES CONFIGURE_DEPENDS
+        ${SOURCE_DIR}/resource_states/vulkan/*.cpp
+        ${SOURCE_DIR}/resource_states/vulkan/*.h)
+else()
+    set(RESOURCE_STATES_VULKAN_PLACEHOLDER ${CMAKE_BINARY_DIR}/generated/resource_states_vulkan_placeholder.cpp)
+    file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/generated)
+    # 只生成到构建目录；从不提交，也不复制到 source/。
+    file(WRITE ${RESOURCE_STATES_VULKAN_PLACEHOLDER}
+        "// Generated placeholder from CMakeLists.txt: source/resource_states/vulkan/main.cpp is not present yet.\n"
+        "// It only exists so the vulkan_resource_states target links while the Vulkan demo is in progress.\n"
+        "int main() { return 0; }\n")
+    set(RESOURCE_STATES_VULKAN_SOURCES ${RESOURCE_STATES_VULKAN_PLACEHOLDER})
+endif()
+add_graphics_demo(resource_states
+    SHADER_SET resource_states_scene
+    HLSL ${SHADER_DIR}/resource_states_scene.hlsl
+    EXTRA_SHADER_SET resource_states_display
+    EXTRA_HLSL ${SHADER_DIR}/resource_states_display.hlsl
+    COMPUTE_SHADER_SET resource_states_compute
+    COMPUTE_HLSL ${SHADER_DIR}/resource_states_compute.hlsl
+    D3D12_SOURCES
+        ${SOURCE_DIR}/resource_states/d3d12/main.cpp
+        ${SOURCE_DIR}/resource_states/d3d12/ResourceStatesResources.h
+        ${SOURCE_DIR}/resource_states/d3d12/ResourceStatesDemo.h
+    VULKAN_SOURCES
+        ${RESOURCE_STATES_VULKAN_SOURCES})
+
+# Cubemap skybox：程序生成的 64x64 RGBA8 cubemap（6 个面：+X,-X,+Y,-Y,+Z,-Z，由
+# source/cubemap_skybox/CubemapSkyboxData.h 生成），在同一帧里被采样两次：
+#   1. 天空盒 pass（shaders/cubemap_skybox_sky.hlsl）：全屏三角形，无顶点缓冲，深度关闭，
+#      VS 由 SV_VertexID + 推送的基构造相机视线射线，PS 对 cubemap 采样；
+#   2. 物体 pass（shaders/cubemap_skybox.hlsl）：depth_test 立方体旋转，带 POSITION+NORMAL
+#      输入，深度 LESS + 写入，背面剔除；PS 用 reflect(-V, N) 对 cubemap 采样。
+# 两个 pass 共用一个根签名 / pipeline layout、一个描述符集（SAMPLED_IMAGE cube
+# 视图 + SAMPLER，LINEAR + CLAMP），以及 128 字节的 root-constant / push-constant 范围
+# （天空盒推 64 字节，物体推 128 字节 = mvp + world）。
+# D3D12：Texture2D DepthOrArraySize=6 + TEXTURECUBE SRV；Vulkan：CUBE_COMPATIBLE 图像 +
+# VK_IMAGE_VIEW_TYPE_CUBE；两端都按自顶向下上传同样的 6 个面。
+set(CUBEMAP_SKYBOX_VULKAN_SOURCES "")
+if (EXISTS ${SOURCE_DIR}/cubemap_skybox/vulkan/main.cpp)
+    file(GLOB CUBEMAP_SKYBOX_VULKAN_SOURCES CONFIGURE_DEPENDS
+        ${SOURCE_DIR}/cubemap_skybox/vulkan/*.cpp
+        ${SOURCE_DIR}/cubemap_skybox/vulkan/*.h)
+else()
+    set(CUBEMAP_SKYBOX_VULKAN_PLACEHOLDER ${CMAKE_BINARY_DIR}/generated/cubemap_skybox_vulkan_placeholder.cpp)
+    file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/generated)
+    # 只生成到构建目录；从不提交，也不复制到 source/。
+    file(WRITE ${CUBEMAP_SKYBOX_VULKAN_PLACEHOLDER}
+        "// Generated placeholder from CMakeLists.txt: source/cubemap_skybox/vulkan/main.cpp is not present yet.\n"
+        "// It only exists so the vulkan_cubemap_skybox target links while the Vulkan demo is in progress.\n"
+        "int main() { return 0; }\n")
+    set(CUBEMAP_SKYBOX_VULKAN_SOURCES ${CUBEMAP_SKYBOX_VULKAN_PLACEHOLDER})
+endif()
+add_graphics_demo(cubemap_skybox
+    SHADER_SET cubemap_skybox
+    HLSL ${SHADER_DIR}/cubemap_skybox.hlsl
+    EXTRA_SHADER_SET cubemap_skybox_sky
+    EXTRA_HLSL ${SHADER_DIR}/cubemap_skybox_sky.hlsl
+    D3D12_SOURCES
+        ${SOURCE_DIR}/cubemap_skybox/CubemapSkyboxData.h
+        ${SOURCE_DIR}/cubemap_skybox/d3d12/main.cpp
+        ${SOURCE_DIR}/cubemap_skybox/d3d12/CubemapSkyboxResources.h
+        ${SOURCE_DIR}/cubemap_skybox/d3d12/CubemapSkyboxDemo.h
+    VULKAN_SOURCES
+        ${SOURCE_DIR}/cubemap_skybox/CubemapSkyboxData.h
+        ${CUBEMAP_SKYBOX_VULKAN_SOURCES})
 
 # Build all HLSL outputs first; every demo executable depends on this target.
 add_custom_target(shaders DEPENDS ${SHADER_OUTPUTS})
