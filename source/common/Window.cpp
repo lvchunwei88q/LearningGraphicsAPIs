@@ -53,6 +53,11 @@ void Window::Create(int width, int height, const char* title, bool resizable) {
     // Background mode: verify / test runs must never steal focus from the window the user is
     // working in. Create the window unfocused and show it without activating it (WM_SIZE is
     // still delivered normally, so resize demos and --screenshot are unaffected).
+    // With GLFW_FOCUS_ON_SHOW=FALSE, GLFW itself shows the window with SW_SHOWNA (no
+    // activation). Do NOT add an extra ShowWindow(hwnd, SW_SHOWNOACTIVATE) after creation:
+    // re-showing an already shown window that way intermittently makes the Win32 Vulkan
+    // surface report currentExtent = 0x0, which sends the swap chain into repeated
+    // SUBOPTIMAL/OUT_OF_DATE rebuilds (seen as a rare 0xC0000005 in vulkan_depth_test).
     glfwWindowHint(GLFW_FOCUS_ON_SHOW, GLFW_FALSE);
     glfwWindowHint(GLFW_FOCUSED, GLFW_FALSE);
 
@@ -60,9 +65,6 @@ void Window::Create(int width, int height, const char* title, bool resizable) {
     if (!m_window) {
         throw std::runtime_error("glfwCreateWindow failed");
     }
-    // Win32: show without activating (SW_SHOWNOACTIVATE). Done before the resize subclass is
-    // installed so the initial show cannot look like a user resize request.
-    ShowWindow(glfwGetWin32Window(m_window), SW_SHOWNOACTIVATE);
     m_width = width;
     m_height = height;
     m_resizable = resizable;
