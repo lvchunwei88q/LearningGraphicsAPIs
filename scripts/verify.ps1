@@ -105,6 +105,17 @@
     Upper bound for the mean of the `[TIMING]` ms values. Default 5000: catches a unit
     mix-up (nanoseconds reported as milliseconds) without pinning a real number.
 
+.PARAMETER OnlyDemos
+    Run only the named demos instead of the whole set (bare demo names such as `gpu_timing`
+    or `shadow_map`, given as separate arguments or as one comma-separated list; a `d3d12_`
+    / `vulkan_` prefix is ignored): their `--frames` targets, their pixel pair, and their
+    functional / negative-control / timing checks. Meant for
+    fast local iteration together with -SkipBuild; without -SkipBuild the build step still
+    rebuilds everything. A name that was not built at all is reported as a FAIL row.
+    Default: empty (run every demo). The verdict line keeps its canonical shape, but its
+    counts describe only the selected demos, so a filtered run is a development aid - the
+    release gate is a run without -OnlyDemos.
+
 .EXAMPLE
     pwsh scripts/verify.ps1
     Clean rebuild, run all demos with --frames 120, print the table.
@@ -112,6 +123,12 @@
 .EXAMPLE
     pwsh scripts/verify.ps1 -SkipBuild -SkipPixel
     Reuse the binaries and skip the pixel check: the fastest smoke run.
+
+.EXAMPLE
+    pwsh scripts/verify.ps1 -SkipBuild -BuildTag dev -OnlyDemos gpu_timing,shadow_map
+    Re-run only the two named demos (their targets, the shadow_map pixel pair and the
+    gpu_timing structural check) on the binaries already built into out/dev/debug; the
+    machine-readable summary still lands in out/dev/debug/verify-summary.json.
 
 .EXAMPLE
     pwsh scripts/verify.ps1 -SkipBuild -Expect d3d12_texture
@@ -139,7 +156,8 @@ param(
     [string[]] $NegativeControlDemos = @('compute_buffer_readback'),
     [string[]] $TimingDemos = @('gpu_timing'),
     [double] $MinTimingAvgMs = 0.01,
-    [double] $MaxTimingAvgMs = 5000
+    [double] $MaxTimingAvgMs = 5000,
+    [string[]] $OnlyDemos = @()
 )
 
 Set-StrictMode -Version Latest
@@ -189,6 +207,22 @@ function Test-Whitelisted([string]$Line, [string[]]$Patterns) {
     return $false
 }
 
+# Write a JSON document (UTF-8, no BOM) to $Path; the parent directory must exist. Used for
+# the machine-readable summary out/<...>/verify-summary.json, never for the verdict itself.
+function Write-JsonFile([string]$Path, $Object) {
+    $dir = Split-Path -Parent $Path
+    if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
+    $json = $Object | ConvertTo-Json -Depth 8
+    [System.IO.File]::WriteAllText($Path, $json + "`n", (New-Object System.Text.UTF8Encoding($false)))
+}
+
+# -OnlyDemos filter, normalized to bare demo names ("d3d12_foo" -> "foo"). Accepts both
+# separate arguments and a comma-separated list (pwsh -File passes "a,b" as one string);
+# empty means every demo.
+$onlySet = @($OnlyDemos | ForEach-Object { $_ -split ',' } |
+    ForEach-Object { ($_.Trim() -replace '^(d3d12|vulkan)_', '') } |
+    Where-Object { $_ -ne '' } | Select-Object -Unique)
+
 # --- 1. Build ---------------------------------------------------------------------
 $buildOk = $true
 $buildStart = Get-Date   # used below to prove that the binaries really were rebuilt
@@ -236,6 +270,7 @@ if ($SkipBuild) {
 # --- 2. Discover executables ------------------------------------------------------
 $results = @()
 $pixelRows = @()
+$pixelDetails = @{}
 $functionalRows = @()
 $timingRows = @()
 $patterns = Get-Whitelist
@@ -280,6 +315,27 @@ if ($buildOk) {
                     Note          = 'missing target (expected but not built)'
                 }
             }
+        }
+
+        # -OnlyDemos keeps just the requested demos (both backends) for the --frames loop,
+        # the pixel pairs and the functional / negative-control / timing checks. A requested
+        # name that produced no executable at all is a FAIL row, not a silent skip.
+        if ($onlySet.Count -gt 0) {
+            $presentDemos = @($exes | ForEach-Object { $_.BaseName -replace '^(d3d12|vulkan)_', '' } | Select-Object -Unique)
+            foreach ($wanted in $onlySet) {
+                if ($presentDemos -notcontains $wanted) {
+                    $results += [pscustomobject]@{
+                        Target      = $wanted
+                        ExitCode    = '-'
+                        Errors      = '-'
+                        BadWarnings = '-'
+                        Result      = 'FAIL'
+                        Note        = 'requested by -OnlyDemos but not built'
+                    }
+                }
+            }
+            $exes = @($exes | Where-Object { $onlySet -contains ($_.BaseName -replace '^(d3d12|vulkan)_', '') })
+            Write-Host ("OnlyDemos filter: {0} ({1} executable(s) selected)" -f ($onlySet -join ', '), $exes.Count)
         }
 
         # --- 3./4. Run each demo headless and collect the verdict ---------------
@@ -471,6 +527,7 @@ if ($buildOk) {
         # here, otherwise a half-landed timing demo (only d3d12 built) would count as a green
         # structural check instead of showing up as a red row.
         foreach ($name in $TimingDemos) {
+            if ($onlySet.Count -gt 0 -and ($onlySet -notcontains $name)) { continue }
             $built = @($timingRows | Where-Object { $_.Demo -eq $name })
             if ($built.Count -eq 1) {
                 $present = ($built | ForEach-Object { $_.Backend }) -join '/'
@@ -591,6 +648,29 @@ if ($buildOk) {
                     if ($line -match 'pixels beyond tolerance \d+: \d+ \(([\d.]+)%\)') { $beyondText = $Matches[1] + '%' }
                     if ($line -match 'max channel delta: (\d+)')                         { $deltaText  = $Matches[1] }
                 }
+                # Numeric twin of the table row for verify-summary.json (the printed table
+                # keeps its string columns so existing logs stay comparable).
+                $detail = [ordered]@{
+                    TotalPixels    = $null
+                    DifferingPx    = $null
+                    BeyondPixels   = $null
+                    BeyondTolPct   = $null
+                    MaxDelta       = $null
+                }
+                foreach ($line in $compareOutput) {
+                    if ($line -match 'size \d+x\d+ \((\d+) px\)') {
+                        $detail.TotalPixels = [int]$Matches[1]
+                    } elseif ($line -match 'differing pixels \(any delta\): (\d+)') {
+                        $detail.DifferingPx = [int]$Matches[1]
+                    } elseif ($line -match 'pixels beyond tolerance \d+: (\d+) \(([\d.]+)%\)') {
+                        $detail.BeyondPixels = [int]$Matches[1]
+                        $detail.BeyondTolPct = [double]::Parse($Matches[2], [System.Globalization.NumberStyles]::Float,
+                            [System.Globalization.CultureInfo]::InvariantCulture)
+                    } elseif ($line -match 'max channel delta: (\d+)') {
+                        $detail.MaxDelta = [int]$Matches[1]
+                    }
+                }
+                $pixelDetails[$name] = $detail
                 $pixelRows += [pscustomobject]@{
                     Pair      = $name
                     BeyondTol = $beyondText
@@ -600,7 +680,11 @@ if ($buildOk) {
                 }
             }
             if ($pixelRows.Count -eq 0) {
-                Write-Host '    no pair with both d3d12 and vulkan build - pixel check skipped' -ForegroundColor Yellow
+                if ($onlySet.Count -gt 0) {
+                    Write-Host ("    no pixel-comparable demo selected by -OnlyDemos ({0})" -f ($onlySet -join ', ')) -ForegroundColor Yellow
+                } else {
+                    Write-Host '    no pair with both d3d12 and vulkan build - pixel check skipped' -ForegroundColor Yellow
+                }
             }
         }
 
@@ -616,6 +700,7 @@ if ($buildOk) {
         $functionalRows = @()
         Write-Header 'Functional checks (demos that are not pixel-comparable)'
         foreach ($name in $FunctionalDemos) {
+            if ($onlySet.Count -gt 0 -and ($onlySet -notcontains $name)) { continue }
             $pairFound = @()
             foreach ($backend in 'd3d12', 'vulkan') {
                 $targetName = "${backend}_$name"
@@ -677,6 +762,7 @@ if ($buildOk) {
         # non-zero exit plus a MISMATCH record and the "negative control OK" line. Running
         # this on every gate run is what keeps the numerical check honest.
         foreach ($name in $NegativeControlDemos) {
+            if ($onlySet.Count -gt 0 -and ($onlySet -notcontains $name)) { continue }
             foreach ($backend in 'd3d12', 'vulkan') {
                 $targetName = "${backend}_$name"
                 $exe = $exes | Where-Object { $_.BaseName -eq $targetName } | Select-Object -First 1
@@ -727,13 +813,44 @@ if ($buildOk) {
 }
 
 # --- 5. Report --------------------------------------------------------------------
+$summaryPath = Join-Path $buildDir 'verify-summary.json'
 Write-Header 'Regression table'
 if (-not $buildOk) {
     Write-Host 'Build step failed - no demo was executed.' -ForegroundColor Red
+    Write-JsonFile $summaryPath ([ordered]@{
+        schema = 1
+        generatedAt = (Get-Date).ToString('yyyy-MM-ddTHH:mm:ssK')
+        config = $Config
+        buildTag = $BuildTag
+        onlyDemos = @($onlySet)
+        ok = $false
+        verdict = 'VERIFY FAILED: build step failed'
+        error = 'build failed'
+        counts = [ordered]@{ targets = 0; targetsPass = 0; targetsFail = 0; pairs = 0; pairsPass = 0; pairsFail = 0; checks = 0; checksPass = 0; checksFail = 0 }
+        targets = @()
+        pixels = @()
+        functional = @()
+        timing = @()
+    })
     exit 1
 }
 if ($results.Count -eq 0) {
     Write-Host 'No executable found: nothing was verified.' -ForegroundColor Red
+    Write-JsonFile $summaryPath ([ordered]@{
+        schema = 1
+        generatedAt = (Get-Date).ToString('yyyy-MM-ddTHH:mm:ssK')
+        config = $Config
+        buildTag = $BuildTag
+        onlyDemos = @($onlySet)
+        ok = $false
+        verdict = 'VERIFY FAILED: no executable found'
+        error = 'no executable found'
+        counts = [ordered]@{ targets = 0; targetsPass = 0; targetsFail = 0; pairs = 0; pairsPass = 0; pairsFail = 0; checks = 0; checksPass = 0; checksFail = 0 }
+        targets = @()
+        pixels = @()
+        functional = @()
+        timing = @()
+    })
     exit 1
 }
 
@@ -794,13 +911,82 @@ $verdict = 'VERIFY OK, {0} target(s) {1} PASS, {2} pair(s) {3} PASS, {4} functio
     $results.Count, ($results.Count - $failed.Count), $pixelRows.Count,
     ($pixelRows.Count - $pixelFailed.Count), $checkDemos.Count, $checkPassed.Count
 
-if ($failed.Count -eq 0 -and $pixelFailed.Count -eq 0 -and $checkFailed.Count -eq 0) {
-    Write-Host $verdict -ForegroundColor Green
-    exit 0
-}
+$ok = ($failed.Count -eq 0 -and $pixelFailed.Count -eq 0 -and $checkFailed.Count -eq 0)
 $reasons = @()
 if ($failed.Count -gt 0) { $reasons += (($failed | ForEach-Object { $_.Target }) -join ', ') }
 if ($pixelFailed.Count -gt 0) { $reasons += (($pixelFailed | ForEach-Object { $_.Pair + ' (pixels)' }) -join ', ') }
 if ($checkFailed.Count -gt 0) { $reasons += (($checkFailed | ForEach-Object { $_.Demo + ' ' + $_.Backend + ' (functional)' }) -join ', ') }
-Write-Host ('VERIFY FAILED: ' + ($reasons -join ' | ')) -ForegroundColor Red
+$verdictText = if ($ok) { $verdict } else { 'VERIFY FAILED: ' + ($reasons -join ' | ') }
+
+# Machine-readable twin of the tables: <buildDir>/verify-summary.json (for a tagged run
+# that is out/<tag>/<config>/verify-summary.json). The printed verdict line above and the
+# exit code are unchanged; this file exists so two runs can be diffed per demo or per pair
+# (maxDelta, beyond-tolerance pixel count, verdict) without parsing table text.
+$pixelJson = @()
+foreach ($row in $pixelRows) {
+    $d = $null
+    if ($pixelDetails.ContainsKey($row.Pair)) { $d = $pixelDetails[$row.Pair] }
+    $pixelJson += [ordered]@{
+        pair         = $row.Pair
+        result       = $row.Result
+        beyondTolPct = $(if ($null -ne $d) { $d.BeyondTolPct } else { $null })
+        beyondPixels = $(if ($null -ne $d) { $d.BeyondPixels } else { $null })
+        differingPx  = $(if ($null -ne $d) { $d.DifferingPx } else { $null })
+        maxDelta     = $(if ($null -ne $d) { $d.MaxDelta } else { $null })
+        totalPixels  = $(if ($null -ne $d) { $d.TotalPixels } else { $null })
+        note         = $row.Note
+    }
+}
+$timingJson = @()
+foreach ($row in $timingRows) {
+    $avg = $row.AvgMs
+    $avgNum = 0.0
+    if ($avg -is [string] -and [double]::TryParse($avg, [System.Globalization.NumberStyles]::Float,
+            [System.Globalization.CultureInfo]::InvariantCulture, [ref]$avgNum)) { $avg = $avgNum }
+    $timingJson += [ordered]@{
+        demo    = $row.Demo
+        backend = $row.Backend
+        records = $row.Records
+        avgMs   = $avg
+        result  = $row.Result
+        note    = $row.Note
+    }
+}
+Write-JsonFile $summaryPath ([ordered]@{
+    schema          = 1
+    generatedAt     = (Get-Date).ToString('yyyy-MM-ddTHH:mm:ssK')
+    config          = $Config
+    buildTag        = $BuildTag
+    onlyDemos       = @($onlySet)
+    frames          = $Frames
+    pixelCheck      = (-not $SkipPixel)
+    pixelFrames     = $PixelFrames
+    freezeTime      = $FreezeTime
+    pixelTolerance  = $PixelTolerance
+    pixelMaxDiffPct = $PixelMaxDiffPct
+    ok              = $ok
+    verdict         = $verdictText
+    counts          = [ordered]@{
+        targets     = $results.Count
+        targetsPass = ($results.Count - $failed.Count)
+        targetsFail = $failed.Count
+        pairs       = $pixelRows.Count
+        pairsPass   = ($pixelRows.Count - $pixelFailed.Count)
+        pairsFail   = $pixelFailed.Count
+        checks      = $checkDemos.Count
+        checksPass  = $checkPassed.Count
+        checksFail  = ($checkDemos.Count - $checkPassed.Count)
+    }
+    targets         = @($results)
+    pixels          = @($pixelJson)
+    functional      = @($functionalRows)
+    timing          = @($timingJson)
+})
+Write-Host "Machine-readable summary: $summaryPath"
+
+if ($ok) {
+    Write-Host $verdict -ForegroundColor Green
+    exit 0
+}
+Write-Host $verdictText -ForegroundColor Red
 exit 1
