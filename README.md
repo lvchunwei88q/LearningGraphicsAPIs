@@ -17,7 +17,7 @@ built from the same HLSL shader and driven by the same command line. The order m
 order in [docs/learning-path.md](docs/learning-path.md); that page also says which demos are still
 in progress.
 
-Current gate (as of the `resource_states` docs commit, measured 2026-12-29): `VERIFY OK, 30 target(s) 30 PASS, 13 pair(s) 13 PASS, 3 functional check(s) 3 PASS` — 30 targets = 15 demo pairs × 2 backends, 13 pixel pairs, 3 checks (resize counted once per demo + the `compute_buffer_readback` negative control + the `gpu_timing` structural timing check); full baseline in [docs/verification.md](docs/verification.md).
+Current gate (as of master@a1a19e8, measured 2026-12-30): `VERIFY OK, 30 target(s) 30 PASS, 13 pair(s) 13 PASS, 3 functional check(s) 3 PASS` — 30 targets = 15 demo pairs × 2 backends, 13 pixel pairs, 3 checks (resize counted once per demo + the `compute_buffer_readback` negative control + the `gpu_timing` structural timing check); full baseline in [docs/verification.md](docs/verification.md).
 
 | Directory | Docs page | Description |
 | --- | --- | --- |
@@ -106,7 +106,7 @@ out/release/bin/...                            # same names for Release
 out/<tag>/debug/bin/...                        # tagged build, see below
 ```
 
-`<demo>` is every demo in the Contents table — 30 executables today (15 pairs: every demo including `resource_states` now ships on both backends; the dated gate baseline above records the 30-target run at the `resource_states` docs commit, measured 2026-12-29). A tagged build keeps
+`<demo>` is every demo in the Contents table — 30 executables today (15 pairs: every demo including `resource_states` now ships on both backends; the dated gate baseline above records the 30-target run at master@a1a19e8, measured 2026-12-30). A tagged build keeps
 its own tree (`build.bat clean orion` -> `out/orion/debug`), so two people can build at the same time
 without deleting each other's binaries; `pwsh scripts/verify.ps1 -BuildTag orion` uses the same tree.
 The default `out/debug` is unchanged.

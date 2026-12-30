@@ -143,8 +143,8 @@ explains must fail the gate - that is the point of the whitelist.
 ## Baseline on master (648d352, historical)
 
 The first recorded baseline, kept for comparison because it is the smallest one: four targets, no
-pixel step yet. **It is not the current expectation** - the repository now builds 24 targets
-(12 demo pairs) and the gate also compares the two backends pixel by pixel; the live numbers are in
+pixel step yet. **It is not the current expectation** - the repository now builds 30 targets
+(15 demo pairs) and the gate also compares the two backends pixel by pixel; the live numbers are in
 [Cross-backend pixel gate](#cross-backend-pixel-gate) below.
 
 Recorded 2026-12-28, Debug build, `--frames 120`, single run of
@@ -361,16 +361,19 @@ differed and they differed by one unit, on the two demos that use `frac()` in a 
 `resize_swapchain_rebuild` is absent from the pixel table, by design: it is a functional check
 (see below) because two captures taken while a window is being resized are not comparable.
 
-### Current baseline: after batch 4 (`shadow_map` + `gpu_timing`) - 24 targets / 10 pairs / 3 functional checks
+### Current baseline: after batch 5 (`deferred_mrt` + `cubemap_skybox` + `resource_states`) - 30 targets / 13 pairs / 3 functional checks
 
-Re-measured on master after `shadow_map` and both `gpu_timing` backends landed (`pwsh scripts/verify.ps1
--BuildTag oriong`, Debug, clean build; master at `f30b4e7`, plus the gate/script update in this
-commit, measured 2026-12-29). 24 targets = 12 demos x 2 backends; 10 of them form pixel pairs
-(table below); the structural timing check is not a pair and reads from the same run:
-`gpu_timing d3d12` 120 records, avg `0.099 ms` PASS, `gpu_timing vulkan` 120 records, avg `0.089 ms`
-PASS (logs: `frames=120 total_ms=11.8542 avg_ms=0.0988 min_ms=0.0700 max_ms=0.1354` on D3D12 and
-`frames=120 total_ms=10.6557 avg_ms=0.0888 min_ms=0.0696 max_ms=0.1390` on Vulkan - the two
-backends differ, which is expected and is exactly why the gate does not compare them):
+Re-measured on master at `a1a19e8` (clean build + full gate, Debug, `pwsh scripts/verify.ps1
+-BuildTag t53`, measured 2026-12-30). 30 targets = 15 demos x 2 backends; 13 of them form pixel
+pairs (table below); the structural timing check is not a pair and reads from the same run:
+`gpu_timing d3d12` 120 records, avg `0.085 ms` PASS, `gpu_timing vulkan` 120 records, avg
+`0.080 ms` PASS (averages differ between backends and between runs by design - the gate only
+checks the shape). Functional checks: `resize_swapchain_rebuild` PASS on both backends (d3d12
+4 stages / 26 resize records, vulkan 4 stages / 25 resize records) and the
+`compute_buffer_readback` negative control PASS on both backends (exit 1 as required). Overall
+verdict: OK, 30 targets 30 PASS, 13 pairs 13 PASS, 3 functional checks 3 PASS (tail line under
+"Extending the gate"; machine-readable `out/t53/debug/verify-summary.json`, counts targets
+30/30, pairs 13/13, checks 3/3).
 
 | Pair | Pixels beyond tolerance | Max channel delta | Result | Note |
 | --- | --- | --- | --- | --- |
@@ -379,16 +382,30 @@ backends differ, which is expected and is exactly why the gate does not compare 
 | `resource_binding` | 0.000% | 0 | PASS | bit-identical once frozen |
 | `texture_sampling` | 0.000% | 0 | PASS | |
 | `instancing` | 0.000% | 0 | PASS | |
-| `render_to_texture` | 0.000% | 1 | PASS | 2 pixels 1 LSB apart (`frac()` rounding), still inside the tolerance |
-| `compute_shader` | 0.000% | 1 | PASS | same 1-LSB story on the plasma `frac()` band |
+| `render_to_texture` | 0.000% (2 of 921,600 px differ) | 1 | PASS | 2 pixels 1 LSB apart (`frac()` rounding), still inside the tolerance |
+| `compute_shader` | 0.000% (1,568 of 921,600 px differ) | 1 | PASS | same 1-LSB story on the plasma `frac()` band |
 | `blending_msaa` | 0.000% | 0 | PASS | bit-identical once frozen, including the 4x MSAA resolve |
 | `compute_buffer_readback` | 0.000% | 0 | PASS | bit-identical readback, not just each backend against its CPU reference |
 | `shadow_map` | 0.001% (6 of 921,600 px) | 29 | PASS | 3x3 PCF tap 1-ULP flip on shadow outlines; known boundary, see below |
+| `deferred_mrt` | 0.000% | 0 | PASS | bit-identical once frozen (G-buffer + lighting pass, batch 5) |
+| `cubemap_skybox` | 0.000% (4 of 921,600 px differ) | 1 | PASS | 4 pixels 1 LSB apart from cube-face sampling rounding; known LSB boundary, see below |
+| `resource_states` | 0.000% | 0 | PASS | bit-identical once frozen (offscreen texture through the five-state cycle, batch 5) |
 
-**10 of 10 pairs pass.** Nine of them are unchanged from the batch-3 run (eight at `maxDelta 0`,
-`render_to_texture` and `compute_shader` at `maxDelta 1`). `shadow_map` is the one pair that is
-not bit-identical and the only pair whose `maxDelta` is not 0 or 1; the next paragraph states
-exactly what it is and what was ruled out.
+**13 of 13 pairs pass.** Nine pairs are bit-identical (`maxDelta 0`); `render_to_texture` (2 px)
+and `compute_shader` (1,568 px) stay at `maxDelta 1` from `frac()` rounding; the three batch-5
+pairs behave as follows: `deferred_mrt` and `resource_states` are byte-identical across backends
+at the frozen phase, and `cubemap_skybox` differs in 4 pixels by 1 LSB (next paragraph).
+`shadow_map` is the one pair whose `maxDelta` is neither 0 nor 1; its boundary is stated below.
+
+**Known boundary: `cubemap_skybox` - 4 pixels 1 LSB apart, `maxDelta 1`.** At
+`--frames 30 --freeze-time 0.723` the two 1280x720 captures differ in **4 of 921,600 pixels**
+(0.00043%), all four inside the 8/255 tolerance band, so the pair passes with 0.000% beyond
+tolerance. Both backends build the same procedural 6-face cube map and upload the faces in the
+same order; the difference sits on sky/reflection pixels where DXIL and SPIR-V round the
+interpolated cube-face sample one ULP apart, the same class of rounding as the `frac()` rows
+above. Accepted as a known LSB boundary: it is not bit-identical, but no pixel crosses the
+tolerance band, and a real cube-map face-order or seam mistake shows up as thousands of pixels,
+not four.
 
 **Known boundary: `shadow_map` - 6 pixels beyond tolerance, `maxDelta 29`.** At
 `--frames 30 --freeze-time 0.723` the two 1280x720 captures differ in **6 of 921,600 pixels**
@@ -454,8 +471,8 @@ A functional check `FAIL`s with a note that names the reason (`only N stage reco
 >= 4 (does the demo support --resize-test?)`, `only N resize record(s), need >= 3 (nothing
 was rebuilt?)`, `exit N`, `[ERROR] present`, `killed after N s`), so a placeholder target is
 reported as "the demo does not implement `--resize-test`" rather than as a mysterious pixel
-failure. Current state (`24` targets, batch 4 + `gpu_timing` complete, `-BuildTag oriong` on
-master): both
+failure. Current state (30 targets, batch 5 complete, `-BuildTag t53` on master at `a1a19e8`,
+measured 2026-12-30): both
 backends `PASS` -
 `d3d12` 4 stages / 26 resize records, `vulkan` 4 stages / 25 resize records (three
 `[resize] swap chain rebuilt` lines, 960x540, 1600x900 and 1280x720, each handing the old
@@ -605,14 +622,14 @@ build or the gate.
   `--expect-failure` mode and add its name to `-NegativeControlDemos`, otherwise the check
   is never proven to be able to fail.
 - The last line is the machine-readable verdict, so a log can be scraped without parsing
-  the tables. Counts are: `target(s)` = every executable the gate runs (12 demos x 2
-  backends = 24), `pair(s)` = demos compared cross-backend by pixels (10, i.e. every demo
+  the tables. Counts are: `target(s)` = every executable the gate runs (15 demos x 2
+  backends = 30), `pair(s)` = demos compared cross-backend by pixels (13, i.e. every demo
   except the functional and timing demos), `functional check(s)` = functional demos plus
   timing (structural) demos, one per demo and not one per backend row (3 today:
   `resize_swapchain_rebuild` + the `compute_buffer_readback` negative control + `gpu_timing`):
 
   ```
-  VERIFY OK, 24 target(s) 24 PASS, 10 pair(s) 10 PASS, 3 functional check(s) 3 PASS
+  VERIFY OK, 30 target(s) 30 PASS, 13 pair(s) 13 PASS, 3 functional check(s) 3 PASS
   ```
   and when something is red, the same line turns into `VERIFY FAILED:` followed by the
   failed rows (`vulkan_<demo>`, `<demo> (pixels)`, `<demo> vulkan (functional)`), so a
