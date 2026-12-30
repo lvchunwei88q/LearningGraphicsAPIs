@@ -30,8 +30,8 @@
 // 每帧绘制调用：2 次（立方体一次 DrawIndexedInstanced，全屏 present 三角形一次 DrawInstanced）。
 // ---------------------------------------------------------------------------
 //
-// Draw calls per frame: 2 (one DrawIndexedInstanced for the cube, one DrawInstanced for the
-// fullscreen present triangle).
+// 每帧绘制调用：2 次（立方体一次 DrawIndexedInstanced，全屏 present 三角形一次 DrawInstanced）。
+// （即全屏呈现三角形）。
 // ---------------------------------------------------------------------------
 #pragma once
 
@@ -172,7 +172,7 @@ private:
         m_context->EndFrame(slot, cmdList);
     }
 
-    d3d12::Context* m_context = nullptr; // owned by DemoRunner
+    d3d12::Context* m_context = nullptr; // 由 DemoRunner 持有
     RenderToTextureResources m_resources;
 };
 

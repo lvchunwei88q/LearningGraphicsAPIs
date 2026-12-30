@@ -37,7 +37,7 @@
 //        binding 1：VK_DESCRIPTOR_TYPE_SAMPLER        FRAGMENT（gSampler）
 //      + 0 个 push constants。采样器 POINT（VK_FILTER_NEAREST）+ CLAMP_TO_EDGE，maxLod FLT_MAX
 //      （D3D12：静态采样器 s0，D3D12_FILTER_MIN_MAG_MIP_POINT，CLAMP）。
-//      (D3D12: static sampler s0, D3D12_FILTER_MIN_MAG_MIP_POINT, CLAMP).
+//      （D3D12：静态采样器 s0，D3D12_FILTER_MIN_MAG_MIP_POINT，CLAMP）。
 // 一帧中的资源布局（Vulkan <-> D3D12）：
 //   帧开始             ：image = GENERAL                                <-> UNORDERED_ACCESS
 //   compute dispatch   ：在 GENERAL 中通过 STORAGE_IMAGE 视图（u0）写入
@@ -47,11 +47,11 @@
 //   barrier B（demo）  ：SHADER_READ_ONLY_OPTIMAL -> GENERAL            <-> PIXEL_SHADER_RESOURCE -> UNORDERED_ACCESS
 //                        srcStage FRAGMENT_SHADER / SHADER_READ -> dstStage COMPUTE_SHADER / SHADER_WRITE
 //   后台缓冲           ：由 VkContext::RenderPass() 处理（final PRESENT_SRC_KHR）；无需手动屏障
-//   back buffer           : handled by VkContext::RenderPass() (final PRESENT_SRC_KHR); no manual barrier
+//   后台缓冲           ：由 VkContext::RenderPass() 处理（final PRESENT_SRC_KHR）；无需手动屏障
 // Dispatch 几何：[numthreads(8, 8, 1)] -> groups = ceil(width / 8) x ceil(height / 8)，
 // 所以 1280x720 = 160 x 90 x 1 组 = 921,600 线程，每个线程都在范围内（着色器也保留
 // 防御性边界保护，跳过范围外线程而不写入）。
-// a defensive bounds guard that skips out-of-range threads without writing).
+// 防御性边界保护，跳过范围外线程而不写入）。
 // Compute 相关部分的 D3D12 <-> Vulkan 对应：
 //   compute 根签名 b0 16B 根常量           <-> compute 管线布局 push constant range 16B，COMPUTE 阶段
 //   UAV 描述符表（u0）                     <-> 描述符 set 0 binding 0（STORAGE_IMAGE），compute 布局
@@ -100,7 +100,7 @@ public:
     // RGBA8_UNORM：与 render_to_texture 的离屏目标格式相同，因此未修改的 present
     // 着色器可以直接工作；写入自动钳制到 [0,1]。见 compute_plasma.hlsl。
     static constexpr VkFormat kTextureFormat = VK_FORMAT_R8G8B8A8_UNORM;
-    static constexpr uint32_t kThreadGroupSize = 8; // must match [numthreads(8, 8, 1)] in compute_plasma.hlsl
+    static constexpr uint32_t kThreadGroupSize = 8; // 必须匹配 compute_plasma.hlsl 中的 [numthreads(8, 8, 1)]
 
     void Init(vk::Context& context) {
         m_context = &context;
@@ -117,7 +117,7 @@ public:
     uint32_t DispatchGroupsX() const { return (m_context->Extent().width + kThreadGroupSize - 1) / kThreadGroupSize; }
     uint32_t DispatchGroupsY() const { return (m_context->Extent().height + kThreadGroupSize - 1) / kThreadGroupSize; }
 
-    // --- compute pass ---
+    // --- 计算 pass ---
     VkPipelineLayout ComputePipelineLayout() const { return m_computePipelineLayout; }
     VkPipeline ComputePipeline() const { return m_computePipeline; }
     VkDescriptorSet ComputeDescriptorSet() const { return m_computeDescriptorSet; }
@@ -146,14 +146,14 @@ public:
 
         // 销毁顺序与创建严格相反：管线引用其布局；管线布局引用描述符集布局；
         // 池拥有集；采样器和采样视图已写入 present 集；视图包装图像。
-        // sampler and the sampled view were written into the present set; the views wrap the image.
+        // 采样器和采样视图已写入 present 集；视图包装图像。
         if (m_presentPipeline) vkDestroyPipeline(device, m_presentPipeline, nullptr);
         if (m_computePipeline) vkDestroyPipeline(device, m_computePipeline, nullptr);
         if (m_presentPipelineLayout) vkDestroyPipelineLayout(device, m_presentPipelineLayout, nullptr);
         if (m_computePipelineLayout) vkDestroyPipelineLayout(device, m_computePipelineLayout, nullptr);
-        if (m_presentDescriptorPool) vkDestroyDescriptorPool(device, m_presentDescriptorPool, nullptr); // frees the set
+        if (m_presentDescriptorPool) vkDestroyDescriptorPool(device, m_presentDescriptorPool, nullptr); // 同时释放描述符集
         if (m_presentSetLayout) vkDestroyDescriptorSetLayout(device, m_presentSetLayout, nullptr);
-        if (m_computeDescriptorPool) vkDestroyDescriptorPool(device, m_computeDescriptorPool, nullptr); // frees the set
+        if (m_computeDescriptorPool) vkDestroyDescriptorPool(device, m_computeDescriptorPool, nullptr); // 同时释放描述符集
         if (m_computeSetLayout) vkDestroyDescriptorSetLayout(device, m_computeSetLayout, nullptr);
         if (m_sampler) vkDestroySampler(device, m_sampler, nullptr);
         if (m_textureStorageView) vkDestroyImageView(device, m_textureStorageView, nullptr);
@@ -202,7 +202,7 @@ private:
         imageInfo.mipLevels = 1;
         imageInfo.arrayLayers = 1;
         imageInfo.samples = VK_SAMPLE_COUNT_1_BIT;
-        imageInfo.tiling = VK_IMAGE_TILING_OPTIMAL; // required for storage images
+        imageInfo.tiling = VK_IMAGE_TILING_OPTIMAL; // 存储图像必须使用 optimal tiling
         imageInfo.usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
         imageInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
         imageInfo.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
@@ -275,7 +275,7 @@ private:
         VK_CHECK(vkQueueSubmit(queue, 1, &submit, VK_NULL_HANDLE));
         VK_CHECK(vkQueueWaitIdle(queue));
 
-        vkDestroyCommandPool(device, initPool, nullptr); // also frees initCmd
+        vkDestroyCommandPool(device, initPool, nullptr); // 同时释放 initCmd
 
         LOG_INFO("[Compute] UAV %ux%u R8G8B8A8_UNORM (VkImage STORAGE|SAMPLED, initial -> GENERAL) ready: storage view + sampled view; dispatch %ux%ux1 groups of %ux%u threads; present reuses render_to_texture_present.hlsl with POINT+CLAMP",
                  extent.width, extent.height, DispatchGroupsX(), DispatchGroupsY(),
@@ -332,7 +332,7 @@ private:
             binding.binding = 0;
             binding.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
             binding.descriptorCount = 1;
-            binding.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT; // only the compute shader writes gOutput
+            binding.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT; // 只有计算着色器写入 gOutput
             VkDescriptorSetLayoutCreateInfo layoutInfo{};
             layoutInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
             layoutInfo.bindingCount = 1;
@@ -357,9 +357,9 @@ private:
             VK_CHECK(vkAllocateDescriptorSets(device, &setAlloc, &m_computeDescriptorSet));
 
             VkDescriptorImageInfo storageInfo{};
-            storageInfo.sampler = VK_NULL_HANDLE; // ignored for STORAGE_IMAGE
+            storageInfo.sampler = VK_NULL_HANDLE; // 对 STORAGE_IMAGE 忽略
             storageInfo.imageView = m_textureStorageView;
-            storageInfo.imageLayout = VK_IMAGE_LAYOUT_GENERAL; // storage images are accessed in GENERAL
+            storageInfo.imageLayout = VK_IMAGE_LAYOUT_GENERAL; // 存储图像在 GENERAL 布局中访问
 
             VkWriteDescriptorSet write{};
             write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
@@ -409,9 +409,9 @@ private:
             VK_CHECK(vkAllocateDescriptorSets(device, &setAlloc, &m_presentDescriptorSet));
 
             VkDescriptorImageInfo imageInfo{};
-            imageInfo.sampler = VK_NULL_HANDLE; // ignored for SAMPLED_IMAGE
+            imageInfo.sampler = VK_NULL_HANDLE; // 对 SAMPLED_IMAGE 忽略
             imageInfo.imageView = m_textureSampledView;
-            imageInfo.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL; // matches barrier A in the demo
+            imageInfo.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL; // 与 demo 中的 barrier A 一致
 
             VkDescriptorImageInfo samplerInfo{};
             samplerInfo.sampler = m_sampler;
@@ -544,7 +544,7 @@ private:
             raster.depthClampEnable = VK_FALSE;
             raster.rasterizerDiscardEnable = VK_FALSE;
             raster.polygonMode = VK_POLYGON_MODE_FILL;
-            raster.cullMode = VK_CULL_MODE_NONE; // fullscreen triangle: always cover the viewport
+            raster.cullMode = VK_CULL_MODE_NONE; // 全屏三角形：始终覆盖整个视口
             raster.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
             raster.depthBiasEnable = VK_FALSE;
             raster.lineWidth = 1.0f;
@@ -653,7 +653,7 @@ private:
         vkCmdPipelineBarrier(cmd, srcStage, dstStage, 0, 0, nullptr, 0, nullptr, 1, &barrier);
     }
 
-    vk::Context* m_context = nullptr; // owned by DemoRunner (lives longer than the demo)
+    vk::Context* m_context = nullptr; // 由 DemoRunner 持有（生命周期比 demo 长）
 
     // UAV/SRV 纹理：一张图像，两个视图（storage / sampled）。
     VkImage m_textureImage = VK_NULL_HANDLE;

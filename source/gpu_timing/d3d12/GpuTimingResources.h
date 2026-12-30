@@ -202,7 +202,7 @@ private:
         param.ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
         param.Constants.ShaderRegister = 0; // depth_test.hlsl 中的 register(b0)
         param.Constants.RegisterSpace = 0;
-        param.Constants.Num32BitValues = 16; // 64 bytes = sizeof(float4x4)
+        param.Constants.Num32BitValues = 16; // 64 字节 = sizeof(float4x4)
         param.ShaderVisibility = D3D12_SHADER_VISIBILITY_VERTEX;
 
         D3D12_ROOT_SIGNATURE_DESC desc{};

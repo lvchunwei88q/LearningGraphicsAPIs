@@ -4,7 +4,7 @@
 // BlendingMsaaResources.h 一次性创建所有内容（4x MSAA 颜色 + 深度目标、单采样
 // resolved 图像、离屏 render pass + framebuffer、立方体/四边形缓冲、POINT 采样器 + present
 // 描述符集、不透明 + 透明 MSAA 管线、全屏 present 管线）。本文件录制一帧：
-// records one frame:
+//    录制一帧：
 //   PASS 1 —— 不透明 + 透明几何进入 4x MSAA render pass
 //     vkCmdBeginRenderPass(renderPass = m_resources.RenderPass(), framebuffer = offscreen,
 //                          clear color = common::kClearColor, clear depth = 1.0)
@@ -13,7 +13,7 @@
 //       绑定透明管线，推送 mvpQuads，绑定四边形 VB（无索引缓冲），
 //            vkCmdDraw(30, 1, 0, 0)                    -> 5 个四边形 * 2 个三角形，远 -> 近
 //     vkCmdEndRenderPass
-//     vkCmdEndRenderPass
+//     vkCmdEndRenderPass（结束 render pass）
 //   RESOLVE + PRESENT —— 4x MSAA 颜色 -> resolved 图像 -> swap chain
 //     BARRIER 1：MSAA 颜色     COLOR_ATTACHMENT_OPTIMAL -> TRANSFER_SRC_OPTIMAL   (D3D12: RENDER_TARGET  -> RESOLVE_SOURCE)
 //     vkCmdResolveImage(MSAA 颜色 -> resolved 单采样 RGBA8 图像)                  (D3D12: ResolveSubresource)
@@ -23,7 +23,7 @@
 //                   采样 resolved 图像，vkCmdDraw(3, 1, 0, 0)
 //     BARRIER 4：resolved 图像 SHADER_READ_ONLY_OPTIMAL -> TRANSFER_DST_OPTIMAL（下一帧 resolve 目标）
 //     vkEndCommandBuffer -> m_context->EndFrame(frame)（提交 + present + 可选 --screenshot 拷贝）
-//     vkEndCommandBuffer -> m_context->EndFrame(frame) (submit + present + optional --screenshot copy)
+//     vkEndCommandBuffer -> m_context->EndFrame(frame)（提交 + present + 可选 --screenshot 拷贝）
 // 为什么每个屏障都需要（D3D12 孪生实现在 source/blending_msaa/d3d12/BlendingMsaaDemo.h）：
 //   * BARRIER 1：render pass 让 4x 颜色图像留在 COLOR_ATTACHMENT_OPTIMAL；vkCmdResolveImage
 //     把它作为 transfer 源读取（规范：srcImageLayout 必须是 TRANSFER_SRC_OPTIMAL 或 GENERAL），
@@ -39,13 +39,13 @@
 //   深度无需屏障：留在 render pass 内（loadOp CLEAR，storeOp DONT_CARE）。
 //   swap-chain 图像无需手动屏障：vk::Context 的 render pass 依次转换
 //   UNDEFINED -> COLOR_ATTACHMENT_OPTIMAL -> PRESENT_SRC_KHR。
-//   UNDEFINED -> COLOR_ATTACHMENT_OPTIMAL -> PRESENT_SRC_KHR.
+//   UNDEFINED -> COLOR_ATTACHMENT_OPTIMAL -> PRESENT_SRC_KHR。
 // 关于 D3D12 孪生实现的四个屏障：D3D12 直接解析到 swap-chain 后台缓冲
 // （PRESENT -> RESOLVE_DEST -> PRESENT），因此其后台缓冲屏障 2、3 在 Vulkan 没有对应物
 // （swap chain 图像只被 present pass 作为 COLOR_ATTACHMENT 触碰）。Vulkan 额外的一步是
 // 单采样中间图像和把它 1:1 拷贝到 swap chain 的全屏 POINT present——原因见
 // BlendingMsaaResources.h 顶部长注释。
-// onto the swap chain — see the long comment at the top of BlendingMsaaResources.h for why.
+// 拷贝到 swap chain —— 原因见 BlendingMsaaResources.h 顶部长注释。
 // 每帧工作：1 次索引绘制（36 索引）+ 1 次非索引绘制（30 顶点）+ 1 次 resolve + 1 个全屏三角形。
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
@@ -87,7 +87,7 @@ private:
     void RenderFrame(float time) {
         const vk::Frame frame = m_context->BeginFrame();
         if (frame.cmd == VK_NULL_HANDLE) {
-            return; // swap chain out of date: frame is void, just skip it (fixed-size window: should not happen)
+            return; // swap chain 无效：帧作废，直接跳过（固定尺寸窗口下不应发生）
         }
         VkCommandBuffer cmd = frame.cmd;
         const VkExtent2D extent = m_context->Extent();
@@ -99,7 +99,7 @@ private:
 
         // 每帧矩阵——与 D3D12 孪生实现相同的表达式和顺序，因此浮点数值逐位一致。
         // 立方体绕 Y 旋转并绕 X 倾斜；四边形是静态世界空间 billboard，由 P*V 观察。
-        // billboards viewed through P*V.
+        // billboard，由 P*V 观察。
         const float angle = time * 0.8f;
         const common::float4x4 world = common::Multiply(common::RotateY(angle),
                                                         common::RotateX(angle * 0.6f));
@@ -126,7 +126,7 @@ private:
         msaaPass.framebuffer = m_resources.OffscreenFramebuffer();
         msaaPass.renderArea.offset = {0, 0};
         msaaPass.renderArea.extent = extent;
-        msaaPass.clearValueCount = 2; // [0] MSAA color, [1] MSAA depth
+        msaaPass.clearValueCount = 2; // [0] MSAA 颜色，[1] MSAA 深度
         msaaPass.pClearValues = clears;
         // 两个附件的 loadOp CLEAR 等价于 D3D12 的 ClearRenderTargetView + ClearDepthStencilView；
         // 视口/剪刀是烘焙进管线的静态状态。
@@ -230,7 +230,7 @@ private:
         m_context->EndFrame(frame);
     }
 
-    vk::Context* m_context = nullptr; // owned by DemoRunner
+    vk::Context* m_context = nullptr; // 由 DemoRunner 持有
     BlendingMsaaResources m_resources;
 };
 

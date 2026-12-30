@@ -68,31 +68,31 @@ using Microsoft::WRL::ComPtr;
 
 class RenderToTextureResources {
 public:
-    static constexpr DXGI_FORMAT kOffscreenFormat = DXGI_FORMAT_R8G8B8A8_UNORM; // RGBA8 offscreen color
-    static constexpr DXGI_FORMAT kDepthFormat = DXGI_FORMAT_D32_FLOAT;          // offscreen depth (same as depth_test)
-    static constexpr UINT kCubeIndexCount = 36; // 6 faces * 2 triangles * 3 indices
+    static constexpr DXGI_FORMAT kOffscreenFormat = DXGI_FORMAT_R8G8B8A8_UNORM; // RGBA8 离屏颜色
+    static constexpr DXGI_FORMAT kDepthFormat = DXGI_FORMAT_D32_FLOAT;          // 离屏深度（与 depth_test 相同）
+    static constexpr UINT kCubeIndexCount = 36; // 6 个面 * 2 个三角形 * 3 个索引
 
     // 8 个立方体角点 + 逐顶点颜色，同 depth_test：场景 pass 就是同一个旋转立方体，
     // 只是渲染目标不同（离屏 RGBA8 而不是后台缓冲）。
     static constexpr common::VertexPC kCubeVertices[8] = {
-        {{-1.0f, -1.0f, -1.0f}, {0.25f, 0.25f, 0.25f}}, // 0: back-bottom-left
-        {{ 1.0f, -1.0f, -1.0f}, {1.00f, 0.25f, 0.25f}}, // 1: back-bottom-right
-        {{ 1.0f,  1.0f, -1.0f}, {1.00f, 1.00f, 0.25f}}, // 2: back-top-right
-        {{-1.0f,  1.0f, -1.0f}, {0.25f, 1.00f, 0.25f}}, // 3: back-top-left
-        {{-1.0f, -1.0f,  1.0f}, {0.25f, 0.25f, 1.00f}}, // 4: front-bottom-left
-        {{ 1.0f, -1.0f,  1.0f}, {1.00f, 0.25f, 1.00f}}, // 5: front-bottom-right
-        {{ 1.0f,  1.0f,  1.0f}, {1.00f, 1.00f, 1.00f}}, // 6: front-top-right
-        {{-1.0f,  1.0f,  1.0f}, {0.25f, 1.00f, 1.00f}}, // 7: front-top-left
+        {{-1.0f, -1.0f, -1.0f}, {0.25f, 0.25f, 0.25f}}, // 0：后-左下
+        {{ 1.0f, -1.0f, -1.0f}, {1.00f, 0.25f, 0.25f}}, // 1：后-右下
+        {{ 1.0f,  1.0f, -1.0f}, {1.00f, 1.00f, 0.25f}}, // 2：后-右上
+        {{-1.0f,  1.0f, -1.0f}, {0.25f, 1.00f, 0.25f}}, // 3：后-左上
+        {{-1.0f, -1.0f,  1.0f}, {0.25f, 0.25f, 1.00f}}, // 4：前-左下
+        {{ 1.0f, -1.0f,  1.0f}, {1.00f, 0.25f, 1.00f}}, // 5：前-右下
+        {{ 1.0f,  1.0f,  1.0f}, {1.00f, 1.00f, 1.00f}}, // 6：前-右上
+        {{-1.0f,  1.0f,  1.0f}, {0.25f, 1.00f, 1.00f}}, // 7：前-左上
     };
 
     // 36 个 uint16 索引，从外侧看每个面 CCW（同 depth_test；FrontCounterClockwise = TRUE）。
     static constexpr std::uint16_t kCubeIndices[36] = {
-        4, 5, 6, 4, 6, 7, // +Z face
-        1, 0, 3, 1, 3, 2, // -Z face
-        1, 2, 6, 1, 6, 5, // +X face
-        0, 4, 7, 0, 7, 3, // -X face
-        3, 7, 6, 3, 6, 2, // +Y face
-        0, 1, 5, 0, 5, 4, // -Y face
+        4, 5, 6, 4, 6, 7, // +Z 面
+        1, 0, 3, 1, 3, 2, // -Z 面
+        1, 2, 6, 1, 6, 5, // +X 面
+        0, 4, 7, 0, 7, 3, // -X 面
+        3, 7, 6, 3, 6, 2, // +Y 面
+        0, 1, 5, 0, 5, 4, // -Y 面
     };
 
     void Init(d3d12::Context& context) {
@@ -175,9 +175,9 @@ private:
     void CreateSceneRootSignature() {
         D3D12_ROOT_PARAMETER param{};
         param.ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
-        param.Constants.ShaderRegister = 0; // register(b0) in render_to_texture_scene.hlsl
+        param.Constants.ShaderRegister = 0; // render_to_texture_scene.hlsl 中的 register(b0)
         param.Constants.RegisterSpace = 0;
-        param.Constants.Num32BitValues = 16; // 16 * 4 = 64 bytes = sizeof(float4x4)
+        param.Constants.Num32BitValues = 16; // 16 * 4 = 64 字节 = sizeof(float4x4)
         param.ShaderVisibility = D3D12_SHADER_VISIBILITY_VERTEX;
 
         D3D12_ROOT_SIGNATURE_DESC desc{};
@@ -208,7 +208,7 @@ private:
         D3D12_DESCRIPTOR_RANGE srvRange{};
         srvRange.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
         srvRange.NumDescriptors = 1;
-        srvRange.BaseShaderRegister = 0; // register(t0) in render_to_texture_present.hlsl
+        srvRange.BaseShaderRegister = 0; // render_to_texture_present.hlsl 中的 register(t0)
         srvRange.RegisterSpace = 0;
         srvRange.OffsetInDescriptorsFromTableStart = D3D12_DESCRIPTOR_RANGE_OFFSET_APPEND;
 
@@ -259,7 +259,7 @@ private:
     //      * SRV（pass 2 在 pixel shader 中作为采样纹理读取）
     //    离屏深度缓冲只在 pass 1 内为立方体提供深度测试；pass 2 不绑定也不需要任何深度缓冲。
     // =======================================================================
-    //    does not bind or need any depth buffer.
+    //    pass 2 不绑定也不需要任何深度缓冲。
     // =======================================================================
     void CreateOffscreenTargets() {
         ID3D12Device* device = m_context->Device();
@@ -366,7 +366,7 @@ private:
 
         m_vertexBufferView.BufferLocation = m_vertexBuffer->GetGPUVirtualAddress();
         m_vertexBufferView.SizeInBytes = vbSize;
-        m_vertexBufferView.StrideInBytes = sizeof(common::VertexPC); // 24 bytes: float3 pos + float3 color
+        m_vertexBufferView.StrideInBytes = sizeof(common::VertexPC); // 24 字节：float3 位置 + float3 颜色
 
         const UINT ibSize = static_cast<UINT>(sizeof(kCubeIndices));
         CreateUploadBuffer(ibSize, &m_indexBuffer);
@@ -512,7 +512,7 @@ private:
             desc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
             desc.NumRenderTargets = 1;
             desc.RTVFormats[0] = d3d12::Context::kBackBufferFormat;
-            desc.DSVFormat = DXGI_FORMAT_UNKNOWN; // no depth attachment in the present pass
+            desc.DSVFormat = DXGI_FORMAT_UNKNOWN; // present pass 没有深度附件
             desc.pRootSignature = m_presentRootSignature.Get();
 
             HR(m_context->Device()->CreateGraphicsPipelineState(&desc, IID_PPV_ARGS(&m_presentPipelineState)));

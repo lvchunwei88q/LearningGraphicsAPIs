@@ -42,10 +42,10 @@
 //
 // 每帧绘制调用：2 次（立方体一次 vkCmdDrawIndexed，全屏 present 三角形一次 vkCmdDraw）。
 // ---------------------------------------------------------------------------
-//   depth_test's depth buffer.
+//   depth_test 的深度缓冲。
 //
-// Draw calls per frame: 2 (one vkCmdDrawIndexed for the cube, one vkCmdDraw for the fullscreen
-// present triangle).
+// 每帧绘制调用：2 次（立方体一次 vkCmdDrawIndexed，全屏 present 三角形一次 vkCmdDraw）。
+// 即 present 三角形）。
 // ---------------------------------------------------------------------------
 #pragma once
 
@@ -88,13 +88,13 @@ private:
     void RenderFrame(float time) {
         const vk::Frame frame = m_context->BeginFrame();
         if (frame.cmd == VK_NULL_HANDLE) {
-            return; // swap chain invalid, skip this frame (does not happen with a fixed-size window)
+            return; // 交换链无效，跳过这一帧（固定尺寸窗口下不会发生）
         }
 
         // 与 D3D12 孪生实现（及 depth_test）相同的相机 / 动画 / MVP 组装，结合顺序也相同，
         // 因此冻结截图显示相同的立方体姿态，连上传矩阵的位级都一致：
         //   world = RotateY(time * 0.8) * RotateX(time * 0.48),  view = LookAt(...),  mvp = P * (V * W)
-        //   world = RotateY(time * 0.8) * RotateX(time * 0.48),  view = LookAt(...),  mvp = P * (V * W)
+        //   world = RotateY(time * 0.8) * RotateX(time * 0.48)，view = LookAt(...)，mvp = P * (V * W)（同上）
         const float angle = time * 0.8f;
         const common::float4x4 world = common::Multiply(common::RotateY(angle),
                                                         common::RotateX(angle * 0.6f));
@@ -126,7 +126,7 @@ private:
         VkRenderPassBeginInfo scenePass{};
         scenePass.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
         scenePass.renderPass = m_resources.OffscreenRenderPass();
-        scenePass.framebuffer = m_resources.OffscreenFramebuffer(); // {attachment view, depth view}
+        scenePass.framebuffer = m_resources.OffscreenFramebuffer(); // {附件视图, 深度视图}
         scenePass.renderArea.offset = {0, 0};
         scenePass.renderArea.extent = extent;
         scenePass.clearValueCount = 2;
@@ -206,7 +206,7 @@ private:
         m_context->EndFrame(frame);
     }
 
-    vk::Context* m_context = nullptr; // owned by DemoRunner (lives longer than the demo)
+    vk::Context* m_context = nullptr; // 由 DemoRunner 持有（生命周期比 demo 长）
     RenderToTextureResources m_resources;
 };
 

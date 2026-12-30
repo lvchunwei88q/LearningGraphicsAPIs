@@ -19,7 +19,7 @@
 // （按从上到下顺序上传图像行，并用相同 UV 采样时，Vulkan 的 v 也是向下的，
 // 因此逐字复制顶点 UV 就是预期的默认做法；Vulkan 孪生实现会在自身注释中说明采用了哪种转换）。
 // ---------------------------------------------------------------------------
-// the Vulkan twin documents whichever conversion it uses).
+// Vulkan 孪生实现会在自身注释中说明采用了哪种转换）。
 // ---------------------------------------------------------------------------
 #pragma once
 
@@ -52,8 +52,8 @@ public:
     static constexpr UINT kTextureHeight = 64;
     static constexpr DXGI_FORMAT kTextureFormat = DXGI_FORMAT_R8G8B8A8_UNORM;
 
-    static constexpr DXGI_FORMAT kDepthFormat = DXGI_FORMAT_D32_FLOAT; // same as depth_test
-    static constexpr UINT kCubeIndexCount = 36;                        // 6 faces * 2 triangles * 3 indices
+    static constexpr DXGI_FORMAT kDepthFormat = DXGI_FORMAT_D32_FLOAT; // 与 depth_test 相同
+    static constexpr UINT kCubeIndexCount = 36;                        // 6 个面 * 2 个三角形 * 3 个索引
 
     // 24 个顶点：每个面 4 个独立顶点，使每个面完整映射 0..1 的 UV 方块。
     // （depth_test 可以共享 8 个角点，因为它只需要依赖位置的颜色；而纹理
@@ -181,7 +181,7 @@ private:
         D3D12_DESCRIPTOR_RANGE srvRange{};
         srvRange.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
         srvRange.NumDescriptors = 1;
-        srvRange.BaseShaderRegister = 0; // register(t0) in texture_sampling.hlsl
+        srvRange.BaseShaderRegister = 0; // texture_sampling.hlsl 中的 register(t0)
         srvRange.RegisterSpace = 0;
         srvRange.OffsetInDescriptorsFromTableStart = D3D12_DESCRIPTOR_RANGE_OFFSET_APPEND;
 
@@ -189,13 +189,13 @@ private:
         params[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
         params[0].Constants.ShaderRegister = 0; // register(b0) Transform.mvp
         params[0].Constants.RegisterSpace = 0;
-        params[0].Constants.Num32BitValues = 16; // 64 bytes = float4x4
+        params[0].Constants.Num32BitValues = 16; // 64 字节 = float4x4
         params[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_VERTEX;
 
         params[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
         params[1].DescriptorTable.NumDescriptorRanges = 1;
         params[1].DescriptorTable.pDescriptorRanges = &srvRange;
-        params[1].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL; // only the PS samples gTexture
+        params[1].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL; // 只有 PS 采样 gTexture
 
         // 静态采样器：LINEAR min/mag/mip（放大 64x64 纹理时单元边界平滑）与
         // WRAP 寻址（超出 [0,1] 时重复）；当前没有 mip 层级，mip 过滤无关紧要，
@@ -284,7 +284,7 @@ private:
 
         m_vertexBufferView.BufferLocation = m_vertexBuffer->GetGPUVirtualAddress();
         m_vertexBufferView.SizeInBytes = vbSize;
-        m_vertexBufferView.StrideInBytes = sizeof(common::VertexPT); // 20 bytes: float3 pos + float2 uv
+        m_vertexBufferView.StrideInBytes = sizeof(common::VertexPT); // 20 字节：float3 位置 + float2 uv
 
         const UINT ibSize = static_cast<UINT>(sizeof(kCubeIndices));
         CreateUploadBuffer(ibSize, &m_indexBuffer);
@@ -382,7 +382,7 @@ private:
         HR(uploadList->Close());
         ID3D12CommandList* lists[] = {uploadList.Get()};
         m_context->Queue()->ExecuteCommandLists(1, lists);
-        m_context->WaitForGpu(); // upload finished -> staging buffer and temp objects are safe to release
+        m_context->WaitForGpu(); // 上传完成 -> staging 缓冲和临时对象可以安全释放
 
         // SRV 描述符堆：必须带 SHADER_VISIBLE，GPU 才能读取描述符。
         D3D12_DESCRIPTOR_HEAP_DESC srvHeapDesc{};

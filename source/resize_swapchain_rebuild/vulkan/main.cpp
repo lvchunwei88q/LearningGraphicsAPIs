@@ -1,6 +1,6 @@
-// Vulkan resize_swapchain_rebuild entry point.
-// Shared scaffolding (command line, window, context, frame loop, timing, --screenshot/--self-test)
-// lives in common/DemoRunner.h; this example's code lives in ResizeSwapchainDemo.h next to this file.
+// Vulkan resize_swapchain_rebuild 入口点。
+// 公共骨架（命令行、窗口、context、帧循环、计时、--screenshot/--self-test）位于
+// common/DemoRunner.h；本示例的代码就在同目录的 ResizeSwapchainDemo.h 里。
 #include <volk.h>
 
 #include "VkContext.h"

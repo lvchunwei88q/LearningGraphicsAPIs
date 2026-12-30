@@ -74,21 +74,21 @@ public:
     }
 
 private:
-    static constexpr DXGI_FORMAT kDepthFormat = DXGI_FORMAT_D32_FLOAT; // matches Vulkan VK_FORMAT_D32_FLOAT
-    static constexpr UINT kCubeIndexCount = 36;                        // 6 faces * 2 triangles * 3 indices
+    static constexpr DXGI_FORMAT kDepthFormat = DXGI_FORMAT_D32_FLOAT; // 与 Vulkan 的 VK_FORMAT_D32_FLOAT 匹配
+    static constexpr UINT kCubeIndexCount = 36;                        // 6 个面 * 2 个三角形 * 3 个索引
 
     // 8 个立方体角点，位置在 [-1, 1]^3 内。每个角点的 RGB 颜色由其位置推导
     // （x -> 红，y -> 绿，z -> 蓝，并保持在 [0.25, 1.0]，避免某个角点在黑色清屏色上
     // 看不见），这样旋转时各个面可以区分。
     static constexpr common::VertexPC kCubeVertices[8] = {
-        {{-1.0f, -1.0f, -1.0f}, {0.25f, 0.25f, 0.25f}}, // 0: back-bottom-left
-        {{ 1.0f, -1.0f, -1.0f}, {1.00f, 0.25f, 0.25f}}, // 1: back-bottom-right
-        {{ 1.0f,  1.0f, -1.0f}, {1.00f, 1.00f, 0.25f}}, // 2: back-top-right
-        {{-1.0f,  1.0f, -1.0f}, {0.25f, 1.00f, 0.25f}}, // 3: back-top-left
-        {{-1.0f, -1.0f,  1.0f}, {0.25f, 0.25f, 1.00f}}, // 4: front-bottom-left
-        {{ 1.0f, -1.0f,  1.0f}, {1.00f, 0.25f, 1.00f}}, // 5: front-bottom-right
-        {{ 1.0f,  1.0f,  1.00f}, {1.00f, 1.00f, 1.00f}}, // 6: front-top-right
-        {{-1.0f,  1.0f,  1.00f}, {0.25f, 1.00f, 1.00f}}, // 7: front-top-left
+        {{-1.0f, -1.0f, -1.0f}, {0.25f, 0.25f, 0.25f}}, // 0：后-左下
+        {{ 1.0f, -1.0f, -1.0f}, {1.00f, 0.25f, 0.25f}}, // 1：后-右下
+        {{ 1.0f,  1.0f, -1.0f}, {1.00f, 1.00f, 0.25f}}, // 2：后-右上
+        {{-1.0f,  1.0f, -1.0f}, {0.25f, 1.00f, 0.25f}}, // 3：后-左上
+        {{-1.0f, -1.0f,  1.0f}, {0.25f, 0.25f, 1.00f}}, // 4：前-左下
+        {{ 1.0f, -1.0f,  1.0f}, {1.00f, 0.25f, 1.00f}}, // 5：前-右下
+        {{ 1.0f,  1.0f,  1.00f}, {1.00f, 1.00f, 1.00f}}, // 6：前-右上
+        {{-1.0f,  1.0f,  1.00f}, {0.25f, 1.00f, 1.00f}}, // 7：前-左上
     };
 
     // 36 个 uint16 索引：12 个三角形覆盖 6 个面。从立方体外部观察时每个面均按
@@ -97,12 +97,12 @@ private:
     // Vulkan 孪生实现实测同样需要 frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE：
     // 那边用 CLOCKWISE 会把立方体渲染成内外翻转（测量细节见 Vulkan 侧 DepthTestDemo.h）。
     static constexpr std::uint16_t kCubeIndices[36] = {
-        4, 5, 6, 4, 6, 7, // +Z face
-        1, 0, 3, 1, 3, 2, // -Z face
-        1, 2, 6, 1, 6, 5, // +X face
-        0, 4, 7, 0, 7, 3, // -X face
-        3, 7, 6, 3, 6, 2, // +Y face
-        0, 1, 5, 0, 5, 4, // -Y face
+        4, 5, 6, 4, 6, 7, // +Z 面
+        1, 0, 3, 1, 3, 2, // -Z 面
+        1, 2, 6, 1, 6, 5, // +X 面
+        0, 4, 7, 0, 7, 3, // -X 面
+        3, 7, 6, 3, 6, 2, // +Y 面
+        0, 1, 5, 0, 5, 4, // -Y 面
     };
 
     // 小工具：位于 UPLOAD 堆的缓冲 CPU 可写且 GPU 可直接读取，
@@ -135,10 +135,10 @@ private:
     void CreateRootSignature() {
         D3D12_ROOT_PARAMETER param{};
         param.ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
-        param.Constants.ShaderRegister = 0; // register(b0) in depth_test.hlsl
+        param.Constants.ShaderRegister = 0; // depth_test.hlsl 中的 register(b0)
         param.Constants.RegisterSpace = 0;
-        param.Constants.Num32BitValues = 16; // 16 * 4 = 64 bytes = sizeof(float4x4)
-        param.ShaderVisibility = D3D12_SHADER_VISIBILITY_VERTEX; // only the vertex shader reads mvp
+        param.Constants.Num32BitValues = 16; // 16 * 4 = 64 字节 = sizeof(float4x4)
+        param.ShaderVisibility = D3D12_SHADER_VISIBILITY_VERTEX; // 只有顶点着色器读取 mvp
 
         D3D12_ROOT_SIGNATURE_DESC desc{};
         desc.NumParameters = 1;
@@ -167,7 +167,7 @@ private:
         ID3D12Device* device = m_context->Device();
 
         D3D12_HEAP_PROPERTIES heapProps{};
-        heapProps.Type = D3D12_HEAP_TYPE_DEFAULT; // depth data stays in GPU-local memory
+        heapProps.Type = D3D12_HEAP_TYPE_DEFAULT; // 深度数据留在 GPU 本地显存
 
         D3D12_RESOURCE_DESC depthDesc{};
         depthDesc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
@@ -178,11 +178,11 @@ private:
         depthDesc.Format = kDepthFormat;
         depthDesc.SampleDesc = {1, 0};
         depthDesc.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
-        depthDesc.Flags = D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL; // required for use as a DSV
+        depthDesc.Flags = D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL; // 作为 DSV 使用所必需
 
         D3D12_CLEAR_VALUE clearValue{};
         clearValue.Format = kDepthFormat;
-        clearValue.DepthStencil = {1.0f, 0}; // 1.0 = farthest depth (matches Vulkan's default clear)
+        clearValue.DepthStencil = {1.0f, 0}; // 1.0 = 最远深度（与 Vulkan 默认清屏值一致）
 
         HR(device->CreateCommittedResource(
             &heapProps, D3D12_HEAP_FLAG_NONE, &depthDesc,
@@ -221,7 +221,7 @@ private:
 
         m_vertexBufferView.BufferLocation = m_vertexBuffer->GetGPUVirtualAddress();
         m_vertexBufferView.SizeInBytes = vbSize;
-        m_vertexBufferView.StrideInBytes = sizeof(common::VertexPC); // 24 bytes: float3 position + float3 color
+        m_vertexBufferView.StrideInBytes = sizeof(common::VertexPC); // 24 字节：float3 位置 + float3 颜色
 
         const UINT ibSize = static_cast<UINT>(sizeof(kCubeIndices));
         CreateUploadBuffer(ibSize, &m_indexBuffer);
@@ -231,7 +231,7 @@ private:
 
         m_indexBufferView.BufferLocation = m_indexBuffer->GetGPUVirtualAddress();
         m_indexBufferView.SizeInBytes = ibSize;
-        m_indexBufferView.Format = DXGI_FORMAT_R16_UINT; // one index = 2 bytes
+        m_indexBufferView.Format = DXGI_FORMAT_R16_UINT; // 一个索引 = 2 字节
     }
 
     // =======================================================================
@@ -302,7 +302,7 @@ private:
         desc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
         desc.NumRenderTargets = 1;
         desc.RTVFormats[0] = d3d12::Context::kBackBufferFormat;
-        desc.DSVFormat = kDepthFormat; // must match the depth view + root signature (none)
+        desc.DSVFormat = kDepthFormat; // 必须与深度视图和 PSO 匹配（根签名无关）
 
         desc.pRootSignature = m_rootSignature.Get();
         HR(m_context->Device()->CreateGraphicsPipelineState(&desc, IID_PPV_ARGS(&m_pipelineState)));
@@ -384,7 +384,7 @@ private:
         m_context->EndFrame(slot, m_cmdList.Get());
     }
 
-    d3d12::Context* m_context = nullptr; // owned by DemoRunner (lives longer than the demo)
+    d3d12::Context* m_context = nullptr; // 由 DemoRunner 持有（生命周期比 demo 长）
 
     ComPtr<ID3D12RootSignature> m_rootSignature;
     ComPtr<ID3D12PipelineState> m_pipelineState;

@@ -44,9 +44,9 @@
 //                                                                 颜色附件 -> resolve 附件 / transfer 屏障）
 //   无 alpha-to-coverage（BlendState.AlphaToCoverageEnable=FALSE）<-> alphaToCoverageEnable=VK_FALSE，alphaToOneEnable=VK_FALSE
 // ---------------------------------------------------------------------------
-//   ResolveSubresource(backBuffer, msaaColor, RGBA8_UNORM) + barriers <-> vkCmdResolveImage (msaa -> swapchain image,
-//                                                                    color attachment -> resolve attachment / transfer barriers)
-//   No alpha-to-coverage (BlendState.AlphaToCoverageEnable=FALSE)<-> alphaToCoverageEnable=VK_FALSE, alphaToOneEnable=VK_FALSE
+//   ResolveSubresource(backBuffer, msaaColor, RGBA8_UNORM) + barriers <-> vkCmdResolveImage（msaa -> swapchain 图像，
+//                                                                  颜色附件 -> resolve 附件 / transfer 屏障）
+//   无 alpha-to-coverage（BlendState.AlphaToCoverageEnable=FALSE）<-> alphaToCoverageEnable=VK_FALSE，alphaToOneEnable=VK_FALSE
 // ---------------------------------------------------------------------------
 #pragma once
 
@@ -94,8 +94,8 @@ public:
     // 转换，现有 DemoRunner 截图路径（读取后台缓冲）也能工作。
     static constexpr DXGI_FORMAT kMsaaColorFormat = DXGI_FORMAT_R8G8B8A8_UNORM;
     static constexpr DXGI_FORMAT kDepthFormat = DXGI_FORMAT_D32_FLOAT;
-    static constexpr UINT kCubeIndexCount = 36;   // 6 faces * 2 triangles * 3 indices
-    static constexpr UINT kQuadVertexCount = 30;  // 5 quads * 6 vertices (no index buffer)
+    static constexpr UINT kCubeIndexCount = 36;   // 6 个面 * 2 个三角形 * 3 个索引
+    static constexpr UINT kQuadVertexCount = 30;  // 5 个四边形 * 6 个顶点（无索引缓冲）
 
     void Init(d3d12::Context& context) {
         m_context = &context;
@@ -154,24 +154,24 @@ private:
     // 只缩放到半边长 0.9，使周围的透明四边形仍在视野内。每个顶点使用 VertexPCA，
     // alpha = 1.0（此 PSO 本来也关闭混合）。
     static constexpr common::VertexPCA kCubeVertices[8] = {
-        {{-0.9f, -0.9f, -0.9f}, {0.25f, 0.25f, 0.25f, 1.0f}}, // 0: back-bottom-left
-        {{ 0.9f, -0.9f, -0.9f}, {1.00f, 0.25f, 0.25f, 1.0f}}, // 1: back-bottom-right
-        {{ 0.9f,  0.9f, -0.9f}, {1.00f, 1.00f, 0.25f, 1.0f}}, // 2: back-top-right
-        {{-0.9f,  0.9f, -0.9f}, {0.25f, 1.00f, 0.25f, 1.0f}}, // 3: back-top-left
-        {{-0.9f, -0.9f,  0.9f}, {0.25f, 0.25f, 1.00f, 1.0f}}, // 4: front-bottom-left
-        {{ 0.9f, -0.9f,  0.9f}, {1.00f, 0.25f, 1.00f, 1.0f}}, // 5: front-bottom-right
-        {{ 0.9f,  0.9f,  0.9f}, {1.00f, 1.00f, 1.00f, 1.0f}}, // 6: front-top-right
-        {{-0.9f,  0.9f,  0.9f}, {0.25f, 1.00f, 1.00f, 1.0f}}, // 7: front-top-left
+        {{-0.9f, -0.9f, -0.9f}, {0.25f, 0.25f, 0.25f, 1.0f}}, // 0：后-左下
+        {{ 0.9f, -0.9f, -0.9f}, {1.00f, 0.25f, 0.25f, 1.0f}}, // 1：后-右下
+        {{ 0.9f,  0.9f, -0.9f}, {1.00f, 1.00f, 0.25f, 1.0f}}, // 2：后-右上
+        {{-0.9f,  0.9f, -0.9f}, {0.25f, 1.00f, 0.25f, 1.0f}}, // 3：后-左上
+        {{-0.9f, -0.9f,  0.9f}, {0.25f, 0.25f, 1.00f, 1.0f}}, // 4：前-左下
+        {{ 0.9f, -0.9f,  0.9f}, {1.00f, 0.25f, 1.00f, 1.0f}}, // 5：前-右下
+        {{ 0.9f,  0.9f,  0.9f}, {1.00f, 1.00f, 1.00f, 1.0f}}, // 6：前-右上
+        {{-0.9f,  0.9f,  0.9f}, {0.25f, 1.00f, 1.00f, 1.0f}}, // 7：前-左上
     };
 
     // 与 depth_test 相同的 36 个 uint16 索引：从外侧看 CCW；FrontCounterClockwise = TRUE。
     static constexpr std::uint16_t kCubeIndices[36] = {
-        4, 5, 6, 4, 6, 7, // +Z face
-        1, 0, 3, 1, 3, 2, // -Z face
-        1, 2, 6, 1, 6, 5, // +X face
-        0, 4, 7, 0, 7, 3, // -X face
-        3, 7, 6, 3, 6, 2, // +Y face
-        0, 1, 5, 0, 5, 4, // -Y face
+        4, 5, 6, 4, 6, 7, // +Z 面
+        1, 0, 3, 1, 3, 2, // -Z 面
+        1, 2, 6, 1, 6, 5, // +X 面
+        0, 4, 7, 0, 7, 3, // -X 面
+        3, 7, 6, 3, 6, 2, // +Y 面
+        0, 1, 5, 0, 5, 4, // -Y 面
     };
 
     // 一个透明四边形，在 VIEW 空间中描述：
@@ -198,14 +198,14 @@ private:
     // 四个叠层完全埋住）。视空间单位：1280x720、FOV 0.9 下，深度 d 处一单位约覆盖 745/d
     // 像素，因此 Q1（深度 3.0）约 210x136 像素，Q4（深度 1.8）约 224x144 像素，而立方体
     // 轮廓约 285 像素宽。
-    // so e.g. Q1 (depth 3.0) is ~210x136 pixels, Q4 (depth 1.8) ~224x144 pixels while the cube's
-    // silhouette is ~285 pixels across.
+    // 因此 Q1（深度 3.0）约 210x136 像素，Q4（深度 1.8）约 224x144 像素，而立方体的
+    // 轮廓约 285 像素宽。
     static constexpr QuadSpec kQuads[5] = {
-        {5.2f,  0.000f,  0.000f, 1.400f, 0.980f,  0.15f, {0.65f, 0.30f, 0.95f, 0.45f}}, // Q0 violet, behind cube
-        {3.0f,  0.564f,  0.242f, 0.423f, 0.274f,  0.25f, {1.00f, 0.28f, 0.22f, 0.45f}}, // Q1 red,    cube upper-right
-        {2.6f,  0.000f,  0.192f, 0.366f, 0.237f, -0.35f, {0.22f, 0.95f, 0.35f, 0.45f}}, // Q2 green,  cube top-center
-        {2.2f,  0.310f, -0.177f, 0.325f, 0.207f,  0.40f, {0.28f, 0.46f, 1.00f, 0.45f}}, // Q3 blue,   cube lower-right
-        {1.8f, -0.230f, -0.145f, 0.271f, 0.174f, -0.18f, {1.00f, 0.82f, 0.26f, 0.45f}}, // Q4 amber,  cube lower-left
+        {5.2f,  0.000f,  0.000f, 1.400f, 0.980f,  0.15f, {0.65f, 0.30f, 0.95f, 0.45f}}, // Q0 紫色，在立方体后面
+        {3.0f,  0.564f,  0.242f, 0.423f, 0.274f,  0.25f, {1.00f, 0.28f, 0.22f, 0.45f}}, // Q1 红色，立方体右上方
+        {2.6f,  0.000f,  0.192f, 0.366f, 0.237f, -0.35f, {0.22f, 0.95f, 0.35f, 0.45f}}, // Q2 绿色，立方体顶部中央
+        {2.2f,  0.310f, -0.177f, 0.325f, 0.207f,  0.40f, {0.28f, 0.46f, 1.00f, 0.45f}}, // Q3 蓝色，立方体右下方
+        {1.8f, -0.230f, -0.145f, 0.271f, 0.174f, -0.18f, {1.00f, 0.82f, 0.26f, 0.45f}}, // Q4 琥珀色，立方体左下方
     };
 
     // 在 WORLD 空间构建 5 个四边形（每个 2 个三角形 = 6 个顶点），垂直于相机前向轴。
@@ -222,7 +222,7 @@ private:
 
         // 两个三角形覆盖四边形局部坐标 [-1,1]^2（CCW：左下、右下、右上 / 左下、右上、左上）。
         // 透明 PSO（CullMode NONE）不关心绕序，但保持一致性。
-        // PSO (CullMode NONE) but is kept consistent.
+        // PSO（CullMode NONE）不关心绕序，但保持一致性。
         static constexpr float kCornerLocal[6][2] = {
             {-1.0f, -1.0f}, {1.0f, -1.0f}, {1.0f, 1.0f},
             {-1.0f, -1.0f}, {1.0f, 1.0f}, {-1.0f, 1.0f},
@@ -282,10 +282,10 @@ private:
     void CreateRootSignature() {
         D3D12_ROOT_PARAMETER param{};
         param.ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
-        param.Constants.ShaderRegister = 0; // register(b0) in blending_msaa.hlsl
+        param.Constants.ShaderRegister = 0; // blending_msaa.hlsl 中的 register(b0)
         param.Constants.RegisterSpace = 0;
-        param.Constants.Num32BitValues = 16; // 16 * 4 = 64 bytes = sizeof(float4x4)
-        param.ShaderVisibility = D3D12_SHADER_VISIBILITY_VERTEX; // only the VS reads mvp
+        param.Constants.Num32BitValues = 16; // 16 * 4 = 64 字节 = sizeof(float4x4)
+        param.ShaderVisibility = D3D12_SHADER_VISIBILITY_VERTEX; // 只有 VS 读取 mvp
 
         D3D12_ROOT_SIGNATURE_DESC desc{};
         desc.NumParameters = 1;
@@ -327,13 +327,13 @@ private:
         colorDesc.DepthOrArraySize = 1;
         colorDesc.MipLevels = 1;
         colorDesc.Format = kMsaaColorFormat;
-        colorDesc.SampleDesc = {kSampleCount, 0}; // 4x MSAA: 4 samples per pixel
+        colorDesc.SampleDesc = {kSampleCount, 0}; // 4x MSAA：每像素 4 个采样
         colorDesc.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
         colorDesc.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
 
         // 可选的 D3D12_CLEAR_VALUE：告诉驱动我们每帧清屏用的值。不设置也能正确清屏，
         // 但 debug layer 会警告清屏可能更慢（压缩清屏快路径需要创建时提供清屏色）。
-        // clear may be slower (compressed-clear fast path needs the clear color at creation).
+        // 但 debug layer 会警告清屏可能更慢（压缩清屏快路径需要创建时提供清屏色）。
         D3D12_CLEAR_VALUE colorClear{};
         colorClear.Format = kMsaaColorFormat;
         colorClear.Color[0] = common::kClearColor[0];
@@ -353,13 +353,13 @@ private:
         depthDesc.DepthOrArraySize = 1;
         depthDesc.MipLevels = 1;
         depthDesc.Format = kDepthFormat;
-        depthDesc.SampleDesc = {kSampleCount, 0}; // MUST match the color target / PSO sample count
+        depthDesc.SampleDesc = {kSampleCount, 0}; // 必须与颜色目标 / PSO 的采样数一致
         depthDesc.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
         depthDesc.Flags = D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL;
 
         D3D12_CLEAR_VALUE depthClear{};
         depthClear.Format = kDepthFormat;
-        depthClear.DepthStencil = {1.0f, 0}; // 1.0 = farthest
+        depthClear.DepthStencil = {1.0f, 0}; // 1.0 = 最远
 
         HR(device->CreateCommittedResource(
             &defaultHeap, D3D12_HEAP_FLAG_NONE, &depthDesc,
@@ -408,7 +408,7 @@ private:
 
         m_cubeVertexBufferView.BufferLocation = m_cubeVertexBuffer->GetGPUVirtualAddress();
         m_cubeVertexBufferView.SizeInBytes = cubeVbSize;
-        m_cubeVertexBufferView.StrideInBytes = sizeof(common::VertexPCA); // 28 bytes: float3 + float4
+        m_cubeVertexBufferView.StrideInBytes = sizeof(common::VertexPCA); // 28 字节：float3 + float4
 
         // --- 立方体索引缓冲（uint16）---
         const UINT ibSize = static_cast<UINT>(sizeof(kCubeIndices));
@@ -439,7 +439,7 @@ private:
 
     // =======================================================================
     // 4. 用同一对着色器（blending_msaa.hlsl）创建两个 PSO——差别全在固定功能状态：
-    //    state:
+    //    状态：
     //    OPAQUE PSO
     //      BlendEnable        = FALSE                     -> 原样写入立方体颜色
     //      DepthEnable        = TRUE, DepthFunc = LESS
@@ -473,9 +473,9 @@ private:
     //      用于关闭混合的镂空植被）。这里希望混合方程使用 alpha；关闭 A2C 也保证 4x MSAA
     //      边缘完全来自几何覆盖，这正是四边形对角边所展示的。
     // =======================================================================
-    //      is meant for cutout foliage with blending typically disabled). Here we want the blend
-    //      equation to use alpha; keeping A2C off also guarantees the 4x MSAA edges come purely
-    //      from geometric coverage, which is what the quads' diagonal edges demonstrate.
+    //      （A2C 通常用于关闭混合的镂空植被）。这里希望混合方程使用 alpha；
+    //      关闭 A2C 也保证 4x MSAA 边缘完全来自几何覆盖，这正是四边形对角边所展示的。
+    // 来自几何覆盖，这正是四边形对角边所展示的。
     // =======================================================================
     void CreatePipelineStates() {
         m_vsBytecode = common::LoadBinaryFile(SHADER_DIR "/blending_msaa.vs.cso");
@@ -496,12 +496,12 @@ private:
         desc.RasterizerState.DepthBiasClamp = D3D12_DEFAULT_DEPTH_BIAS_CLAMP;
         desc.RasterizerState.SlopeScaledDepthBias = D3D12_DEFAULT_SLOPE_SCALED_DEPTH_BIAS;
         desc.RasterizerState.DepthClipEnable = TRUE;
-        desc.RasterizerState.MultisampleEnable = TRUE; // MSAA rasterization
+        desc.RasterizerState.MultisampleEnable = TRUE; // MSAA 光栅化
         desc.RasterizerState.AntialiasedLineEnable = FALSE;
         desc.RasterizerState.ForcedSampleCount = 0;
         desc.RasterizerState.ConservativeRaster = D3D12_CONSERVATIVE_RASTERIZATION_MODE_OFF;
 
-        desc.BlendState.AlphaToCoverageEnable = FALSE; // see "Why AlphaToCoverage is OFF" above
+        desc.BlendState.AlphaToCoverageEnable = FALSE; // 见上方「为什么关闭 AlphaToCoverage」
         desc.BlendState.IndependentBlendEnable = FALSE;
 
         desc.DepthStencilState.DepthEnable = TRUE;
@@ -519,7 +519,7 @@ private:
 
         desc.NodeMask = 0;
         desc.SampleMask = UINT_MAX;
-        desc.SampleDesc = {kSampleCount, 0}; // 4x MSAA: must match the RTV/DSV textures
+        desc.SampleDesc = {kSampleCount, 0}; // 4x MSAA：必须与 RTV/DSV 纹理匹配
         desc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
         desc.NumRenderTargets = 1;
         desc.RTVFormats[0] = kMsaaColorFormat;

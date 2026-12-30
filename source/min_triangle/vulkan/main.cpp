@@ -1,6 +1,6 @@
-// Vulkan minimal triangle entry point.
-// All shared scaffolding (command line, window, context, frame loop, timing, exceptions) lives in
-// common/DemoRunner.h; the example itself lives in TriangleDemo.h next to this file.
+// Vulkan 最小三角形入口点。
+// 所有公共骨架（命令行、窗口、context、帧循环、计时、异常）都在
+// common/DemoRunner.h；示例本身位于同目录的 TriangleDemo.h。
 #include <volk.h>
 
 #include "VkContext.h"

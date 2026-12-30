@@ -4,7 +4,7 @@
 // ComputeShaderResources.h 一次性创建所有内容（R8G8B8A8_UNORM storage/sampled 图像及
 // 两个视图、POINT+CLAMP 采样器、compute 和 present 描述符集、compute 管线，以及由未修改的
 // render_to_texture_present.hlsl 构建的 present 管线）；本文件录制每一帧的两个 pass：
-// this file records the two passes of every frame:
+// 本文件录制每一帧的两个 pass：
 //   PASS 1 —— compute：填充 storage image
 //     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, ComputePipeline())
 //     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, ComputePipelineLayout(), 0,
@@ -13,7 +13,7 @@
 //                        sizeof(ComputeParams), &params)             // time, width, height, padding（16 B）
 //     vkCmdDispatch(cmd, DispatchGroupsX(), DispatchGroupsY(), 1)   // 1280x720 对应 160 x 90 x 1
 //     图像状态：GENERAL -> GENERAL。（D3D12：Dispatch(160, 90, 1)，纹理保持 UNORDERED_ACCESS。）
-//     Image state: GENERAL -> GENERAL. (D3D12: Dispatch(160, 90, 1), texture stays UNORDERED_ACCESS.)
+//     图像状态：GENERAL -> GENERAL。（D3D12：Dispatch(160, 90, 1)，纹理保持 UNORDERED_ACCESS。）
 //   BARRIER A —— 纹理：GENERAL -> SHADER_READ_ONLY_OPTIMAL
 //     pass 2 通过 SAMPLED_IMAGE 描述符采样图像之前必需。compute shader 把它作为
 //     storage image 写入；写入（COMPUTE_SHADER 的 SHADER_WRITE）必须对 fragment shader 的
@@ -22,7 +22,7 @@
 //     compute -> graphics bug：present pass 采样到过期或只写一半的纹素，validation 报告
 //     布局/hazard 不匹配。（D3D12：ResourceBarrier UNORDERED_ACCESS ->
 //     PIXEL_SHADER_RESOURCE。）
-//     reports a layout/hazard mismatch. (D3D12: ResourceBarrier UNORDERED_ACCESS ->
+//     并报告布局/hazard 不匹配。（D3D12：ResourceBarrier UNORDERED_ACCESS ->
 //   PASS 2 —— present：把同一张纹理画到后台缓冲
 //     vkCmdBeginRenderPass(m_context->RenderPass(), m_context->Framebuffer(frame.imageIndex))：
 //     VkContext 自带的纯颜色 pass，用于已获取的 swap-chain 图像（loadOp CLEAR = kClearColor，
@@ -32,22 +32,22 @@
 //     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, PresentPipelineLayout(), 0,
 //                             1, &presentSet, 0, nullptr)            // set 0：SAMPLED_IMAGE + SAMPLER
 //     vkCmdDraw(cmd, 3, 1, 0, 0)                                     // SV_VertexID 全屏三角形
-//                             1, &presentSet, 0, nullptr)            // set 0: SAMPLED_IMAGE + SAMPLER
+//                             1, &presentSet, 0, nullptr)            // set 0：SAMPLED_IMAGE + SAMPLER
 //   BARRIER B —— 纹理：SHADER_READ_ONLY_OPTIMAL -> GENERAL
 //     回到 storage-image 布局，使下一帧 dispatch 可以再次写入。在采样它的 present
 //     绘制之后发出，因此 GPU 执行顺序为：
 //         写（dispatch）-> 读（present）-> 写（下一帧 dispatch）。
 //     （D3D12：ResourceBarrier PIXEL_SHADER_RESOURCE -> UNORDERED_ACCESS。）
-//         write (dispatch) -> read (present) -> write (next dispatch).
+//         写（dispatch）-> 读（present）-> 写（下一帧 dispatch）。
 // 为什么一张纹理可以同时是 storage image 和 sampled image：VkImage 是同一块 GPU
 // 内存，但 STORAGE_IMAGE 描述符和 SAMPLED_IMAGE 描述符是它上面的两个不同视图，
 // 图像的布局/访问状态说明它当前扮演什么角色。每帧用 pipeline barrier 在
 // GENERAL <-> SHADER_READ_ONLY_OPTIMAL 之间交替，就是 Vulkan 表达「compute 写、graphics 读」的方式。
-// over it, and the image's layout/access state is what says which role it is playing right now.
+// 于其上，而图像的布局/访问状态说明了它当前扮演的角色。
 // 每帧工作：1 次 vkCmdDispatch(160, 90, 1) + 1 次 vkCmdDraw(3, 1, 0, 0)。无顶点/索引缓冲。
-// spelling of "compute writes it, graphics reads it".
+// 这就是 Vulkan 对「compute 写、graphics 读」的表达方式。
 //
-// Per-frame work: 1 vkCmdDispatch(160, 90, 1) + 1 vkCmdDraw(3, 1, 0, 0). No vertex/index buffers.
+// 每帧工作：1 次 vkCmdDispatch(160, 90, 1) + 1 次 vkCmdDraw(3, 1, 0, 0)。无顶点/索引缓冲。
 // ---------------------------------------------------------------------------
 #pragma once
 
@@ -90,7 +90,7 @@ private:
     void RenderFrame(float time) {
         const vk::Frame frame = m_context->BeginFrame();
         if (frame.cmd == VK_NULL_HANDLE) {
-            return; // swap chain invalid, skip this frame (does not happen with a fixed-size window)
+            return; // 交换链无效，跳过这一帧（固定尺寸窗口下不会发生）
         }
 
         const VkExtent2D extent = m_context->Extent();
@@ -174,7 +174,7 @@ private:
         m_context->EndFrame(frame);
     }
 
-    vk::Context* m_context = nullptr; // owned by DemoRunner (lives longer than the demo)
+    vk::Context* m_context = nullptr; // 由 DemoRunner 持有（生命周期比 demo 长）
     ComputeShaderResources m_resources;
 };
 

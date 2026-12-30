@@ -36,18 +36,18 @@
 //   mul(float4(position, 1), model) 再次等于 CPU 的 model * position。
 //   最终结果：world = fieldRotation * (model * position)，clip = viewProj * world。
 // ---------------------------------------------------------------------------
-//   `float4x4(i0, i1, i2, i3)` therefore builds the same transposed form, and
-//   mul(float4(position, 1), model) again equals the CPU's model * position.
-//   Net result: world = fieldRotation * (model * position), clip = viewProj * world.
+//   `float4x4(i0, i1, i2, i3)` 因此构造同样的转置形式，
+//   mul(float4(position, 1), model) 再次等于 CPU 的 model * position。
+//   最终结果：world = fieldRotation * (model * position)，clip = viewProj * world。
 // ---------------------------------------------------------------------------
 
 struct VSInput {
-    float3 position  : POSITION;  // per-vertex, 8 cube corners in [-1, 1]
-    float4 instance0 : INSTANCE0; // model matrix column 0 (= row 0 of the transposed matrix)
-    float4 instance1 : INSTANCE1; // model matrix column 1
-    float4 instance2 : INSTANCE2; // model matrix column 2
-    float4 instance3 : INSTANCE3; // model matrix column 3 (translation in xyz, w = 1)
-    float4 color     : COLOR;     // per-instance tint
+    float3 position  : POSITION;  // 逐顶点，立方体的 8 个角点，范围 [-1, 1]
+    float4 instance0 : INSTANCE0; // 模型矩阵第 0 列（= 转置矩阵的第 0 行）
+    float4 instance1 : INSTANCE1; // 模型矩阵第 1 列
+    float4 instance2 : INSTANCE2; // 模型矩阵第 2 列
+    float4 instance3 : INSTANCE3; // 模型矩阵第 3 列（平移在 xyz，w = 1）
+    float4 color     : COLOR;     // 逐实例染色
 };
 
 struct VSOutput {
@@ -56,8 +56,8 @@ struct VSOutput {
 };
 
 struct SceneData {
-    float4x4 viewProj;      // offset 0,  64 bytes: P * V, computed once at startup
-    float4x4 fieldRotation; // offset 64, 64 bytes: RotateY(time * kSpinSpeed), one matrix per frame
+    float4x4 viewProj;      // 偏移 0，64 字节：P * V，启动时计算一次
+    float4x4 fieldRotation; // 偏移 64，64 字节：RotateY(time * kSpinSpeed)，每帧一个矩阵
 };
 
 #if defined(SPIRV_PUSH_CONSTANTS)
@@ -75,7 +75,7 @@ VSOutput VSMain(VSInput input) {
 
     // 一个共享旋转矩阵把整个 5x5x5 立方体场绕世界 Y 轴旋转。CPU 每帧只计算
     // 这一个矩阵；125 个逐实例矩阵在启动时构造一次，之后不再触碰。
-    // built once at startup and are never touched again.
+    // 125 个逐实例矩阵在启动时构造一次，之后不再触碰。
     worldPosition = mul(worldPosition, Scene.fieldRotation);
 
     VSOutput output;

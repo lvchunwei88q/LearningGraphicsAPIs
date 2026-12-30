@@ -171,8 +171,8 @@ private:
         // SHADER_READ_ONLY_OPTIMAL（D3D12：albedo + normal 从 RENDER_TARGET -> PIXEL_SHADER_RESOURCE，
         // depth 从 DEPTH_WRITE -> PIXEL_SHADER_RESOURCE）。
         const VkImage gbufferColorImages[DeferredMrtResources::kGbufferTargetCount] = {
-            m_resources.GbufferColorImage(0), // albedo
-            m_resources.GbufferColorImage(1), // normal
+            m_resources.GbufferColorImage(0), // albedo（反照率）
+            m_resources.GbufferColorImage(1), // normal（法线）
         };
         for (uint32_t i = 0; i < DeferredMrtResources::kGbufferTargetCount; ++i) {
             m_resources.RecordColorBarrier(cmd, gbufferColorImages[i],

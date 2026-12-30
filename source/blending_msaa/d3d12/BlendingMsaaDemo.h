@@ -92,7 +92,7 @@ private:
 
         // 每帧矩阵。与 depth_test 相同的相机；立方体绕 Y 旋转并绕 X 倾斜
         // （角度基于 time，动画与帧率无关），透明四边形是静态世界空间 billboard，由 P*V 观察。
-        // transparent quads are static world-space billboards viewed through P*V.
+        // 透明四边形是静态世界空间 billboard，由 P*V 观察。
         const float angle = time * 0.8f;
         const common::float4x4 world = common::Multiply(common::RotateY(angle),
                                                         common::RotateX(angle * 0.6f));
@@ -126,7 +126,7 @@ private:
         // 最先绘制，使颜色和深度缓冲在任何透明片元混合前就包含完整不透明场景
         // （说明见 BlendingMsaaResources.h）。
         cmdList->SetPipelineState(m_resources.OpaquePipelineState());
-        cmdList->SetGraphicsRoot32BitConstants(0, 16, &mvpCube, 0); // b0: 64-byte mvp
+        cmdList->SetGraphicsRoot32BitConstants(0, 16, &mvpCube, 0); // b0：64 字节的 mvp
         const D3D12_VERTEX_BUFFER_VIEW cubeVbv = m_resources.CubeVertexBufferView();
         const D3D12_INDEX_BUFFER_VIEW cubeIbv = m_resources.CubeIndexBufferView();
         cmdList->IASetVertexBuffers(0, 1, &cubeVbv);
@@ -184,7 +184,7 @@ private:
         m_context->EndFrame(slot, cmdList);
     }
 
-    d3d12::Context* m_context = nullptr; // owned by DemoRunner
+    d3d12::Context* m_context = nullptr; // 由 DemoRunner 持有
     BlendingMsaaResources m_resources;
 };
 

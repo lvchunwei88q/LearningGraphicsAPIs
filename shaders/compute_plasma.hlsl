@@ -5,7 +5,7 @@
 // 1280x720 UAV 纹理；现有的全屏 present pass（shaders/render_to_texture_present.hlsl）
 // 再把同一张纹理作为 SRV 采样并画到后台缓冲。compute pass 本身没有顶点缓冲、
 // 没有光栅化输入，也没有视口。
-// compute pass itself.
+// compute pass 本身。
 // 接口：
 //   常量 b0 ComputeParams（16 字节，compute 阶段）：
 //       float time    偏移 0  ：秒（与其他 demo 相同的 FrameInfo::time；--freeze-time 可固定）
@@ -32,7 +32,7 @@
 // y 向下。坐标标尺（顶部和左侧边缘的亮刻度 + 像素 (0,0) 的白色原点方块）
 // 让翻转或交换的 gid->pixel 映射在截图中一眼可见。
 // ---------------------------------------------------------------------------
-// at pixel (0,0)) make a flipped or swapped gid->pixel mapping obvious in a screenshot.
+// 在像素 (0,0) 的白色原点方块）让翻转或交换的 gid->pixel 映射在截图中一眼可见。
 // ---------------------------------------------------------------------------
 
 struct ComputeParams {
@@ -61,7 +61,7 @@ void CSMain(uint3 dispatchThreadId : SV_DispatchThreadID) {
     const uint width = (uint)Params.width;
     const uint height = (uint)Params.height;
     if (pixel.x >= width || pixel.y >= height) {
-        return; // out-of-range threads for non-multiple-of-8 sizes
+        return; // 不能被 8 整除的尺寸下越界的线程
     }
 
     // 像素中心 UV：左上角为 (0.5/width, 0.5/height)，v 向下增长。
@@ -88,9 +88,9 @@ void CSMain(uint3 dispatchThreadId : SV_DispatchThreadID) {
     const bool leftTick = (pixel.x < 12u) && ((pixel.y % 64u) < 3u);
     const bool origin = (pixel.x < 16u) && (pixel.y < 16u);
     if (origin) {
-        color = float3(1.0f, 1.0f, 1.0f); // white origin marker
+        color = float3(1.0f, 1.0f, 1.0f); // 白色原点标记
     } else if (topTick || leftTick) {
-        color = float3(1.0f, 0.90f, 0.20f); // warm yellow ticks
+        color = float3(1.0f, 0.90f, 0.20f); // 暖黄色刻度
     }
 
     gOutput[pixel] = float4(saturate(color), 1.0f);

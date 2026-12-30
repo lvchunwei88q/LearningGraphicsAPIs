@@ -67,12 +67,12 @@ using Microsoft::WRL::ComPtr;
 class InstancingResources {
 public:
     static constexpr UINT kGridDim = 5;
-    static constexpr UINT kInstanceCount = kGridDim * kGridDim * kGridDim; // 125 cubes
-    static constexpr float kGridSpacing = 2.0f; // world units between neighboring grid cells
-    static constexpr float kFieldSpinSpeed = 0.25f; // rad/s, whole-field rotation around world Y
+    static constexpr UINT kInstanceCount = kGridDim * kGridDim * kGridDim; // 125 个立方体
+    static constexpr float kGridSpacing = 2.0f; // 相邻网格单元之间的世界单位距离
+    static constexpr float kFieldSpinSpeed = 0.25f; // 弧度/秒，整个阵列绕世界 Y 轴旋转
 
-    static constexpr DXGI_FORMAT kDepthFormat = DXGI_FORMAT_D32_FLOAT; // same as depth_test
-    static constexpr UINT kCubeIndexCount = 36; // 6 faces * 2 triangles * 3 indices
+    static constexpr DXGI_FORMAT kDepthFormat = DXGI_FORMAT_D32_FLOAT; // 与 depth_test 相同
+    static constexpr UINT kCubeIndexCount = 36; // 6 个面 * 2 个三角形 * 3 个索引
 
     // [-1, 1]^3 中的 8 个立方体角点（角点顺序/绕序与 depth_test 相同）。VertexP 只含
     // 位置：逐实例颜色 + VS 中廉价的位置明暗取代了法线。
@@ -90,21 +90,21 @@ public:
     // 36 个 uint16 索引，从外侧看每个面均为 CCW（与 depth_test 完全相同）。PSO
     // 保持 FrontCounterClockwise = TRUE + CullMode = BACK，因此这些是正面。
     static constexpr std::uint16_t kCubeIndices[36] = {
-        4, 5, 6, 4, 6, 7, // +Z face
-        1, 0, 3, 1, 3, 2, // -Z face
-        1, 2, 6, 1, 6, 5, // +X face
-        0, 4, 7, 0, 7, 3, // -X face
-        3, 7, 6, 3, 6, 2, // +Y face
-        0, 1, 5, 0, 5, 4, // -Y face
+        4, 5, 6, 4, 6, 7, // +Z 面
+        1, 0, 3, 1, 3, 2, // -Z 面
+        1, 2, 6, 1, 6, 5, // +X 面
+        0, 4, 7, 0, 7, 3, // -X 面
+        3, 7, 6, 3, 6, 2, // +Y 面
+        0, 1, 5, 0, 5, 4, // -Y 面
     };
 
     // b0 常量，128 字节 = 32 个 DWORD（D3D12 根常量 <-> Vulkan push constants）。
     // 两个矩阵都是普通 CommonMath 行主序 float4x4 原样上传；HLSL 默认
     // 列主序布局会转置读取，因此 VS 左乘行向量：
-    //   world = mul(mul(localPos, model), fieldRotation)；clip = mul(world, viewProj)。
+    //   world = mul(mul(localPos, model), fieldRotation)；clip = mul(world, viewProj)（世界 -> 裁剪）。
     struct SceneConstants {
-        common::float4x4 viewProj;      // P * V, fixed (computed once in Init)
-        common::float4x4 fieldRotation; // RotateY(time * kFieldSpinSpeed), one matrix per frame
+        common::float4x4 viewProj;      // P * V，固定（在 Init 中计算一次）
+        common::float4x4 fieldRotation; // RotateY(time * kFieldSpinSpeed)，每帧一个矩阵
     };
     static_assert(sizeof(SceneConstants) == 128, "SceneConstants must be 128 bytes (32 root constants)");
 
@@ -194,9 +194,9 @@ private:
     void CreateRootSignature() {
         D3D12_ROOT_PARAMETER param{};
         param.ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
-        param.Constants.ShaderRegister = 0; // register(b0) in instancing.hlsl
+        param.Constants.ShaderRegister = 0; // instancing.hlsl 中的 register(b0)
         param.Constants.RegisterSpace = 0;
-        param.Constants.Num32BitValues = 32; // 32 * 4 = 128 bytes = sizeof(SceneConstants)
+        param.Constants.Num32BitValues = 32; // 32 * 4 = 128 字节 = sizeof(SceneConstants)
         param.ShaderVisibility = D3D12_SHADER_VISIBILITY_VERTEX;
 
         D3D12_ROOT_SIGNATURE_DESC desc{};
@@ -269,7 +269,7 @@ private:
 
         m_vertexBufferView.BufferLocation = m_vertexBuffer->GetGPUVirtualAddress();
         m_vertexBufferView.SizeInBytes = vbSize;
-        m_vertexBufferView.StrideInBytes = sizeof(common::VertexP); // 12 bytes: float3 position only
+        m_vertexBufferView.StrideInBytes = sizeof(common::VertexP); // 12 字节：只有 float3 位置
 
         const UINT ibSize = static_cast<UINT>(sizeof(kCubeIndices));
         CreateUploadBuffer(ibSize, &m_indexBuffer);
@@ -301,7 +301,7 @@ private:
 
         m_instanceBufferView.BufferLocation = m_instanceBuffer->GetGPUVirtualAddress();
         m_instanceBufferView.SizeInBytes = bufferSize;
-        m_instanceBufferView.StrideInBytes = sizeof(common::InstanceData); // 80 bytes per instance
+        m_instanceBufferView.StrideInBytes = sizeof(common::InstanceData); // 每个实例 80 字节
 
         LOG_INFO("[Instancing] %u instances uploaded (%u bytes, stride %zu, InstanceDataStepRate 1): 8-vertex cube + 36 indices -> one DrawIndexedInstanced per frame",
                  kInstanceCount, bufferSize, sizeof(common::InstanceData));

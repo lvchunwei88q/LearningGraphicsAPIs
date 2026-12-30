@@ -66,7 +66,7 @@ private:
     void RenderFrame(float time) {
         const vk::Frame frame = m_context->BeginFrame();
         if (frame.cmd == VK_NULL_HANDLE) {
-            return; // swap chain invalid, skip this frame (does not happen with a fixed-size window)
+            return; // 交换链无效，跳过这一帧（固定尺寸窗口下不会发生）
         }
 
         // 场景的每帧 CPU 工作：128 字节常量块中的一个 RotateY 矩阵。
@@ -92,7 +92,7 @@ private:
         VkRenderPassBeginInfo pass{};
         pass.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
         pass.renderPass = m_resources.RenderPass();
-        pass.framebuffer = m_resources.Framebuffer(frame.imageIndex); // {color view, depth view}
+        pass.framebuffer = m_resources.Framebuffer(frame.imageIndex); // {颜色视图, 深度视图}
         pass.renderArea.offset = {0, 0};
         pass.renderArea.extent = m_context->Extent();
         pass.clearValueCount = 2;
@@ -122,7 +122,7 @@ private:
         m_context->EndFrame(frame);
     }
 
-    vk::Context* m_context = nullptr; // owned by DemoRunner (lives longer than the demo)
+    vk::Context* m_context = nullptr; // 由 DemoRunner 持有（生命周期比 demo 长）
     InstancingResources m_resources;
     InstancingResources::SceneConstants m_scene{};
 };

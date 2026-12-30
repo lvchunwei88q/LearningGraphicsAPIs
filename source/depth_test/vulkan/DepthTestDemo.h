@@ -29,7 +29,7 @@
 //   自行创建带两个附件（颜色 + 深度）的 render pass，并把基于同一批 swap chain 图像
 //   构建的 framebuffer 附加给它。这样深度配置就展示在它所教学的位置。
 // ---------------------------------------------------------------------------
-//   built from the same swap chain images. This keeps the depth setup visible where it is taught.
+//   基于同一批 swap chain 图像构建。这样深度配置就展示在它所教学的位置。
 // ---------------------------------------------------------------------------
 #pragma once
 
@@ -141,7 +141,7 @@ private:
         color.format = m_context->SwapChainFormat();
         color.samples = VK_SAMPLE_COUNT_1_BIT;
         color.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;   // ClearRenderTargetView
-        color.storeOp = VK_ATTACHMENT_STORE_OP_STORE; // must keep the color for presentation
+        color.storeOp = VK_ATTACHMENT_STORE_OP_STORE; // 必须保留颜色供呈现
         color.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
         color.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
         color.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
@@ -172,7 +172,7 @@ private:
         colorRef.layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
 
         VkAttachmentReference depthRef{};
-        depthRef.attachment = 1; // index into the attachment array below
+        depthRef.attachment = 1; // 在下面附件数组中的索引
         depthRef.layout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
 
         // 子 pass：一个颜色目标，再加上（本示例唯一新增的字段）深度模板附件。
@@ -259,7 +259,7 @@ private:
         imageInfo.mipLevels = 1;
         imageInfo.arrayLayers = 1;
         imageInfo.samples = VK_SAMPLE_COUNT_1_BIT;
-        imageInfo.tiling = VK_IMAGE_TILING_OPTIMAL; // depth buffers are only ever accessed by the GPU as attachments
+        imageInfo.tiling = VK_IMAGE_TILING_OPTIMAL; // 深度缓冲只会被 GPU 当作附件访问
         imageInfo.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
         imageInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
         imageInfo.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
@@ -430,8 +430,8 @@ private:
         //         近面被剔除、只看到远面的内侧：与 D3D12 帧有 17.5% 像素不同，
         //         且与反向剔除的 CPU 参考光栅化器仅差 0.0001%）。配 COUNTER_CLOCKWISE 时
         //         同一时刻的 Vulkan 帧与 D3D12 只差约 0.01-0.03%（仅轮廓边缘取整误差）。
-        //         culling to 0.0001%). With COUNTER_CLOCKWISE the same-time Vulkan frame differs from
-        //         D3D12 by only 0.01-0.03% (silhouette-edge rounding).
+        //         culling to 0.0001%）。配 COUNTER_CLOCKWISE 时同一时刻的 Vulkan 帧与
+        //         D3D12 只差约 0.01-0.03%（仅轮廓边缘取整误差）。
         VkPipelineRasterizationStateCreateInfo raster{};
         raster.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
         raster.polygonMode = VK_POLYGON_MODE_FILL;
@@ -452,7 +452,7 @@ private:
         //     depthCompareOp   = LESS  -> 深度更小（离相机更近）者胜出（Vulkan 和 D3D12
         //                                 都是近 = 0、远 = 1 -> D3D12_COMPARISON_FUNC_LESS）。
         //     Stencil 未使用：stencilTestEnable = FALSE。
-        //     Stencil is unused: stencilTestEnable = FALSE.
+        //     Stencil 未使用：stencilTestEnable = FALSE。
         VkPipelineDepthStencilStateCreateInfo depthStencil{};
         depthStencil.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
         depthStencil.depthTestEnable = VK_TRUE;
@@ -528,7 +528,7 @@ private:
     void RenderFrame(float time) {
         const vk::Frame frame = m_context->BeginFrame();
         if (frame.cmd == VK_NULL_HANDLE) {
-            return; // swap chain invalid, skip this frame (does not happen with a fixed-size window)
+            return; // 交换链无效，跳过这一帧（固定尺寸窗口下不会发生）
         }
 
         // 变换：与 D3D12 侧使用相同的公式和相同的结合顺序，使两个窗口的画面姿态
@@ -558,7 +558,7 @@ private:
         VkRenderPassBeginInfo pass{};
         pass.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
         pass.renderPass = m_renderPass;
-        pass.framebuffer = m_framebuffers[frame.imageIndex]; // {color view, depth view}
+        pass.framebuffer = m_framebuffers[frame.imageIndex]; // {颜色视图, 深度视图}
         pass.renderArea.offset = {0, 0};
         pass.renderArea.extent = m_context->Extent();
         pass.clearValueCount = 2;
@@ -660,21 +660,21 @@ private:
     // 旧的 VK_FORMAT_D32_FLOAT 别名）；D3D12 中对应 DXGI_FORMAT_D32_FLOAT（那边的 kDepthFormat）。
     // 只使用深度 aspect，不涉及 stencil 分量。
     static constexpr VkFormat kDepthFormat = VK_FORMAT_D32_SFLOAT;
-    static constexpr uint32_t kIndexCount = 36; // 6 faces * 2 triangles * 3 indices
+    static constexpr uint32_t kIndexCount = 36; // 6 个面 * 2 个三角形 * 3 个索引
 
     // 8 个立方体角点，位置在 [-1, 1]^3 内。每个角点的 RGB 颜色由其位置推导
     // （x -> 红，y -> 绿，z -> 蓝，并保持在 [0.25, 1.0]，避免某个角点在黑色清屏色上
     // 看不见），这样旋转时各个面可以区分。
     // 从 D3D12 侧逐字复制（冻结契约）。
     static inline const common::VertexPC kCubeVertices[8] = {
-        {{-1.0f, -1.0f, -1.0f}, {0.25f, 0.25f, 0.25f}}, // 0: back-bottom-left
-        {{ 1.0f, -1.0f, -1.0f}, {1.00f, 0.25f, 0.25f}}, // 1: back-bottom-right
-        {{ 1.0f,  1.0f, -1.0f}, {1.00f, 1.00f, 0.25f}}, // 2: back-top-right
-        {{-1.0f,  1.0f, -1.0f}, {0.25f, 1.00f, 0.25f}}, // 3: back-top-left
-        {{-1.0f, -1.0f,  1.0f}, {0.25f, 0.25f, 1.00f}}, // 4: front-bottom-left
-        {{ 1.0f, -1.0f,  1.0f}, {1.00f, 0.25f, 1.00f}}, // 5: front-bottom-right
-        {{ 1.0f,  1.0f,  1.00f}, {1.00f, 1.00f, 1.00f}}, // 6: front-top-right
-        {{-1.0f,  1.0f,  1.00f}, {0.25f, 1.00f, 1.00f}}, // 7: front-top-left
+        {{-1.0f, -1.0f, -1.0f}, {0.25f, 0.25f, 0.25f}}, // 0：后-左下
+        {{ 1.0f, -1.0f, -1.0f}, {1.00f, 0.25f, 0.25f}}, // 1：后-右下
+        {{ 1.0f,  1.0f, -1.0f}, {1.00f, 1.00f, 0.25f}}, // 2：后-右上
+        {{-1.0f,  1.0f, -1.0f}, {0.25f, 1.00f, 0.25f}}, // 3：后-左上
+        {{-1.0f, -1.0f,  1.0f}, {0.25f, 0.25f, 1.00f}}, // 4：前-左下
+        {{ 1.0f, -1.0f,  1.0f}, {1.00f, 0.25f, 1.00f}}, // 5：前-右下
+        {{ 1.0f,  1.0f,  1.00f}, {1.00f, 1.00f, 1.00f}}, // 6：前-右上
+        {{-1.0f,  1.0f,  1.00f}, {0.25f, 1.00f, 1.00f}}, // 7：前-左上
     };
 
     // 36 个 uint16 索引：12 个三角形覆盖 6 个面。从立方体外部观察时每个面均按
@@ -684,18 +684,18 @@ private:
     // （负高度视口不会改变哪一侧是正面 —— 见 CreatePipeline 第 6.3 步）。
     // 从 D3D12 侧逐字复制（冻结契约）。
     static inline const uint16_t kCubeIndices[36] = {
-        4, 5, 6, 4, 6, 7, // +Z face
-        1, 0, 3, 1, 3, 2, // -Z face
-        1, 2, 6, 1, 6, 5, // +X face
-        0, 4, 7, 0, 7, 3, // -X face
-        3, 7, 6, 3, 6, 2, // +Y face
-        0, 1, 5, 0, 5, 4, // -Y face
+        4, 5, 6, 4, 6, 7, // +Z 面
+        1, 0, 3, 1, 3, 2, // -Z 面
+        1, 2, 6, 1, 6, 5, // +X 面
+        0, 4, 7, 0, 7, 3, // -X 面
+        3, 7, 6, 3, 6, 2, // +Y 面
+        0, 1, 5, 0, 5, 4, // -Y 面
     };
 
-    vk::Context* m_context = nullptr; // owned by DemoRunner (lives longer than the demo)
+    vk::Context* m_context = nullptr; // 由 DemoRunner 持有（生命周期比 demo 长）
 
     VkRenderPass m_renderPass = VK_NULL_HANDLE;
-    std::vector<VkImageView> m_colorViews; // one view per swap chain image, for our render pass
+    std::vector<VkImageView> m_colorViews; // 每张交换链图像一个视图，供本示例的 render pass 使用
     VkImage m_depthImage = VK_NULL_HANDLE;
     VkDeviceMemory m_depthMemory = VK_NULL_HANDLE;
     VkImageView m_depthView = VK_NULL_HANDLE;

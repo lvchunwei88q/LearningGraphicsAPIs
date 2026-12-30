@@ -1,28 +1,26 @@
 // ---------------------------------------------------------------------------
-// DemoRunner: the shared "main loop" scaffolding for every example.
+// DemoRunner：所有示例共用的「主循环」骨架。
 //
-// Every graphics demo has the same skeleton: parse the command line, create the
-// window and the backend context, run a frame loop, wait for the GPU, release
-// resources and report exceptions. Only the interesting part in the middle is
-// different, so RunDemo<Context, Demo> owns the rest:
+// 每个图形 demo 的骨架都一样：解析命令行、创建窗口和后端 context、跑帧循环、等 GPU、
+// 释放资源、报告异常。只有中间真正有意思的部分不同，所以 RunDemo<Context, Demo> 负责其余一切：
 //
-//   - AppOptions parsing and the --frames limit
-//   - Window + Context creation and shutdown (Context is d3d12::Context or vk::Context)
-//   - timing (FrameInfo::time is the same glfwGetTime() clock the demos used before, or the fixed
-//     --freeze-time value with deltaTime = 0 for reproducible cross-backend screenshots)
-//   - waiting for the GPU + draining debug messages when the backend supports it
-//   - exception handling with ERROR logging
-//   - optional --screenshot <out.ppm> / --self-test through Context::CaptureBackBuffer
-//     (RequestCapture() is armed only on the final frame of the loop)
+//   - AppOptions 解析和 --frames 帧数上限
+//   - Window + Context 的创建与关闭（Context 是 d3d12::Context 或 vk::Context）
+//   - 计时（FrameInfo::time 就是 demo 之前用的 glfwGetTime() 时钟，或者固定的
+//     --freeze-time 值配合 deltaTime = 0，用于可复现的跨后端截图）
+//   - 等 GPU + 在支持的后端上排空调试消息
+//   - 异常处理并记录 ERROR
+//   - 可选的 --screenshot <out.ppm> / --self-test，通过 Context::CaptureBackBuffer 实现
+//     （RequestCapture() 只在循环的最后一帧启用）
 //
-// A demo class implements three methods (a compile-time contract, not a virtual
-// base class, because Context differs per backend and RunDemo is templated on it):
+// 一个 demo 类实现三个方法即可（这是编译期契约，不是虚基类，因为各后端 Context 不同、
+// RunDemo 是按它模板化的）：
 //
 //   void Init(Context& context);
 //   void DrawFrame(Context& context, const FrameInfo& info);
 //   void Shutdown(Context& context);
 //
-// With that, a demo's main.cpp is just one RunDemo call plus its title string.
+// 这样一来，demo 的 main.cpp 就只剩一次 RunDemo 调用加一个标题字符串。
 // ---------------------------------------------------------------------------
 #pragma once
 
@@ -42,9 +40,9 @@ namespace common {
 
 namespace detail {
 
-// Writes a tightly packed RGBA8 frame as a binary PPM (P6) file.
-// PPM needs no image library: 3 bytes per pixel (R,G,B) after a tiny text header,
-// which keeps the demo dependency-free while still being viewable by common tools.
+// 把紧密排布的 RGBA8 帧写成二进制 PPM（P6）文件。
+// PPM 不需要任何图像库：一小段文本头之后每像素 3 字节（R,G,B），
+// 这样 demo 保持零依赖，又能被常见工具查看。
 inline bool WritePpm(const std::string& path, const std::vector<std::uint8_t>& rgba,
                      std::uint32_t width, std::uint32_t height) {
     std::ofstream out(path, std::ios::binary);
@@ -69,9 +67,8 @@ inline bool WritePpm(const std::string& path, const std::vector<std::uint8_t>& r
     return out.good();
 }
 
-// Generic --self-test check: the corner pixel stands in for the clear color
-// (every demo clears the whole target first), so the frame passes only if at
-// least one pixel differs noticeably from it, i.e. the demo actually drew something.
+// 通用的 --self-test 检查：角上的像素代表清屏色（每个 demo 都会先把整个目标清一遍），
+// 所以只有至少有一个像素明显不同于它时这一帧才算通过，也就是 demo 真的画了东西。
 inline bool FrameHasDrawnContent(const std::vector<std::uint8_t>& rgba,
                                  std::uint32_t width, std::uint32_t height,
                                  std::size_t& differingPixels) {
@@ -89,7 +86,7 @@ inline bool FrameHasDrawnContent(const std::vector<std::uint8_t>& rgba,
         const int dr = std::abs(static_cast<int>(rgba[i * 4 + 0]) - backgroundR);
         const int dg = std::abs(static_cast<int>(rgba[i * 4 + 1]) - backgroundG);
         const int db = std::abs(static_cast<int>(rgba[i * 4 + 2]) - backgroundB);
-        // Small threshold tolerates UNORM rounding while still catching a blank frame.
+        // 小阈值容忍 UNORM 的舍入误差，同时仍能抓住空白帧。
         if (dr + dg + db > 24) {
             ++differingPixels;
         }
@@ -104,11 +101,11 @@ int RunDemo(int argc, char** argv, const char* title) {
     try {
         const AppOptions options = ParseCommandLine(argc, argv);
 
-        // Declaration order matters for exception safety: window -> context -> demo,
-        // so if something throws, the demo is destroyed before the context and the
-        // context before the window (Vulkan's surface/destroy order depends on it).
-        // A demo may opt into a resizable window by declaring `static constexpr bool kResizableWindow = true;`
-        // (resize_swapchain_rebuild does). All other examples keep the fixed-size window.
+        // 声明顺序关系到异常安全：window -> context -> demo，
+        // 这样一旦某处抛异常，demo 先于 context 销毁，context 又先于 window 销毁
+        // （Vulkan 的 surface 销毁顺序依赖这一点）。
+        // demo 可以通过声明 `static constexpr bool kResizableWindow = true;` 启用可缩放窗口
+        // （resize_swapchain_rebuild 就是这么做的）。其他示例保持固定大小窗口。
         constexpr bool kWindowResizable = [] {
             if constexpr (requires { Demo::kResizableWindow; }) {
                 return Demo::kResizableWindow;
@@ -120,14 +117,14 @@ int RunDemo(int argc, char** argv, const char* title) {
         window.Create(kWindowWidth, kWindowHeight, title, kWindowResizable);
 
         Context context;
-        context.Init(window); // both backends accept Window& now
+        context.Init(window); // 两个后端现在都接受 Window&
 
         Demo demo;
         demo.Init(context);
 
-        // Optional resize-test configuration hook (only resize_swapchain_rebuild implements it):
-        // lets DemoRunner pass the parsed --resize-test / --resize-out-dir / --screenshot options to
-        // the demo without changing the three-method contract every other demo implements.
+        // 可选的自定义缩放测试配置钩子（只有 resize_swapchain_rebuild 实现）：
+        // 让 DemoRunner 能把解析出来的 --resize-test / --resize-out-dir / --screenshot 选项
+        // 传给 demo，而不用改动其他 demo 都实现的三方法契约。
         if constexpr (requires(Demo& d) {
                           d.ConfigureResizeTest(true, std::string(), std::string());
                       }) {
@@ -135,21 +132,21 @@ int RunDemo(int argc, char** argv, const char* title) {
                                      options.screenshotPath);
         }
 
-        // Optional expect-failure hook (only compute_buffer_readback implements it): hands the
-        // parsed --expect-failure flag to the demo. It is called before the first DrawFrame, which
-        // is when compute_buffer_readback records its one-shot compute/readback validation pass, so
-        // the shader can be told to inject the deliberate last-element fault in the negative control.
+        // 可选的 expect-failure 钩子（只有 compute_buffer_readback 实现）：把解析出来的
+        // --expect-failure 标志交给 demo。它在第一次 DrawFrame 之前调用，而
+        // compute_buffer_readback 正是在那时录制它的一次性 compute/回读校验流程，所以可以
+        // 通知着色器在负向对照里故意注入最后一个元素的错误。
         if constexpr (requires(Demo& d) { d.ConfigureExpectFailure(true); }) {
             demo.ConfigureExpectFailure(options.expectFailure);
         }
 
-        // --screenshot / --self-test need a CPU-readable copy of the last frame.
-        // RequestCapture() is armed inside the loop, and ONLY on the frame that turns out to be the
-        // final one (frame limit reached, or the window asked to close during PollEvents). All earlier
-        // frames then stay on the normal fast path — on Vulkan a captured frame costs an extra queue
-        // submit, semaphore handoff and GPU wait, which is far too expensive to do every frame.
-        // The copy itself still happens inside EndFrame before Present, because a swap chain image
-        // must not be read after it has been presented.
+        // --screenshot / --self-test 需要一份 CPU 可读的最后一帧副本。
+        // RequestCapture() 在循环内部启用，而且只在这一帧最终成为最后一帧时才启用
+        // （达到帧数上限，或者窗口在 PollEvents 期间请求关闭）。之前的所有帧都留在正常的
+        // 快路径上——在 Vulkan 上，被截图的帧要多一次队列提交、信号量交接和 GPU 等待，
+        // 每帧都做代价太高。
+        // 拷贝本身仍然发生在 EndFrame 内部、Present 之前，因为交换链图像在 present 之后
+        // 就不能再读了。
         const bool needCapture = !options.screenshotPath.empty() || options.selfTest;
         if (needCapture) {
             if constexpr (!requires(Context& c) { c.RequestCapture(); }) {
@@ -159,7 +156,7 @@ int RunDemo(int argc, char** argv, const char* title) {
         }
 
         if (options.hasFreezeTime) {
-            // Visible in the log so scripted comparisons can confirm both backends used the same phase.
+            // 打印在日志里，方便脚本化对比时确认两个后端用的是同一相位。
             LOG_INFO("Time frozen at %g s", static_cast<double>(options.freezeTime));
         }
 
@@ -170,9 +167,9 @@ int RunDemo(int argc, char** argv, const char* title) {
         while (!ShouldQuit(options, rendered, window)) {
             window.PollEvents();
 
-            // Deliver committed WM_SIZE/WM_EXITSIZEMOVE resize requests (resizable demos only).
-            // demo.Resize(context, width, height) is the same entry point the --resize-test script
-            // calls internally, so manual dragging and the automated test take one code path.
+            // 分发已提交的 WM_SIZE/WM_EXITSIZEMOVE 缩放请求（仅可缩放的 demo）。
+            // demo.Resize(context, width, height) 和 --resize-test 脚本内部调用的是同一个入口，
+            // 所以手动拖动和自动化测试走同一条代码路径。
             if constexpr (requires(Demo& d, Context& c, int w, int h) {
                               d.Resize(c, w, h);
                           }) {
@@ -183,10 +180,9 @@ int RunDemo(int argc, char** argv, const char* title) {
                 }
             }
 
-            // This frame is the last one the loop will execute when either the --frames limit is
-            // reached with it (rendered + 1 == frames) or the window got its close request (close
-            // button / ESC) during PollEvents above. Arm capture for it alone; every earlier frame
-            // was skipped, and ShouldQuit() will end the loop right after this frame.
+            // 当这一帧恰好达到 --frames 上限（rendered + 1 == frames），或者窗口在上面
+            // PollEvents 期间收到了关闭请求（关闭按钮 / ESC）时，这一帧就是循环执行的最后一帧。
+            // 只给它启用截图；之前的每一帧都跳过，而 ShouldQuit() 会在这一帧之后立刻结束循环。
             const bool lastFrame =
                 (options.frames > 0 && rendered + 1 >= options.frames) || window.ShouldClose();
             if (needCapture && lastFrame) {
@@ -200,7 +196,7 @@ int RunDemo(int argc, char** argv, const char* title) {
             FrameInfo info;
             info.frameIndex = static_cast<std::uint32_t>(rendered);
             info.time = now;
-            // A frozen clock never advances, so deltaTime is 0 on every frame (not just the first).
+            // 冻结的时钟永远不前进，所以每一帧的 deltaTime 都是 0（不只是第一帧）。
             info.deltaTime = options.hasFreezeTime
                                  ? 0.0f
                                  : ((rendered == 0) ? 0.0f : (now - lastTime));
@@ -209,9 +205,8 @@ int RunDemo(int argc, char** argv, const char* title) {
             demo.DrawFrame(context, info);
             ++rendered;
 
-            // Optional early-finish hook: --resize-test exits by itself after its last scripted
-            // size has been rendered and verified (demos without IsFinished() run until
-            // --frames / window close as before).
+            // 可选的提前结束钩子：--resize-test 在最后一个脚本尺寸渲染并校验完毕后自己退出
+            // （没实现 IsFinished() 的 demo 和以前一样跑满 --frames 或等窗口关闭）。
             if constexpr (requires(Demo& d) { d.IsFinished(); }) {
                 if (demo.IsFinished()) {
                     break;
@@ -219,24 +214,24 @@ int RunDemo(int argc, char** argv, const char* title) {
             }
         }
 
-        // Uniform shutdown order for both backends: make the GPU idle first (so the demo can
-        // safely destroy pipelines/buffers), then let the demo release its own resources.
+        // 两个后端统一的关闭顺序：先让 GPU 空闲（这样 demo 可以安全销毁管线/缓冲），
+        // 再让 demo 释放自己的资源。
         if constexpr (requires(Context& c) { c.WaitForGpu(); }) {
             context.WaitForGpu();
         } else {
             context.WaitIdle();
         }
         if constexpr (requires(Context& c) { c.DrainDebugMessages(); }) {
-            context.DrainDebugMessages(); // D3D12 debug layer messages (no-op on Vulkan)
+            context.DrainDebugMessages(); // D3D12 调试层消息（Vulkan 上为空操作）
         }
         demo.Shutdown(context);
-        // Same wording on both backends (the D3D12 demos used this before the refactor), so line-by-line
-        // baseline checks do not have to special-case the backend.
+        // 两个后端用同样的措辞（D3D12 的 demo 在重构之前就是这么写的），这样逐行基线检查
+        // 不用为某个后端单独开特例。
         LOG_INFO("Rendered %d frames in total", rendered);
 
         bool ok = true;
-        // Optional demo-level pass/fail hook: the resize demo reports whether every scripted size
-        // passed its own readback self-test; a failure turns into a non-zero exit code.
+        // 可选的 demo 级通过/失败钩子：resize 示例报告每个脚本尺寸是否通过了自己的回读自检；
+        // 失败会转成非零退出码。
         if constexpr (requires(Demo& d) { d.ExitOk(); }) {
             if (!demo.ExitOk()) {
                 ok = false;
@@ -281,7 +276,7 @@ int RunDemo(int argc, char** argv, const char* title) {
         }
 
         context.Shutdown();
-        // Release log lives here (not inside each Context::Shutdown) so the ending is symmetric:
+        // 释放日志放在这里（不是放在每个 Context::Shutdown 里面），这样收尾是对称的：
         //   [INFO] Rendered <N> frames in total
         //   [INFO] <D3D12|Vulkan> resources released
         LOG_INFO("%s resources released", Context::kBackendName);

@@ -26,14 +26,14 @@
 // ---------------------------------------------------------------------------
 
 struct VSInput {
-    float3 position : POSITION; // common::VertexPC, offset 0
-    float3 color    : COLOR;    // common::VertexPC, offset 12
+    float3 position : POSITION; // common::VertexPC，偏移 0
+    float3 color    : COLOR;    // common::VertexPC，偏移 12
 };
 
 struct VSOutput {
     float4 position      : SV_Position;
     float3 color         : COLOR;
-    float3 localPosition : TEXCOORD0; // cube-space corner in [-1, 1], drives the face bands
+    float3 localPosition : TEXCOORD0; // 立方体空间的角点，范围 [-1, 1]，驱动面上的光带
 };
 
 struct TransformData {

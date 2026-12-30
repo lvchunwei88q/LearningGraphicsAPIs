@@ -192,7 +192,7 @@ private:
         cmdList->DrawIndexedInstanced(ResourceStatesResources::kCubeIndexCount, 1, 0, 0, 0);
 
         // ===================================================================
-        // TRANSITION 1：RENDER_TARGET -> PIXEL_SHADER_RESOURCE，display pass 1
+        // TRANSITION 1：RENDER_TARGET -> PIXEL_SHADER_RESOURCE，显示 pass 1
         // ===================================================================
         Transition(cmdList, offscreen, "offscreen",
                    D3D12_RESOURCE_STATE_RENDER_TARGET,

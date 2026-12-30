@@ -80,30 +80,30 @@ static_assert(sizeof(TransformData) == 64, "TransformData must stay 64 bytes (ma
 
 class RenderToTextureResources {
 public:
-    static constexpr VkFormat kOffscreenFormat = VK_FORMAT_R8G8B8A8_UNORM; // RGBA8 offscreen color
-    static constexpr VkFormat kDepthFormat = VK_FORMAT_D32_SFLOAT;         // offscreen depth (same as depth_test)
-    static constexpr uint32_t kCubeIndexCount = 36; // 6 faces * 2 triangles * 3 indices
+    static constexpr VkFormat kOffscreenFormat = VK_FORMAT_R8G8B8A8_UNORM; // RGBA8 离屏颜色
+    static constexpr VkFormat kDepthFormat = VK_FORMAT_D32_SFLOAT;         // 离屏深度（与 depth_test 相同）
+    static constexpr uint32_t kCubeIndexCount = 36; // 6 个面 * 2 个三角形 * 3 个索引
 
     // 8 个立方体角点 + 逐顶点颜色，同 depth_test / D3D12 孪生实现（冻结契约）。
     static constexpr common::VertexPC kCubeVertices[8] = {
-        {{-1.0f, -1.0f, -1.0f}, {0.25f, 0.25f, 0.25f}}, // 0: back-bottom-left
-        {{ 1.0f, -1.0f, -1.0f}, {1.00f, 0.25f, 0.25f}}, // 1: back-bottom-right
-        {{ 1.0f,  1.0f, -1.0f}, {1.00f, 1.00f, 0.25f}}, // 2: back-top-right
-        {{-1.0f,  1.0f, -1.0f}, {0.25f, 1.00f, 0.25f}}, // 3: back-top-left
-        {{-1.0f, -1.0f,  1.0f}, {0.25f, 0.25f, 1.00f}}, // 4: front-bottom-left
-        {{ 1.0f, -1.0f,  1.0f}, {1.00f, 0.25f, 1.00f}}, // 5: front-bottom-right
-        {{ 1.0f,  1.0f,  1.0f}, {1.00f, 1.00f, 1.00f}}, // 6: front-top-right
-        {{-1.0f,  1.0f,  1.0f}, {0.25f, 1.00f, 1.00f}}, // 7: front-top-left
+        {{-1.0f, -1.0f, -1.0f}, {0.25f, 0.25f, 0.25f}}, // 0：后-左下
+        {{ 1.0f, -1.0f, -1.0f}, {1.00f, 0.25f, 0.25f}}, // 1：后-右下
+        {{ 1.0f,  1.0f, -1.0f}, {1.00f, 1.00f, 0.25f}}, // 2：后-右上
+        {{-1.0f,  1.0f, -1.0f}, {0.25f, 1.00f, 0.25f}}, // 3：后-左上
+        {{-1.0f, -1.0f,  1.0f}, {0.25f, 0.25f, 1.00f}}, // 4：前-左下
+        {{ 1.0f, -1.0f,  1.0f}, {1.00f, 0.25f, 1.00f}}, // 5：前-右下
+        {{ 1.0f,  1.0f,  1.0f}, {1.00f, 1.00f, 1.00f}}, // 6：前-右上
+        {{-1.0f,  1.0f,  1.0f}, {0.25f, 1.00f, 1.00f}}, // 7：前-左上
     };
 
     // 36 个 uint16 索引，从外侧看每个面 CCW（同 depth_test；frontFace = COUNTER_CLOCKWISE）。
     static constexpr std::uint16_t kCubeIndices[36] = {
-        4, 5, 6, 4, 6, 7, // +Z face
-        1, 0, 3, 1, 3, 2, // -Z face
-        1, 2, 6, 1, 6, 5, // +X face
-        0, 4, 7, 0, 7, 3, // -X face
-        3, 7, 6, 3, 6, 2, // +Y face
-        0, 1, 5, 0, 5, 4, // -Y face
+        4, 5, 6, 4, 6, 7, // +Z 面
+        1, 0, 3, 1, 3, 2, // -Z 面
+        1, 2, 6, 1, 6, 5, // +X 面
+        0, 4, 7, 0, 7, 3, // -X 面
+        3, 7, 6, 3, 6, 2, // +Y 面
+        0, 1, 5, 0, 5, 4, // -Y 面
     };
 
     void Init(vk::Context& context) {
@@ -152,12 +152,12 @@ public:
         // 销毁顺序与创建严格相反：管线引用其布局（以及 render pass）；present 布局引用
         // 描述符集布局；池拥有描述符集；采样器和采样视图已写入描述符；framebuffer 引用
         // 附件 + 深度视图；图像释放各自内存。
-        // the framebuffer references the attachment + depth views; images free their memory.
+        // 帧缓冲引用附件视图和深度视图；图像各自释放内存。
         if (m_presentPipeline) vkDestroyPipeline(device, m_presentPipeline, nullptr);
         if (m_scenePipeline) vkDestroyPipeline(device, m_scenePipeline, nullptr);
         if (m_presentPipelineLayout) vkDestroyPipelineLayout(device, m_presentPipelineLayout, nullptr);
         if (m_scenePipelineLayout) vkDestroyPipelineLayout(device, m_scenePipelineLayout, nullptr);
-        if (m_descriptorPool) vkDestroyDescriptorPool(device, m_descriptorPool, nullptr); // also frees the set
+        if (m_descriptorPool) vkDestroyDescriptorPool(device, m_descriptorPool, nullptr); // 同时释放描述符集
         if (m_descriptorSetLayout) vkDestroyDescriptorSetLayout(device, m_descriptorSetLayout, nullptr);
         if (m_sampler) vkDestroySampler(device, m_sampler, nullptr);
 
@@ -221,7 +221,7 @@ private:
         color.format = kOffscreenFormat;
         color.samples = VK_SAMPLE_COUNT_1_BIT;
         color.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;    // ClearRenderTargetView(kClearColor)
-        color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;  // keep the result: pass 2 samples this image
+        color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;  // 保留结果：pass 2 要采样这张图像
         color.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
         color.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
         color.initialLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
@@ -231,10 +231,10 @@ private:
         depth.format = kDepthFormat;
         depth.samples = VK_SAMPLE_COUNT_1_BIT;
         depth.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;    // ClearDepthStencilView(1.0f)
-        depth.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE; // depth is never read after the pass
+        depth.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE; // pass 之后深度不再被读取
         depth.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
         depth.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
-        depth.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED; // contents discarded by the clear
+        depth.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED; // 清屏会丢弃原有内容
         depth.finalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
 
         VkAttachmentReference colorRef{};
@@ -259,7 +259,7 @@ private:
         //                           （present pass 采样颜色图像），也对下一帧的
         //                           COLOR_ATTACHMENT_OUTPUT 写入可见——这正是
         //                           vkCmdEndRenderPass 之后手动屏障所转换的内容。
-        //                           what the manual barriers after vkCmdEndRenderPass then transition.
+        //                           这正是 vkCmdEndRenderPass 之后手动屏障所转换的内容。
         VkSubpassDependency dependencies[2]{};
         dependencies[0].srcSubpass = VK_SUBPASS_EXTERNAL;
         dependencies[0].dstSubpass = 0;
@@ -448,7 +448,7 @@ private:
         VK_CHECK(vkQueueSubmit(queue, 1, &submit, VK_NULL_HANDLE));
         VK_CHECK(vkQueueWaitIdle(queue));
 
-        vkDestroyCommandPool(device, initPool, nullptr); // also frees initCmd
+        vkDestroyCommandPool(device, initPool, nullptr); // 同时释放 initCmd
 
         LOG_INFO("[RenderToTexture] offscreen %ux%u R8G8B8A8_UNORM (VkImage COLOR_ATTACHMENT|SAMPLED, initial -> COLOR_ATTACHMENT_OPTIMAL) + %s depth ready; attachment + sampled views (one image, two views); present sampler POINT+CLAMP",
                  extent.width, extent.height, "D32_SFLOAT");
@@ -488,21 +488,21 @@ private:
         VkDevice device = m_context->Device();
         VkSamplerCreateInfo info{};
         info.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
-        info.magFilter = VK_FILTER_NEAREST;               // D3D12: D3D12_FILTER_MIN_MAG_MIP_POINT
+        info.magFilter = VK_FILTER_NEAREST;               // D3D12：D3D12_FILTER_MIN_MAG_MIP_POINT
         info.minFilter = VK_FILTER_NEAREST;
         info.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
-        info.addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE; // D3D12: D3D12_TEXTURE_ADDRESS_MODE_CLAMP
+        info.addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE; // D3D12：D3D12_TEXTURE_ADDRESS_MODE_CLAMP
         info.addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
         info.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
         info.mipLodBias = 0.0f;
-        info.anisotropyEnable = VK_FALSE;                 // D3D12 MaxAnisotropy = 1 -> no anisotropy
-        info.maxAnisotropy = 1.0f;                        // must still be a valid value (1.0..16.0)
-        info.compareEnable = VK_FALSE;                    // D3D12: D3D12_COMPARISON_FUNC_NEVER
+        info.anisotropyEnable = VK_FALSE;                 // D3D12 MaxAnisotropy = 1 -> 不使用各向异性
+        info.maxAnisotropy = 1.0f;                        // 仍必须是合法值（1.0..16.0）
+        info.compareEnable = VK_FALSE;                    // D3D12：D3D12_COMPARISON_FUNC_NEVER
         info.compareOp = VK_COMPARE_OP_NEVER;
         info.minLod = 0.0f;
-        info.maxLod = FLT_MAX;                            // D3D12: MaxLOD = D3D12_FLOAT32_MAX (unlimited)
-        info.borderColor = VK_BORDER_COLOR_FLOAT_OPAQUE_BLACK; // unused with CLAMP; D3D12 used OPAQUE_BLACK too
-        info.unnormalizedCoordinates = VK_FALSE;          // UVs are normalized [0, 1]
+        info.maxLod = FLT_MAX;                            // D3D12：MaxLOD = D3D12_FLOAT32_MAX（不限制）
+        info.borderColor = VK_BORDER_COLOR_FLOAT_OPAQUE_BLACK; // CLAMP 下未使用；D3D12 侧同样用 OPAQUE_BLACK
+        info.unnormalizedCoordinates = VK_FALSE;          // UV 是归一化的 [0, 1]
         VK_CHECK(vkCreateSampler(device, &info, nullptr, &m_sampler));
     }
 
@@ -524,7 +524,7 @@ private:
         bindings[0].binding = 0;
         bindings[0].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
         bindings[0].descriptorCount = 1;
-        bindings[0].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT; // only the pixel shader calls gOffscreen.Sample
+        bindings[0].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT; // 只有像素着色器调用 gOffscreen.Sample
         bindings[1].binding = 1;
         bindings[1].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLER;
         bindings[1].descriptorCount = 1;
@@ -555,12 +555,12 @@ private:
         VK_CHECK(vkAllocateDescriptorSets(device, &setAlloc, &m_descriptorSet));
 
         VkDescriptorImageInfo imageInfo{};
-        imageInfo.sampler = VK_NULL_HANDLE; // ignored for SAMPLED_IMAGE
+        imageInfo.sampler = VK_NULL_HANDLE; // 对 SAMPLED_IMAGE 忽略
         imageInfo.imageView = m_offscreenSampledView;
-        imageInfo.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL; // matches the barrier between the passes
+        imageInfo.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL; // 与两个 pass 之间的屏障一致
 
         VkDescriptorImageInfo samplerInfo{};
-        samplerInfo.sampler = m_sampler; // imageView / imageLayout ignored for SAMPLER
+        samplerInfo.sampler = m_sampler; // 对 SAMPLER 忽略 imageView / imageLayout
 
         VkWriteDescriptorSet writes[2]{};
         writes[0].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
@@ -613,7 +613,7 @@ private:
         // 负高度视口：与 depth_test / texture_sampling / instancing 相同的 Y 翻转。
         // 它让离屏图像匹配 D3D12 的左上角原点朝向，因此 present pass（同样的负高度
         // 视口）无需翻转任何 UV 就能正立显示。
-        // flipping any UV.
+        // 无需翻转任何 UV。
         VkViewport viewport{};
         viewport.x = 0.0f;
         viewport.y = static_cast<float>(extent.height);
@@ -892,7 +892,7 @@ private:
         vkCmdPipelineBarrier(cmd, srcStage, dstStage, 0, 0, nullptr, 0, nullptr, 1, &barrier);
     }
 
-    vk::Context* m_context = nullptr; // owned by DemoRunner (lives longer than the demo)
+    vk::Context* m_context = nullptr; // 由 DemoRunner 持有（生命周期比 demo 长）
 
     // 离屏目标：一张颜色图像 + 两个视图（附件 / 采样），一张深度图像 + 视图。
     VkRenderPass m_offscreenRenderPass = VK_NULL_HANDLE;

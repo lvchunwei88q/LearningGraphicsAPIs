@@ -67,7 +67,7 @@
 //   Map() 前等待 fence                           <-> 映射前 vkWaitForFences（或队列空闲）
 //   present PS 中的输出 SRV (t0)                 <-> fragment 阶段中的存储缓冲（只读）
 // ---------------------------------------------------------------------------
-//   output SRV (t0) in present PS                 <-> storage buffer (read-only) in fragment stage
+//   present PS 中的输出 SRV (t0)                  <-> fragment 阶段的存储缓冲（只读）
 // ---------------------------------------------------------------------------
 #pragma once
 
@@ -100,8 +100,8 @@ public:
     static constexpr UINT kElementCount = common::kComputeReadbackElementCount;         // 1024
     static constexpr UINT kElementsPerThread = common::kComputeReadbackElementsPerThread; // 8
     static constexpr UINT kThreadGroupSize = common::kComputeReadbackThreadGroupSize;   // 64
-    static constexpr UINT kElementStride = common::kComputeReadbackElementStride;       // 16 bytes
-    static constexpr UINT kBufferBytes = kElementCount * kElementStride;                // 16384 bytes
+    static constexpr UINT kElementStride = common::kComputeReadbackElementStride;       // 16 字节
+    static constexpr UINT kBufferBytes = kElementCount * kElementStride;                // 16384 字节
     // ceil(1024 / (64 * 8)) = 2 组；着色器对其他尺寸用 index < elementCount 保护。
     static constexpr UINT kDispatchGroups = (kElementCount + kThreadGroupSize * kElementsPerThread - 1) /
                                             (kThreadGroupSize * kElementsPerThread);
@@ -110,8 +110,8 @@ public:
     struct ReadbackParams {
         UINT elementCount;       // 1024
         UINT elementsPerThread;  // 8
-        UINT breakLastElement;   // 0 = correct; 1 = deliberate last-element X fault (--expect-failure)
-        UINT padding;            // 0; keeps the block at 16 bytes
+        UINT breakLastElement;   // 0 = 正确；1 = 故意让最后一个元素的 X 通道出错（--expect-failure）
+        UINT padding;            // 0；让常量块保持 16 字节
     };
     static_assert(sizeof(ReadbackParams) == 16, "ReadbackParams must be 16 bytes (4 root constants)");
 
@@ -129,7 +129,7 @@ public:
     // 映射回读内存，把每个 float 与 CPU 参考比较（容差 0），并记录结果。
     // expectFailure 注入着色器故意设置的最后一个元素错误，并期望比较捕获它
     // （进程随后以非零退出：负向对照绝不能看起来像 PASS）。
-    // non-zero: the negative control must NOT look like a PASS).
+    // 非零：负向对照绝不能看起来像 PASS）。
     void RunValidation(bool expectFailure) {
         if (m_validated) {
             return;
@@ -167,7 +167,7 @@ public:
         // InitialState，创建时传 UNORDERED_ACCESS 调试层会警告）。在 Dispatch 通过 UAV
         // 写入它之前，显式声明转换到 UNORDERED_ACCESS；匹配的转换到 COPY_SOURCE 在下方
         // UAV barrier 之后执行，因此状态序列是 COMMON -> UNORDERED_ACCESS -> COPY_SOURCE。
-        // UAV barrier below, so the state sequence is COMMON -> UNORDERED_ACCESS -> COPY_SOURCE.
+        // 下方 UAV barrier 之后执行，因此状态序列是 COMMON -> UNORDERED_ACCESS -> COPY_SOURCE。
         D3D12_RESOURCE_BARRIER outputToUav{};
         outputToUav.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
         outputToUav.Flags = D3D12_RESOURCE_BARRIER_FLAG_NONE;
@@ -189,7 +189,7 @@ public:
         // 可见。没有它，拷贝可能观察到部分写入/陈旧数据（调试层也可以标记该冒险）。
         // 这与下方的状态转换不同：barrier 排序 UAV 写入，转换改变资源状态使
         // CopyBufferRegion 合法。
-        // writes, the transition changes the resource state so CopyBufferRegion is legal.
+        // 写入，转换则改变资源状态，使 CopyBufferRegion 合法。
         D3D12_RESOURCE_BARRIER uavBarrier{};
         uavBarrier.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
         uavBarrier.Flags = D3D12_RESOURCE_BARRIER_FLAG_NONE;
@@ -198,7 +198,7 @@ public:
 
         // CopyBufferRegion 要求源缓冲处于 COPY_SOURCE 状态（dispatch 之后它当前是
         // UNORDERED_ACCESS）。目标 READBACK 缓冲以 COPY_DEST 创建，且从不离开该状态。
-        // COPY_DEST and never leaves that state.
+        // 以 COPY_DEST 创建，且从不离开该状态。
         D3D12_RESOURCE_BARRIER toCopySource{};
         toCopySource.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
         toCopySource.Flags = D3D12_RESOURCE_BARRIER_FLAG_NONE;
@@ -256,7 +256,7 @@ public:
         //   * Unmap 的 pWrittenRange 告诉运行时 CPU 写了哪些字节。这里为空
         //     （{0, 0}），因为 CPU 只读；声明写入是错误的（在 UPLOAD 缓冲上
         //     写入范围才是刷到 GPU 的内容，但 READBACK 只是 GPU->CPU）。
-        //     GPU->CPU only).
+        //     只走 GPU->CPU。
         std::vector<common::ReadbackElement> gpuResult(kElementCount);
         void* mapped = nullptr;
         const D3D12_RANGE readRange{0, static_cast<SIZE_T>(kBufferBytes)};
@@ -304,7 +304,7 @@ public:
     bool ExitOk() const { return m_exitOk; }
     bool ValidationRan() const { return m_validated; }
 
-    // --- present pass ---
+    // --- 呈现 pass ---
     ID3D12RootSignature* PresentRootSignature() const { return m_presentRootSignature.Get(); }
     ID3D12PipelineState* PresentPipelineState() const { return m_presentPipelineState.Get(); }
     ID3D12DescriptorHeap* DescriptorHeap() const { return m_descriptorHeap.Get(); }
@@ -314,12 +314,12 @@ private:
     static D3D12_RESOURCE_DESC BufferDesc(UINT bytes, D3D12_RESOURCE_FLAGS flags) {
         D3D12_RESOURCE_DESC desc{};
         desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
-        desc.Alignment = 0; // let the runtime pick the default alignment
+        desc.Alignment = 0; // 让运行时选择默认对齐
         desc.Width = bytes;
         desc.Height = 1;
         desc.DepthOrArraySize = 1;
         desc.MipLevels = 1;
-        desc.Format = DXGI_FORMAT_UNKNOWN; // buffers are untyped; the view supplies the element format
+        desc.Format = DXGI_FORMAT_UNKNOWN; // 缓冲是无类型的；视图提供元素格式
         desc.SampleDesc = {1, 0};
         desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
         desc.Flags = flags;
@@ -436,7 +436,7 @@ private:
     }
 
     // =======================================================================
-    // 2. Root signature
+    // 2. 根签名
     // =======================================================================
     void CreateRootSignatures() {
         ID3D12Device* device = m_context->Device();
@@ -461,17 +461,17 @@ private:
             params[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
             params[0].Constants.ShaderRegister = 0; // register(b0) ReadbackParams
             params[0].Constants.RegisterSpace = 0;
-            params[0].Constants.Num32BitValues = 4; // 16 bytes: elementCount, elementsPerThread, breakLastElement, padding
-            params[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL; // compute has no stage-specific enum
+            params[0].Constants.Num32BitValues = 4; // 16 字节：elementCount, elementsPerThread, breakLastElement, padding
+            params[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL; // compute 没有阶段专属枚举值
 
             params[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
             params[1].DescriptorTable.NumDescriptorRanges = 1;
-            params[1].DescriptorTable.pDescriptorRanges = &srvRange; // t0 input
+            params[1].DescriptorTable.pDescriptorRanges = &srvRange; // t0 输入
             params[1].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
 
             params[2].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
             params[2].DescriptorTable.NumDescriptorRanges = 1;
-            params[2].DescriptorTable.pDescriptorRanges = &uavRange; // u0 output
+            params[2].DescriptorTable.pDescriptorRanges = &uavRange; // u0 输出
             params[2].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
 
             D3D12_ROOT_SIGNATURE_DESC desc{};
@@ -494,7 +494,7 @@ private:
             D3D12_DESCRIPTOR_RANGE srvRange{};
             srvRange.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
             srvRange.NumDescriptors = 1;
-            srvRange.BaseShaderRegister = 0; // register(t0) gOutput in compute_readback_present.hlsl
+            srvRange.BaseShaderRegister = 0; // compute_readback_present.hlsl 中的 register(t0) gOutput
             srvRange.RegisterSpace = 0;
             srvRange.OffsetInDescriptorsFromTableStart = D3D12_DESCRIPTOR_RANGE_OFFSET_APPEND;
 
@@ -507,7 +507,7 @@ private:
             D3D12_ROOT_SIGNATURE_DESC desc{};
             desc.NumParameters = 1;
             desc.pParameters = &param;
-            desc.NumStaticSamplers = 0; // StructuredBuffer reads need no sampler
+            desc.NumStaticSamplers = 0; // StructuredBuffer 读取不需要采样器
             desc.pStaticSamplers = nullptr;
             desc.Flags = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;
 
@@ -549,7 +549,7 @@ private:
             desc.IBStripCutValue = D3D12_INDEX_BUFFER_STRIP_CUT_VALUE_DISABLED;
 
             desc.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
-            desc.RasterizerState.CullMode = D3D12_CULL_MODE_NONE; // fullscreen triangle
+            desc.RasterizerState.CullMode = D3D12_CULL_MODE_NONE; // 全屏三角形
             desc.RasterizerState.FrontCounterClockwise = FALSE;
             desc.RasterizerState.DepthBias = D3D12_DEFAULT_DEPTH_BIAS;
             desc.RasterizerState.DepthBiasClamp = D3D12_DEFAULT_DEPTH_BIAS_CLAMP;
@@ -644,7 +644,7 @@ private:
                 // 生成器使每个值都是精确二进制分数，运算是精确算术，因此比较是精确的
                 // （容差 0.0f）。真实失败（索引错误、陈旧回读、缺少屏障、着色器 bug）
                 // 会表现为非零 float 差；使用小 epsilon 有隐藏它的风险。
-                // non-zero float difference; using a small epsilon would risk hiding it.
+                // 非零 float 差值；使用小 epsilon 有隐藏它的风险。
                 if (std::fabs(got - want) > 0.0f) {
                     ++mismatchedValues;
                     elementMatches = false;
@@ -692,7 +692,7 @@ private:
                 LOG_ERROR("[verify] --expect-failure negative control: mismatches were detected (%zu value(s) in %zu element(s)) but not the intended single element %u channel 0; exiting non-zero",
                           mismatchedValues, mismatchedElements, kElementCount - 1);
             }
-            m_exitOk = false; // negative control always exits non-zero (the check must fail)
+            m_exitOk = false; // 负向对照总是以非零退出（校验必须失败）
         } else {
             m_exitOk = (mismatchedValues == 0);
             if (m_exitOk) {
@@ -714,9 +714,9 @@ private:
     ComPtr<ID3D12GraphicsCommandList> m_cmdList;
     ComPtr<ID3D12DescriptorHeap> m_descriptorHeap;
 
-    ComPtr<ID3D12Resource> m_input;    // UPLOAD heap: deterministic input (t0 SRV)
-    ComPtr<ID3D12Resource> m_output;   // DEFAULT heap: compute UAV target (u0) + present SRV (t0)
-    ComPtr<ID3D12Resource> m_readback; // READBACK heap: GPU copy destination, CPU Map() read after fence
+    ComPtr<ID3D12Resource> m_input;    // UPLOAD 堆：确定性输入（t0 SRV）
+    ComPtr<ID3D12Resource> m_output;   // DEFAULT 堆：计算 UAV 目标（u0）+ present SRV（t0）
+    ComPtr<ID3D12Resource> m_readback; // READBACK 堆：GPU 拷贝目标，fence 之后由 CPU Map() 读取
 
     D3D12_GPU_DESCRIPTOR_HANDLE m_inputSrvGpu{};
     D3D12_GPU_DESCRIPTOR_HANDLE m_outputUavGpu{};

@@ -1,9 +1,9 @@
-// Minimal logger: this learning project does not pull in spdlog; this is enough.
+// 极简日志：这个学习项目不引入 spdlog，这些就够用了。
 #pragma once
 
 namespace common {
 
-// Internal implementation; use the macros below from the outside.
+// 内部实现；外部请用下面的宏。
 void LogImpl(const char* level, const char* fmt, ...);
 
 } // namespace common

@@ -19,7 +19,7 @@
 // ---------------------------------------------------------------------------
 
 struct VSInput {
-    float3 position : POSITION; // matched by VertexPCInputLayout (D3D12) / VertexPCAttributes (Vulkan)
+    float3 position : POSITION; // 由 VertexPCInputLayout（D3D12）/ VertexPCAttributes（Vulkan）匹配
     float3 color    : COLOR;
 };
 

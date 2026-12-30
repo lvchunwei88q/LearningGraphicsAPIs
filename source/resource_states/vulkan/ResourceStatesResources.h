@@ -93,7 +93,7 @@ namespace demo {
 // `ConstantBuffer<TransformData> Transform : register(b0)` 一致（64 字节 = 一个 float4x4 mvp）。D3D12 把同样的 64
 // 字节作为 VERTEX 阶段可见的 16 个 root constants 传入。
 struct TransformData {
-    common::float4x4 mvp; // world * view * projection
+    common::float4x4 mvp; // world * view * projection（模型、视图、投影相乘）
 };
 static_assert(sizeof(TransformData) == 64, "TransformData must be 64 bytes (one float4x4)");
 
@@ -362,7 +362,7 @@ private:
         VkPhysicalDevice physical = m_context->PhysicalDevice();
         const VkExtent2D extent = m_context->Extent();
 
-        // --- offscreen：R8G8B8A8_UNORM，COLOR_ATTACHMENT | SAMPLED | TRANSFER_SRC | STORAGE ---
+        // --- offscreen（离屏）：R8G8B8A8_UNORM，COLOR_ATTACHMENT | SAMPLED | TRANSFER_SRC | STORAGE ---
         {
             VkImageCreateInfo imageInfo{};
             imageInfo.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;

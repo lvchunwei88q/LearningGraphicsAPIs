@@ -1,5 +1,5 @@
-// Vulkan has no exceptions and relies entirely on VkResult return values.
-// Here we uniformly "throw on failure", so the style mirrors D3D12's HR()
+// Vulkan 没有异常，完全依赖 VkResult 返回值。
+// 这里统一「失败就抛异常」，风格和 D3D12 的 HR() 对齐
 #pragma once
 
 #include <volk.h>
@@ -21,5 +21,5 @@ inline void Check(VkResult result, const char* expression) {
 
 } // namespace vk
 
-// Usage: VK_CHECK(vkCreateDevice(...));
+// 用法：VK_CHECK(vkCreateDevice(...));
 #define VK_CHECK(call) ::vk::Check((call), #call)

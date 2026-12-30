@@ -1,14 +1,14 @@
 // ---------------------------------------------------------------------------
-// [Resources and binding] Vulkan version
+// [资源与绑定] Vulkan 版本
 //
-// This file does exactly one thing: create the resources the shaders need and bind them.
-//   1. descriptor set layout (b1 -> a UNIFORM_BUFFER at binding 1)
-//   2. pipeline layout (descriptor set + push constant range)
-//   3. vertex buffer + uniform buffer (host-visible, persistently mapped)
-//   4. descriptor pool / descriptor set / update
+// 这个文件只做一件事：创建着色器需要的资源并把它们绑上去。
+//   1. 描述符集布局（b1 -> 在 binding 1 放一个 UNIFORM_BUFFER）
+//   2. 管线布局（描述符集 + push constant 范围）
+//   3. 顶点缓冲 + uniform 缓冲（主机可见，持久映射）
+//   4. 描述符池 / 描述符集 / 更新
 //
-// main.cpp only owns the VkPipeline and the main loop; to see "how resources are bound", read here.
-// D3D12 counterpart: source/resource_binding/d3d12/ShaderBinding.h
+// main.cpp 只负责 VkPipeline 和主循环；想看「资源怎么绑定」就看这里。
+// D3D12 对应版本：source/resource_binding/d3d12/ShaderBinding.h
 // ---------------------------------------------------------------------------
 #pragma once
 
@@ -22,13 +22,13 @@ class Context;
 
 namespace demo {
 
-// Vertex layout: position (float2) + color (float3), matching the HLSL VSInput one-to-one
+// 顶点布局：位置 (float2) + 颜色 (float3)，和 HLSL 的 VSInput 一一对应
 struct Vertex {
     float position[2];
     float color[3];
 };
 
-// Push constant data (corresponds to FrameData in HLSL, 16 bytes)
+// Push constant 数据（对应 HLSL 里的 FrameData，16 字节）
 struct PushData {
     float offset[2];
     float scale[2];
@@ -45,11 +45,11 @@ public:
     void Create(vk::Context& context);
     void Shutdown();
 
-    // Vulkan's "root signature" comes in two halves: the pipeline needs both the set layout and the pipeline layout
+    // Vulkan 的「根签名」分两半：管线同时需要 set layout 和 pipeline layout
     VkDescriptorSetLayout DescriptorSetLayout() const { return m_descriptorSetLayout; }
     VkPipelineLayout PipelineLayout() const { return m_pipelineLayout; }
 
-    // Call before each vkCmdDraw: push push constants -> bind the descriptor set -> bind the vertex buffer
+    // 每次 vkCmdDraw 之前调用：推 push constants -> 绑描述符集 -> 绑顶点缓冲
     void Bind(VkCommandBuffer cmd, float time);
 
 private:
@@ -58,7 +58,7 @@ private:
     void CreateBuffers(vk::Context& context);
     void CreateDescriptorSet(vk::Context& context);
 
-    // Keep a copy of the device so Shutdown does not need the context passed in again
+    // 保存一份 device，这样 Shutdown 不用再传 context 进来
     VkDevice m_device = VK_NULL_HANDLE;
 
     VkDescriptorSetLayout m_descriptorSetLayout = VK_NULL_HANDLE;

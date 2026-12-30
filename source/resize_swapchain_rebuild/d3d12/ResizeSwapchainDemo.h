@@ -71,7 +71,7 @@
 //   但它进入的是 WM_SIZE/WM_EXITSIZEMOVE 触发的同一个 Resize 方法；因此两条路径
 //   都由同一份重建代码覆盖。
 // ---------------------------------------------------------------------------
-//   triggers; both paths are therefore exercised by the same rebuild code.
+//   WM_SIZE/WM_EXITSIZEMOVE 触发；因此两条路径都由同一份重建代码覆盖。
 // ---------------------------------------------------------------------------
 #pragma once
 
@@ -155,7 +155,7 @@ public:
         // 1) Context：WaitForGpu + 释放 RTV/后台缓冲 + ResizeBuffers + 新后台缓冲/RTV。
         const bool rebuilt = context.Resize(static_cast<UINT>(width), static_cast<UINT>(height));
         if (!rebuilt) {
-            return; // same size (or context refused): nothing depends on a rebuild
+            return; // 同样尺寸（或 context 拒绝）：不需要重建
         }
 
         // 2) demo 拥有的尺寸相关资源：深度缓冲 + DSV。此时安全：context.Resize()
@@ -401,7 +401,7 @@ private:
         m_context->EndFrame(slot, cmdList);
     }
 
-    d3d12::Context* m_context = nullptr; // owned by DemoRunner
+    d3d12::Context* m_context = nullptr; // 由 DemoRunner 持有
     ResizeSwapchainResources m_resources;
 
     // 延迟（最小化）尺寸，如果有的话；为 0x0 期间 swap chain 保持不动。

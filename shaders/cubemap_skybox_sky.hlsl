@@ -27,9 +27,9 @@ struct VSOutput {
 };
 
 struct SkyData {
-    float4 right;   // xyz = cameraRight * tan(fovY/2) * aspect
-    float4 up;      // xyz = cameraTrueUp * tan(fovY/2)
-    float4 forward; // xyz = cameraForward
+    float4 right;   // xyz = cameraRight * tan(fovY/2) * aspect（按宽高比缩放的相机右向量）
+    float4 up;      // xyz = cameraTrueUp * tan(fovY/2)（相机真实上方向）
+    float4 forward; // xyz = cameraForward（相机朝前方向）
     float4 pad;     // 让整块保持 64 字节（16 个 DWORD），两端一致
 };
 

@@ -1,8 +1,8 @@
-// D3D12 instancing entry point.
-// Shared scaffolding (command line, window, context, frame loop, timing, --screenshot/--self-test)
-// lives in common/DemoRunner.h; this example's code is next to this file:
-//   InstancingResources.h — one-time creation (root signature, PSO, cube buffers, 125 generated instances)
-//   InstancingDemo.h      — per-frame constants update and single DrawIndexedInstanced call
+// D3D12 instancing 入口点。
+// 公共骨架（命令行、窗口、context、帧循环、计时、--screenshot/--self-test）位于
+// common/DemoRunner.h；本示例的代码就在同目录下：
+//   InstancingResources.h —— 一次性创建（根签名、PSO、立方体缓冲、生成的 125 个实例）
+//   InstancingDemo.h      —— 每帧更新常量并调用一次 DrawIndexedInstanced
 #include "InstancingDemo.h"
 
 #include "DemoRunner.h"

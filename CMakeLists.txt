@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.25)
 
-# The version number is computed by vcalc from git history and written to VERSION at the repo root (vcalc write).
-# Read it here and pass it to project(); it is also exposed as a macro to all targets so the program can print it.
+# 版本号由 vcalc 根据 git 历史计算并写到仓库根目录的 VERSION（vcalc write）。
+# 在这里读取它并传给 project()；同时以宏的形式暴露给所有目标，供程序打印。
 file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/VERSION" PROJECT_VERSION_STRING LIMIT_COUNT 1)
 string(STRIP "${PROJECT_VERSION_STRING}" PROJECT_VERSION_STRING)
 
@@ -12,13 +12,12 @@ message(STATUS "Project version: ${PROJECT_VERSION}")
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-# Export compile_commands.json for language servers such as clice / clangd.
-# Note: only the Makefile / Ninja generators support this; the Visual Studio generator ignores it.
+# 为 clice / clangd 这类语言服务器导出 compile_commands.json。
+# 注意：只有 Makefile / Ninja 生成器支持它；Visual Studio 生成器会忽略。
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-# The build tree lives under out/debug and out/release, not in the <project>/build/ location
-# language servers look in by default, so the Debug build also copies a copy to the repo root
-# (the root is an ancestor of the source files, so clangd finds it by itself).
+# 构建树位于 out/debug 和 out/release，不在语言服务器默认查找的 <project>/build/ 位置，
+# 所以 Debug 构建还会复制一份到仓库根目录（根目录是源文件的祖先，clangd 自己就能找到）。
 if(CMAKE_EXPORT_COMPILE_COMMANDS AND CMAKE_BUILD_TYPE STREQUAL "Debug")
     add_custom_target(copy_compile_commands ALL
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
@@ -28,37 +27,36 @@ if(CMAKE_EXPORT_COMPILE_COMMANDS AND CMAKE_BUILD_TYPE STREQUAL "Debug")
         VERBATIM)
 endif()
 
-# The sources are UTF-8 (including comments); without telling MSVC, the GBK code page garbles them or errors out.
+# 源码是 UTF-8 的（包括注释）；不告诉 MSVC 的话，GBK 代码页会把它们弄乱甚至报错。
 if (MSVC)
     add_compile_options(/utf-8)
 endif()
 
-# Executables go to build/bin; the two demos share the same common static library.
+# 可执行文件输出到 build/bin；两个 demo 共用同一个 common 静态库。
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 
 # ---------------------------------------------------------------------------
-# 1. Locate the Vulkan SDK (relies on the VULKAN_SDK environment variable)
+# 1. 定位 Vulkan SDK（依赖 VULKAN_SDK 环境变量）
 # ---------------------------------------------------------------------------
 find_package(Vulkan REQUIRED)
 message(STATUS "Vulkan headers: ${Vulkan_INCLUDE_DIR}")
 
 # ---------------------------------------------------------------------------
-# 2. Third-party libraries: all kept local in ThirdParty/, no network at configure time.
-#    GLFW uses the official prebuilt binaries (lib-vc2026); volk is just volk.c/volk.h.
+# 2. 第三方库：全部放在本地 ThirdParty/ 里，配置时不需要联网。
+#    GLFW 用官方预编译二进制（lib-vc2026）；volk 就是 volk.c/volk.h。
 # ---------------------------------------------------------------------------
 set(THIRD_PARTY_DIR ${CMAKE_CURRENT_SOURCE_DIR}/ThirdParty)
 
-# GLFW: official prebuilt binaries. The DLL flavor is used here (glfw3dll.lib import + glfw3.dll),
-# because the official libraries come in only one CRT flavor (/MD), and linking the static library
-# from a Debug configuration (/MDd) reports LNK4098. With the DLL, the two CRTs stay independent
-# and there is no mixed-CRT link error.
+# GLFW：官方预编译二进制。这里用 DLL 版本（glfw3dll.lib 导入库 + glfw3.dll），
+# 因为官方库只有一种 CRT 口味（/MD），从 Debug 配置（/MDd）链接静态库会报 LNK4098。
+# 用 DLL 的话两边的 CRT 各自独立，不会有混用 CRT 的链接错误。
 add_library(glfw SHARED IMPORTED)
 set_target_properties(glfw PROPERTIES
     IMPORTED_IMPLIB                "${THIRD_PARTY_DIR}/GLFW/lib/glfw3dll.lib"
     IMPORTED_LOCATION              "${THIRD_PARTY_DIR}/GLFW/bin/glfw3.dll"
     INTERFACE_INCLUDE_DIRECTORIES  "${THIRD_PARTY_DIR}/GLFW/include")
 
-# Copy the DLL next to the executable so users do not have to copy it by hand.
+# 把 DLL 拷到可执行文件旁边，用户就不用手动复制了。
 function(copy_glfw_dll target)
     add_custom_command(TARGET ${target} POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
@@ -67,15 +65,15 @@ function(copy_glfw_dll target)
         COMMENT "Copy glfw3.dll")
 endfunction()
 
-# volk: a single .c file, compiled directly as a static library of this project.
+# volk：单个 .c 文件，直接作为本项目的静态库编译。
 add_library(volk STATIC "${THIRD_PARTY_DIR}/volk/volk.c")
 target_include_directories(volk PUBLIC "${THIRD_PARTY_DIR}/volk" ${Vulkan_INCLUDE_DIR})
-# VK_NO_PROTOTYPES: do not link vulkan-1.lib; all entry points are fetched from vulkan-1.dll at runtime by volk.
+# VK_NO_PROTOTYPES：不链接 vulkan-1.lib；所有入口点都由 volk 在运行时从 vulkan-1.dll 取出。
 target_compile_definitions(volk PUBLIC VK_NO_PROTOTYPES)
 
 # ---------------------------------------------------------------------------
-# 3. Shader compilation: one HLSL source, dxc produces DXIL (.cso) and SPIR-V (.spv).
-#    To add a new shader, call add_shader_set(<name>) to register all 4 outputs at once.
+# 3. 着色器编译：一份 HLSL 源码，dxc 同时产出 DXIL（.cso）和 SPIR-V（.spv）。
+#    要新增着色器，调用 add_shader_set(<name>) 一次注册全部 4 个产物。
 # ---------------------------------------------------------------------------
 set(SHADER_DIR ${CMAKE_CURRENT_SOURCE_DIR}/shaders)
 set(SHADER_OUT_DIR ${CMAKE_BINARY_DIR}/shaders)
@@ -87,8 +85,8 @@ if (NOT DXC_EXECUTABLE)
 endif()
 message(STATUS "dxc: ${DXC_EXECUTABLE}")
 
-# When SPIRV=TRUE add -spirv; -fspv-entrypoint-name=main renames the entry point to "main" as Vulkan requires;
-# -DSPIRV_PUSH_CONSTANTS expands the constant block into [[vk::push_constant]] (the DXIL compiler does not accept that attribute).
+# SPIRV=TRUE 时追加 -spirv；-fspv-entrypoint-name=main 把入口点改名成 Vulkan 要求的 "main"；
+# -DSPIRV_PUSH_CONSTANTS 把常量块展开成 [[vk::push_constant]]（DXIL 编译器不接受那个属性）。
 function(add_dxc_shader OUT_PATH HLSL STAGE ENTRY SPIRV)
     set(ARGS -T ${STAGE} -E ${ENTRY} -Fo ${OUT_PATH})
     if (SPIRV)
@@ -104,7 +102,7 @@ function(add_dxc_shader OUT_PATH HLSL STAGE ENTRY SPIRV)
         VERBATIM)
 endfunction()
 
-# One HLSL source -> 4 outputs (vs/ps x DXIL/SPIR-V), accumulated into SHADER_OUTPUTS.
+# 一份 HLSL 源码 -> 4 个产物（vs/ps x DXIL/SPIR-V），累积到 SHADER_OUTPUTS。
 set(SHADER_OUTPUTS "")
 function(add_shader_set NAME HLSL)
     add_dxc_shader(${SHADER_OUT_DIR}/${NAME}.vs.cso ${HLSL} vs_6_0 VSMain FALSE)
@@ -117,10 +115,10 @@ function(add_shader_set NAME HLSL)
         PARENT_SCOPE)
 endfunction()
 
-# Compute shader set: one HLSL source -> cs.cso + cs.spv (entry CSMain, profile cs_6_0).
-# The existing add_shader_set only knows the VSMain/PSMain graphics pair, so compute-only
-# demos need this small sibling; register it through add_graphics_demo(... COMPUTE_SHADER_SET ...
-# COMPUTE_HLSL ...) below. It appends to SHADER_OUTPUTS exactly like add_shader_set.
+# 计算着色器集：一份 HLSL 源码 -> cs.cso + cs.spv（入口 CSMain，profile cs_6_0）。
+# 现有的 add_shader_set 只认识 VSMain/PSMain 这对图形着色器，所以纯计算 demo 需要这个
+# 小兄弟；在下面通过 add_graphics_demo(... COMPUTE_SHADER_SET ... COMPUTE_HLSL ...) 注册它。
+# 它和 add_shader_set 一样往 SHADER_OUTPUTS 里追加。
 function(add_compute_shader_set NAME HLSL)
     add_dxc_shader(${SHADER_OUT_DIR}/${NAME}.cs.cso ${HLSL} cs_6_0 CSMain FALSE)
     add_dxc_shader(${SHADER_OUT_DIR}/${NAME}.cs.spv ${HLSL} cs_6_0 CSMain TRUE)
@@ -129,15 +127,15 @@ function(add_compute_shader_set NAME HLSL)
         PARENT_SCOPE)
 endfunction()
 
-# Shader sets are registered below together with their demo pair (add_graphics_demo), which keeps
-# one demo's HLSL source and its two executables in a single place.
+# 着色器集在下面和对应的 demo 对（add_graphics_demo）一起注册，这样同一个 demo 的 HLSL 源码
+# 和它的两个可执行文件都放在同一个地方。
 
 # ---------------------------------------------------------------------------
-# 4. Shared code (all under source/), split into three parts:
-#    common        platform-independent window/log/assertions/shader IO/command line + shared constants
-#    d3d12_common  D3D12 foundation: device, command queue, swap chain, RTVs, frame slots/sync
-#    vulkan_common Vulkan foundation: instance, device, swap chain, render pass, command buffers, sync
-#    The split keeps each demo on its own set of headers (otherwise d3d12_demo would also be forced to include Vulkan headers).
+# 4. 共享代码（全部在 source/ 下），分三部分：
+#    common        平台无关的窗口/日志/断言/着色器 IO/命令行 + 共享常量
+#    d3d12_common  D3D12 地基：设备、命令队列、交换链、RTV、帧槽/同步
+#    vulkan_common Vulkan 地基：instance、设备、交换链、render pass、命令缓冲、同步
+#    这样拆分让每个 demo 只依赖自己那套头文件（否则 d3d12_demo 也会被迫包含 Vulkan 头文件）。
 # ---------------------------------------------------------------------------
 set(SOURCE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/source)
 
@@ -162,23 +160,22 @@ target_include_directories(vulkan_common PUBLIC
 target_link_libraries(vulkan_common PUBLIC common volk)
 
 # ---------------------------------------------------------------------------
-# 5. Demo pairs: every demo has the same shape —
+# 5. demo 对：每个 demo 结构都一样 ——
 #      source/<demo>/d3d12/   + source/<demo>/vulkan/   + shaders/<shader>.hlsl
-#    and builds into two executables, d3d12_<demo> and vulkan_<demo>.
-#    add_graphics_demo() registers the shader set and both targets in one call, so adding a new
-#    example only means writing its sources and adding one call at the bottom of this file.
-#    (The actual demo -> shader mapping can differ from the directory name, e.g. min_triangle uses
-#    the `triangle` shader set; both target names stay d3d12_<demo> / vulkan_<demo>.)
-#    A demo with two rendering passes can register a second shader set with
-#    EXTRA_SHADER_SET + EXTRA_HLSL (e.g. render_to_texture: scene pass + present pass); both sets
-#    are compiled and added to SHADER_OUTPUTS just like the primary one.
-#    A compute-only demo (no VS/PS of its own) uses COMPUTE_SHADER_SET + COMPUTE_HLSL instead of
-#    SHADER_SET + HLSL; add_shader_set / add_compute_shader_set are called for whichever pair(s)
-#    are present. (compute_shader uses COMPUTE_SHADER_SET with the shared render_to_texture_present
-#    VS/PS compiled earlier, so it registers only its .cs set here.)
-#    A demo that REUSES another demo's shader outputs unchanged (e.g. resize_swapchain_rebuild loads
-#    depth_test.{vs,ps}.cso) declares REUSE_SHADER_SET <name> and no SHADER_SET/HLSL: nothing new
-#    is compiled, the shared `shaders` target already builds those outputs for the owning demo.
+#    并编成两个可执行文件 d3d12_<demo> 和 vulkan_<demo>。
+#    add_graphics_demo() 一次调用就注册着色器集和两个目标，所以新增示例只需要写它的源码，
+#    并在这个文件末尾加一次调用。
+#    （实际的 demo -> 着色器映射可能和目录名不同，比如 min_triangle 用的是 `triangle` 着色器集；
+#    两个目标名仍然是 d3d12_<demo> / vulkan_<demo>。）
+#    有两个渲染 pass 的 demo 可以用 EXTRA_SHADER_SET + EXTRA_HLSL 注册第二套着色器
+#    （比如 render_to_texture：场景 pass + 呈现 pass）；两套都会编译并像主集一样加入 SHADER_OUTPUTS。
+#    纯计算 demo（自己没有 VS/PS）用 COMPUTE_SHADER_SET + COMPUTE_HLSL 代替 SHADER_SET + HLSL；
+#    存在哪一对就调用 add_shader_set / add_compute_shader_set。（compute_shader 的
+#    COMPUTE_SHADER_SET 配合前面已编译的共享 render_to_texture_present VS/PS，所以这里只注册
+#    自己的 .cs 集。）
+#    原样复用别的 demo 着色器产物的 demo（比如 resize_swapchain_rebuild 加载 depth_test.{vs,ps}.cso）
+#    声明 REUSE_SHADER_SET <name> 而不给 SHADER_SET/HLSL：不编译新东西，共享的 `shaders` 目标
+#    已经为拥有它的 demo 构建了这些产物。
 # ---------------------------------------------------------------------------
 set(GRAPHICS_DEMO_TARGETS "")
 
@@ -211,9 +208,9 @@ function(add_graphics_demo DEMO)
         message(FATAL_ERROR "add_graphics_demo(${DEMO}) requires D3D12_SOURCES and VULKAN_SOURCES")
     endif()
 
-    # Compile each HLSL source into <SHADER_SET>.{vs,ps}.{cso,spv} (or <NAME>.cs.{cso,spv} for
-    # compute); add_shader_set / add_compute_shader_set append to SHADER_OUTPUTS, so forward the
-    # accumulated list to our parent scope (the top-level list).
+    # 把每份 HLSL 源码编译成 <SHADER_SET>.{vs,ps}.{cso,spv}（计算则是 <NAME>.cs.{cso,spv}）；
+    # add_shader_set / add_compute_shader_set 会往 SHADER_OUTPUTS 追加，所以把累积的列表转发到
+    # 我们的父作用域（顶层列表）。
     if (ARG_SHADER_SET)
         add_shader_set(${ARG_SHADER_SET} ${ARG_HLSL})
     endif()
@@ -235,12 +232,12 @@ function(add_graphics_demo DEMO)
     target_compile_definitions(vulkan_${DEMO} PRIVATE SHADER_DIR="${SHADER_OUT_DIR}")
     copy_glfw_dll(vulkan_${DEMO})
 
-    # The `shaders` target is created after all demo calls (its DEPENDS list needs every shader output);
-    # remember the targets so the dependency can be attached there.
+    # `shaders` 目标在所有 demo 调用之后才创建（它的 DEPENDS 列表需要全部着色器产物）；
+    # 记住这些目标，到时候把依赖挂上去。
     set(GRAPHICS_DEMO_TARGETS ${GRAPHICS_DEMO_TARGETS} d3d12_${DEMO} vulkan_${DEMO} PARENT_SCOPE)
 endfunction()
 
-# Minimal triangle: root signature/pipeline layout + PSO + draw a triangle.
+# 最小三角形：根签名/管线布局 + PSO + 画一个三角形。
 add_graphics_demo(min_triangle
     SHADER_SET triangle
     HLSL ${SHADER_DIR}/triangle.hlsl
@@ -251,8 +248,8 @@ add_graphics_demo(min_triangle
         ${SOURCE_DIR}/min_triangle/vulkan/main.cpp
         ${SOURCE_DIR}/min_triangle/vulkan/TriangleDemo.h)
 
-# Resource binding test: vertex buffer + per-frame constants + descriptor table/descriptor set.
-# ShaderBinding.* owns the resources, ResourceBindingDemo.h owns the pipeline and per-frame recording.
+# 资源绑定测试：顶点缓冲 + 逐帧常量 + 描述符表/描述符集。
+# ShaderBinding.* 负责资源，ResourceBindingDemo.h 负责管线和逐帧录制。
 add_graphics_demo(resource_binding
     SHADER_SET resource_binding
     HLSL ${SHADER_DIR}/resource_binding.hlsl
@@ -265,11 +262,11 @@ add_graphics_demo(resource_binding
         ${SOURCE_DIR}/resource_binding/vulkan/ResourceBindingDemo.h
         ${SOURCE_DIR}/resource_binding/vulkan/ShaderBinding.cpp)
 
-# Depth test: rotating 3D cube with a D32_FLOAT depth buffer, back-face culling and MVP constants.
-# The shared HLSL is shaders/depth_test.hlsl; the Vulkan sources live in source/depth_test/vulkan/*
-# (Vulkan side). Until they exist, a generated placeholder main keeps the vulkan_depth_test target
-# buildable; once source/depth_test/vulkan/main.cpp is present, a re-configure (build.bat) swaps in
-# the real sources automatically, so this file does not need to be edited when the Vulkan demo lands.
+# 深度测试：带 D32_FLOAT 深度缓冲、背面剔除和 MVP 常量的旋转 3D 立方体。
+# 共享的 HLSL 是 shaders/depth_test.hlsl；Vulkan 源码位于 source/depth_test/vulkan/*
+#（Vulkan 侧）。在它们存在之前，生成的占位 main 让 vulkan_depth_test 目标保持可构建；
+# 一旦 source/depth_test/vulkan/main.cpp 出现，重新配置（build.bat）会自动换入真实源码，
+# 所以 Vulkan demo 落地时不需要改这个文件。
 set(DEPTH_TEST_VULKAN_SOURCES "")
 if (EXISTS ${SOURCE_DIR}/depth_test/vulkan/main.cpp)
     file(GLOB DEPTH_TEST_VULKAN_SOURCES CONFIGURE_DEPENDS
@@ -294,11 +291,10 @@ add_graphics_demo(depth_test
     VULKAN_SOURCES
         ${DEPTH_TEST_VULKAN_SOURCES})
 
-# Texture sampling: rotating cube with a procedural 64x64 RGBA8 texture, staging upload, SRV and
-# a LINEAR+WRAP sampler. Shared HLSL is shaders/texture_sampling.hlsl; the Vulkan sources live in
-# source/texture_sampling/vulkan/*. Same placeholder pattern as depth_test: until that directory has
-# its main.cpp, a generated stub keeps vulkan_texture_sampling linkable; a re-configure (build.bat)
-# swaps in the real sources once they exist, without editing this file.
+# 纹理采样：带程序生成的 64x64 RGBA8 纹理、暂存上传、SRV 和 LINEAR+WRAP 采样器的旋转立方体。
+# 共享的 HLSL 是 shaders/texture_sampling.hlsl；Vulkan 源码位于 source/texture_sampling/vulkan/*。
+# 和 depth_test 一样的占位模式：在那个目录有 main.cpp 之前，生成的桩让 vulkan_texture_sampling
+# 可链接；一旦源码存在，重新配置（build.bat）会换入真实源码，不用改这个文件。
 set(TEXTURE_SAMPLING_VULKAN_SOURCES "")
 if (EXISTS ${SOURCE_DIR}/texture_sampling/vulkan/main.cpp)
     file(GLOB TEXTURE_SAMPLING_VULKAN_SOURCES CONFIGURE_DEPENDS
@@ -324,13 +320,12 @@ add_graphics_demo(texture_sampling
     VULKAN_SOURCES
         ${TEXTURE_SAMPLING_VULKAN_SOURCES})
 
-# Instancing: one DrawIndexedInstanced(36, 125) call draws a 5x5x5 grid of cubes; per-instance
-# float4x4 model + color live in an 80-byte instance buffer bound as input slot 1 (step rate 1),
-# while a single RotateY matrix spins the whole field from 128 bytes of b0 constants.
-# Shared HLSL is shaders/instancing.hlsl; the Vulkan sources live in source/instancing/vulkan/*.
-# Same placeholder pattern as depth_test/texture_sampling: until that directory has its main.cpp,
-# a generated stub keeps vulkan_instancing linkable; a re-configure (build.bat) swaps in the real
-# sources once they exist, without editing this file.
+# 实例化：一次 DrawIndexedInstanced(36, 125) 画出 5x5x5 的立方体网格；逐实例的 float4x4 模型矩阵
+# + 颜色放在 80 字节的实例缓冲里，绑定为输入槽 1（步进率 1），而单个 RotateY 矩阵用 128 字节的
+# b0 常量让整个阵列旋转。
+# 共享的 HLSL 是 shaders/instancing.hlsl；Vulkan 源码位于 source/instancing/vulkan/*。
+# 和 depth_test/texture_sampling 一样的占位模式：在那个目录有 main.cpp 之前，生成的桩让
+# vulkan_instancing 可链接；一旦源码存在，重新配置（build.bat）会换入真实源码，不用改这个文件。
 set(INSTANCING_VULKAN_SOURCES "")
 if (EXISTS ${SOURCE_DIR}/instancing/vulkan/main.cpp)
     file(GLOB INSTANCING_VULKAN_SOURCES CONFIGURE_DEPENDS
@@ -356,16 +351,15 @@ add_graphics_demo(instancing
     VULKAN_SOURCES
         ${INSTANCING_VULKAN_SOURCES})
 
-# Render to texture: two passes per frame. Pass 1 draws the rotating cube (same vertices and mvp
-# as depth_test) into an offscreen RGBA8_UNORM texture with its own D32_FLOAT depth; pass 2 draws
-# a fullscreen triangle from SV_VertexID that samples the offscreen texture and writes it to the
-# back buffer. Two shader sets (scene + present) because the passes have different entry points,
-# input layouts and resource bindings:
-#   shaders/render_to_texture_scene.hlsl   (VSMain/PSMain: pos+color + mvp -> offscreen bands)
-#   shaders/render_to_texture_present.hlsl (VSMain/PSMain: SV_VertexID fullscreen triangle + sampler)
-# The Vulkan sources live in source/render_to_texture/vulkan/*. Same placeholder pattern as the
+# 渲染到纹理：每帧两个 pass。Pass 1 把旋转立方体（和 depth_test 同样的顶点和 mvp）画进一张离屏
+# RGBA8_UNORM 纹理，配自己的 D32_FLOAT 深度；pass 2 用 SV_VertexID 画一个全屏三角形，采样离屏
+# 纹理并写到后备缓冲。两套着色器集（scene + present），因为两个 pass 的入口点、输入布局和资源
+# 绑定都不同：
+#   shaders/render_to_texture_scene.hlsl   （VSMain/PSMain：pos+color + mvp -> 离屏色带）
+#   shaders/render_to_texture_present.hlsl （VSMain/PSMain：SV_VertexID 全屏三角形 + 采样器）
+# Vulkan 源码位于 source/render_to_texture/vulkan/*。和其他示例相同的占位模式：
 # 在该目录有 main.cpp 之前，生成的占位符保证 vulkan_render_to_texture
-# linkable; a re-configure (build.bat) swaps in the real sources once they exist.
+# 可链接；一旦源码存在，重新配置（build.bat）会换入真实源码。
 set(RENDER_TO_TEXTURE_VULKAN_SOURCES "")
 if (EXISTS ${SOURCE_DIR}/render_to_texture/vulkan/main.cpp)
     file(GLOB RENDER_TO_TEXTURE_VULKAN_SOURCES CONFIGURE_DEPENDS
@@ -393,16 +387,16 @@ add_graphics_demo(render_to_texture
     VULKAN_SOURCES
         ${RENDER_TO_TEXTURE_VULKAN_SOURCES})
 
-# Compute shader: compute_plasma.hlsl fills an RGBA8_UNORM 1280x720 UAV texture (b0 16B constants
-# time/width/height + u0 storage image; 8x8 threads/group -> 160x90 dispatch), then the SAME
-# present pass from render_to_texture (shaders/render_to_texture_present.hlsl + POINT/CLAMP
-# sampler) draws it to the back buffer: 1 Dispatch + 1 DrawInstanced(3,1) per frame, no geometry.
-# compute_plasma is a compute-only shader set (cs_6_0 -> out/debug/shaders/compute_plasma.cs.{cso,spv});
-# the present VS/PS are the already-registered render_to_texture_present set — the `shaders` target
-# below builds all outputs for every demo, so compute_shader reuses them verbatim without a copy.
-# The Vulkan sources live in source/compute_shader/vulkan/*. Same placeholder pattern as the other
-# demos: until that directory has its main.cpp, a generated stub keeps vulkan_compute_shader
-# linkable; a re-configure (build.bat) swaps in the real sources once they exist.
+# 计算着色器：compute_plasma.hlsl 填充一张 RGBA8_UNORM 1280x720 的 UAV 纹理（b0 16 字节常量
+# time/width/height + u0 存储图像；每组 8x8 线程 -> 160x90 的 dispatch），然后由 render_to_texture
+# 里同一个 present pass（shaders/render_to_texture_present.hlsl + POINT/CLAMP 采样器）把它画到
+# 后备缓冲：每帧 1 次 Dispatch + 1 次 DrawInstanced(3,1)，没有几何体。
+# compute_plasma 是纯计算着色器集（cs_6_0 -> out/debug/shaders/compute_plasma.cs.{cso,spv}）；
+# present 的 VS/PS 是已注册的 render_to_texture_present 集——下面的 `shaders` 目标会为每个 demo
+# 构建全部产物，所以 compute_shader 原样复用它们，不需要拷贝。
+# Vulkan 源码位于 source/compute_shader/vulkan/*。和其他 demo 一样的占位模式：在那个目录有
+# main.cpp 之前，生成的桩让 vulkan_compute_shader 可链接；一旦源码存在，重新配置（build.bat）
+# 会换入真实源码。
 set(COMPUTE_SHADER_VULKAN_SOURCES "")
 if (EXISTS ${SOURCE_DIR}/compute_shader/vulkan/main.cpp)
     file(GLOB COMPUTE_SHADER_VULKAN_SOURCES CONFIGURE_DEPENDS
@@ -428,13 +422,13 @@ add_graphics_demo(compute_shader
     VULKAN_SOURCES
         ${COMPUTE_SHADER_VULKAN_SOURCES})
 
-# Blending + MSAA: one shared shader pair (shaders/blending_msaa.hlsl, VertexPCA POSITION+COLOR float4)
-# drives two PSOs: an opaque cube (blend OFF, depth LESS + write ALL, cull BACK) drawn first, then
-# 5 semi-transparent quads (blend SRC_ALPHA/INV_SRC_ALPHA + ADD, depth LESS + write ZERO, cull NONE)
-# drawn far->near. Everything renders into 4x MSAA RGBA8_UNORM color + D32_FLOAT depth targets and is
-# resolved to the single-sampled back buffer with ResolveSubresource + explicit transition barriers.
-# The Vulkan sources live in source/blending_msaa/vulkan/*. Same placeholder pattern as the other
-# demos: until that directory has its main.cpp, a generated stub keeps vulkan_blending_msaa linkable;
+# 混合 + MSAA：一对共享着色器（shaders/blending_msaa.hlsl，VertexPCA 的 POSITION+COLOR float4）
+# 驱动两个 PSO：先画不透明立方体（混合关、深度 LESS + 全写、剔除背面），再画 5 个半透明四边形
+#（混合 SRC_ALPHA/INV_SRC_ALPHA + ADD、深度 LESS + 写 0、不剔除），从远到近画。
+# 所有东西先渲染进 4x MSAA RGBA8_UNORM 颜色 + D32_FLOAT 深度目标，再用 ResolveSubresource
+# 加显式转换屏障解析到单采样的后备缓冲。
+# Vulkan 源码位于 source/blending_msaa/vulkan/*。和其他 demo 一样的占位模式：在那个目录有
+# main.cpp 之前，生成的桩让 vulkan_blending_msaa 可链接；
 # 重新配置（build.bat）后一旦真实源文件存在就会换入。
 set(BLENDING_MSAA_VULKAN_SOURCES "")
 if (EXISTS ${SOURCE_DIR}/blending_msaa/vulkan/main.cpp)
@@ -461,15 +455,15 @@ add_graphics_demo(blending_msaa
     VULKAN_SOURCES
         ${BLENDING_MSAA_VULKAN_SOURCES})
 
-# Resize + swap chain rebuild: rotating depth_test cube rendered into a resizable window. On resize
-# (WM_EXITSIZEMOVE or the scripted --resize-test) Context::Resize waits for the GPU, releases the
-# RTV heap/back buffers, calls ResizeBuffers, re-fetches the back buffers/recreates RTVs; the demo
-# rebuilds its D32_FLOAT depth buffer + DSV and uses the new size for viewport/scissor/projection.
-# The PSO and shaders are size-independent: it REUSES the existing depth_test shader outputs
-# (SHADER_DIR/depth_test.{vs,ps}.cso) unchanged, so no new shader set is compiled (REUSE_SHADER_SET).
-# The Vulkan sources live in source/resize_swapchain_rebuild/vulkan/*. Same placeholder pattern as
-# the other demos: until that directory has its main.cpp, a generated stub keeps
-# vulkan_resize_swapchain_rebuild linkable; a re-configure (build.bat) swaps in the real sources.
+# 缩放 + 交换链重建：把 depth_test 的旋转立方体渲染到可缩放窗口里。缩放时
+#（WM_EXITSIZEMOVE 或脚本化的 --resize-test）Context::Resize 等 GPU、释放 RTV 堆/后台缓冲、
+# 调用 ResizeBuffers、重新取后台缓冲并重建 RTV；demo 重建自己的 D32_FLOAT 深度缓冲 + DSV，
+# 并用新尺寸设置视口/裁剪矩形/投影。
+# PSO 和着色器与尺寸无关：它原样复用已有的 depth_test 着色器产物
+#（SHADER_DIR/depth_test.{vs,ps}.cso），所以不编译新的着色器集（REUSE_SHADER_SET）。
+# Vulkan 源码位于 source/resize_swapchain_rebuild/vulkan/*。和其他 demo 一样的占位模式：
+# 在那个目录有 main.cpp 之前，生成的桩让 vulkan_resize_swapchain_rebuild 可链接；
+# 一旦源码存在，重新配置（build.bat）会换入真实源码。
 set(RESIZE_SWAPCHAIN_VULKAN_SOURCES "")
 if (EXISTS ${SOURCE_DIR}/resize_swapchain_rebuild/vulkan/main.cpp)
     file(GLOB RESIZE_SWAPCHAIN_VULKAN_SOURCES CONFIGURE_DEPENDS
@@ -494,18 +488,17 @@ add_graphics_demo(resize_swapchain_rebuild
     VULKAN_SOURCES
         ${RESIZE_SWAPCHAIN_VULKAN_SOURCES})
 
-# Compute buffer readback: deterministic 1024 x float4 input in an UPLOAD StructuredBuffer; a
-# compute pass (shaders/compute_readback.hlsl, [numthreads(64,1,1)], each thread 8 elements ->
-# Dispatch(2,1,1), out = in * 2.0 + float4(1,2,3,4)) writes a DEFAULT-heap RWStructuredBuffer;
-# a UAV barrier + CopyBufferRegion copies it into a READBACK-heap buffer; a fence is waited on
-# before Map()/Unmap(); the CPU compares all 1024 elements against common::ComputeReadbackExpected()
-# with tolerance 0. --expect-failure makes the shader drop +1 on the last element's X so the
-# validation must catch the mismatch and exit non-zero (negative control). Presentation is a tiny
-# fullscreen-triangle PSO (shaders/compute_readback_present.hlsl) drawing the validated output
-# buffer as 32x32 colour blocks, so --screenshot/--self-test have real pixels.
-# The Vulkan sources live in source/compute_buffer_readback/vulkan/*. Same placeholder pattern as
-# the other demos: until that directory has its main.cpp, a generated stub keeps
-# vulkan_compute_buffer_readback linkable; a re-configure (build.bat) swaps in the real sources.
+# 计算缓冲回读：UPLOAD 堆的 StructuredBuffer 里放确定性的 1024 x float4 输入；一个计算 pass
+#（shaders/compute_readback.hlsl，[numthreads(64,1,1)]，每线程 8 个元素 -> Dispatch(2,1,1)，
+# out = in * 2.0 + float4(1,2,3,4)）写入 DEFAULT 堆的 RWStructuredBuffer；UAV 屏障 +
+# CopyBufferRegion 把它拷到 READBACK 堆的缓冲；Map()/Unmap() 之前等 fence；CPU 把 1024 个元素
+# 和 common::ComputeReadbackExpected() 以容差 0 比较。--expect-failure 让着色器省掉最后一个元素
+# X 通道上的 +1，校验必须抓住这处不匹配并返回非零退出码（负向对照）。呈现是一个很小的全屏三角形
+# PSO（shaders/compute_readback_present.hlsl），把已校验的输出缓冲画成 32x32 的色块，这样
+# --screenshot/--self-test 能拿到真实像素。
+# Vulkan 源码位于 source/compute_buffer_readback/vulkan/*。和其他 demo 一样的占位模式：
+# 在那个目录有 main.cpp 之前，生成的桩让 vulkan_compute_buffer_readback 可链接；
+# 一旦源码存在，重新配置（build.bat）会换入真实源码。
 set(COMPUTE_BUFFER_READBACK_VULKAN_SOURCES "")
 if (EXISTS ${SOURCE_DIR}/compute_buffer_readback/vulkan/main.cpp)
     file(GLOB COMPUTE_BUFFER_READBACK_VULKAN_SOURCES CONFIGURE_DEPENDS
@@ -533,17 +526,17 @@ add_graphics_demo(compute_buffer_readback
     VULKAN_SOURCES
         ${COMPUTE_BUFFER_READBACK_VULKAN_SOURCES})
 
-# Shadow map: two passes, both compiling to one d3d12_shadow_map / vulkan_shadow_map target pair.
-#   Pass 1 (shadow pass, shaders/shadow_map_depth.hlsl, VS only): the scene is rendered from a
-#   directional light (orthographic LookAt * Orthographic) into a 1024x1024 D32_FLOAT shadow map
-#   cleared to 1.0; depth test LESS + write ON keeps the nearest-to-light depth per texel.
-#   Pass 2 (main pass, shaders/shadow_map.hlsl): camera view of a ground plane + rotating cube +
-#   pillar + low box; the PS maps each fragment's light clip position to shadow-map UV + depth,
-#   subtracts a constant kShadowBias, and does a fixed 3x3 PCF with SampleCmpLevelZero against a
-#   COMPARISON sampler (LESS_EQUAL, POINT, CLAMP): 4 indexed draws in each pass (8 per frame).
-#   Both passes read the same 192-byte b0 constants block {viewProj, lightViewProj, world}.
-# The Vulkan sources live in source/shadow_map/vulkan/*. Same placeholder pattern as the other
-# demos: until that directory has its main.cpp, a generated stub keeps vulkan_shadow_map linkable;
+# 阴影贴图：两个 pass，都编进同一对 d3d12_shadow_map / vulkan_shadow_map 目标。
+#   Pass 1（阴影 pass，shaders/shadow_map_depth.hlsl，只有 VS）：场景从平行光视角
+#  （正交 LookAt * Orthographic）渲染进一张 1024x1024、清成 1.0 的 D32_FLOAT 阴影贴图；
+#   深度测试 LESS + 写入开，每个纹素保留离光源最近的深度。
+#   Pass 2（主 pass，shaders/shadow_map.hlsl）：相机视角下看一个地面平面 + 旋转立方体 +
+#   柱子 + 矮盒子；PS 把每个片元的光空间裁剪位置映射成阴影贴图 UV + 深度，减去常量 kShadowBias，
+#   然后用 SampleCmpLevelZero 对 COMPARISON 采样器（LESS_EQUAL、POINT、CLAMP）做固定的 3x3 PCF：
+#   每个 pass 4 次索引绘制（每帧 8 次）。
+#   两个 pass 读同一块 192 字节的 b0 常量 {viewProj, lightViewProj, world}。
+# Vulkan 源码位于 source/shadow_map/vulkan/*。和其他 demo 一样的占位模式：在那个目录有
+# main.cpp 之前，生成的桩让 vulkan_shadow_map 可链接；
 # 重新配置（build.bat）后一旦真实源文件存在就会换入。
 set(SHADOW_MAP_VULKAN_SOURCES "")
 if (EXISTS ${SOURCE_DIR}/shadow_map/vulkan/main.cpp)
@@ -572,17 +565,17 @@ add_graphics_demo(shadow_map
     VULKAN_SOURCES
         ${SHADOW_MAP_VULKAN_SOURCES})
 
-# GPU timing: measures how long one frame of GPU work takes with hardware timestamp queries.
-# No new HLSL: the rendered frame is depth_test's rotating cube unchanged (REUSE_SHADER_SET depth_test,
-# SHADER_DIR/depth_test.{vs,ps}.{cso,spv}), so --screenshot/--self-test stay on the same scene.
-# D3D12 side: D3D12_QUERY_HEAP_TYPE_TIMESTAMP heap (2 queries per frame: begin=0, end=1), EndQuery at
-# the top and the bottom of the command list, ResolveQueryData into a 16-byte READBACK buffer, then
-# Context::WaitForGpu() before Map(); ms = (end - begin) * 1000 / queue->GetTimestampFrequency().
-# Every rendered frame prints one fixed-format line on stdout: "[TIMING] frame=<N> ms=<value>" (N is
-# the 0-based frameIndex). The structural gate check counts these lines against --frames instead of
-# comparing pixels, so this demo is NOT a pixel pair. The closing summary is an [INFO] line.
-# The Vulkan sources live in source/gpu_timing/vulkan/*. Same placeholder pattern as the other
-# demos: until that directory has its main.cpp, a generated stub keeps vulkan_gpu_timing linkable;
+# GPU 计时：用硬件时间戳查询测量一帧 GPU 工作耗时。
+# 没有新的 HLSL：渲染的画面就是 depth_test 的旋转立方体原样（REUSE_SHADER_SET depth_test，
+# SHADER_DIR/depth_test.{vs,ps}.{cso,spv}），所以 --screenshot/--self-test 还是同一个场景。
+# D3D12 侧：D3D12_QUERY_HEAP_TYPE_TIMESTAMP 堆（每帧 2 个查询：begin=0、end=1），在命令列表的
+# 开头和结尾 EndQuery，把 ResolveQueryData 解析到 16 字节的 READBACK 缓冲，然后 Map() 之前先
+# Context::WaitForGpu()；ms = (end - begin) * 1000 / queue->GetTimestampFrequency()。
+# 每一渲染帧都向 stdout 打印一行固定格式："[TIMING] frame=<N> ms=<value>"（N 是从 0 开始的
+# frameIndex）。结构化门禁按 --frames 数这些行而不是比较像素，所以这个 demo 不是像素对。
+# 收尾摘要是 一条 [INFO] 日志。
+# Vulkan 源码位于 source/gpu_timing/vulkan/*。和其他 demo 一样的占位模式：在那个目录有
+# main.cpp 之前，生成的桩让 vulkan_gpu_timing 可链接；
 # 重新配置（build.bat）后一旦真实源文件存在就会换入。
 set(GPU_TIMING_VULKAN_SOURCES "")
 if (EXISTS ${SOURCE_DIR}/gpu_timing/vulkan/main.cpp)
@@ -736,7 +729,7 @@ add_graphics_demo(cubemap_skybox
         ${SOURCE_DIR}/cubemap_skybox/CubemapSkyboxData.h
         ${CUBEMAP_SKYBOX_VULKAN_SOURCES})
 
-# Build all HLSL outputs first; every demo executable depends on this target.
+# 先构建全部 HLSL 产物；每个 demo 可执行文件都依赖这个目标。
 add_custom_target(shaders DEPENDS ${SHADER_OUTPUTS})
 foreach(_demo_target IN LISTS GRAPHICS_DEMO_TARGETS)
     add_dependencies(${_demo_target} shaders)

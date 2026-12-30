@@ -118,7 +118,7 @@ private:
         m_context->EndFrame(slot, cmdList);
     }
 
-    d3d12::Context* m_context = nullptr; // owned by DemoRunner
+    d3d12::Context* m_context = nullptr; // 由 DemoRunner 持有
     InstancingResources m_resources;
     InstancingResources::SceneConstants m_scene{};
 };

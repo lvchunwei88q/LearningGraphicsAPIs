@@ -1,7 +1,7 @@
-// Vulkan compute_buffer_readback entry point.
-// Shared scaffolding lives in common/DemoRunner.h; this example's code is next to this file:
-//   ComputeReadbackResources.h — buffers, descriptor sets, pipelines, one-shot dispatch/copy/fence/map/verify
-//   ComputeBufferReadbackDemo.h — one-shot validation on frame 1, then present 32x32 colour blocks
+// Vulkan compute_buffer_readback 入口点。
+// 公共骨架位于 common/DemoRunner.h；本示例的代码就在同目录下：
+//   ComputeReadbackResources.h —— 缓冲、描述符集、管线、一次性 dispatch/copy/fence/map/verify
+//   ComputeBufferReadbackDemo.h —— 第 1 帧做一次性校验，之后显示 32x32 色块
 #include <volk.h>
 
 #include "VkContext.h"

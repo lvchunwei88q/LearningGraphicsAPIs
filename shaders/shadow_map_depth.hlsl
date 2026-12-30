@@ -17,7 +17,7 @@
 //     viewProj      : 相机 view * projection       （这里不用，主 pass 的 VS 用）
 //     lightViewProj : 光源 view * orthographic      （这里使用）
 //     world         : 每个物体的模型矩阵             （这里使用）
-//   D3D12 : root constants，SetGraphicsRoot32BitConstants(0, 48, &constants, 0)
+//   D3D12 ：根常量，SetGraphicsRoot32BitConstants(0, 48, &constants, 0)
 //   Vulkan: push constant 块，192 字节，VK_SHADER_STAGE_VERTEX_BIT
 //
 // 矩阵约定：与项目里每个 demo 相同（CommonMath.h）：CPU 按行主序存储

@@ -7,7 +7,7 @@
 //
 //
 // 1. 根签名（每种管线各一个）
-// 1. Root signatures (one per pipeline kind)
+// 1. 每种管线各一个根签名
 //   COMPUTE 根签名（ComputeRootSignature）：
 //     param 0：b0 根常量，4 个 DWORD = 16 字节——ComputeParams { time, width, height, pad }
 //              （SetComputeRoot32BitConstants(0, 4, &params, 0)；<-> Vulkan compute push constants 16B）
@@ -25,9 +25,9 @@
 //     [1] SRV（t0）—— present 读取
 //   重置后的命令列表会忘记堆绑定，因此每帧在 BeginRecording 之后调用一次
 //   SetDescriptorHeaps（两个根签名使用同一个堆；切换根签名不会解绑堆）。
-//   A reset command list forgets its heap binding, so SetDescriptorHeaps is called once per frame
-//   right after BeginRecording (both root signatures use the same heap; switching root signatures
-//   does not unbind the heap).
+//   重置后的命令列表会忘记堆绑定，因此每帧在 BeginRecording 之后调用一次
+//   SetDescriptorHeaps（两个根签名使用同一个堆；切换根签名不会解绑
+//   堆绑定）。
 // 2. 一帧中两个资源的状态（对应下方屏障顺序）
 // ===========================================================================
 //   帧开始：纹理 = UNORDERED_ACCESS，后台缓冲 = PRESENT。
@@ -38,17 +38,17 @@
 //     SetComputeRootDescriptorTable(1, UAV handle) // u0
 //     Dispatch(160, 90, 1)                         // 8x8 线程/组 = 恰好 1280x720
 //       -> 纹理保持在 UNORDERED_ACCESS
-//     Dispatch(160, 90, 1)                         // 8x8 threads/group = 1280x720 exactly
+//     Dispatch(160, 90, 1)                         // 8x8 线程/组 = 恰好 1280x720
 //   BARRIER A —— 纹理：UNORDERED_ACCESS -> PIXEL_SHADER_RESOURCE
 //     pass 2 通过 SRV 采样纹理之前必需。compute shader 通过 UAV 写入：纹理处于
 //     unordered-access 状态，不能作为 shader resource 读取，且 UAV 写入必须对只读视图
 //     可见/有序。省略此屏障是经典的 compute->graphics bug：present pass 会采样到
 //     过期或只写一半的纹素（debug layer 也会报告状态/ hazard 错误）。
-//     shader resource, and the UAV writes must be made visible/ordered for a read-only view.
+//     shader resource，且 UAV 写入必须对只读视图可见/有序。
 //   BARRIER B —— 后台缓冲：PRESENT -> RENDER_TARGET
 //     swap chain 交回本帧后台缓冲时处于 PRESENT 状态（第 0 帧也如此）；
 //     在能绑定为 present 渲染目标之前必须转为 RENDER_TARGET。
-//   BARRIER B — back buffer: PRESENT -> RENDER_TARGET
+//   BARRIER B —— 后台缓冲：PRESENT -> RENDER_TARGET
 //   PASS 2 —— present：把同一张纹理画到后台缓冲
 //     OMSetRenderTargets(1, &backBufferRtv, FALSE, nullptr)  // 无深度附件
 //     ClearRenderTargetView(backBufferRtv, kClearColor)
@@ -66,16 +66,16 @@
 //     发出，因此 GPU 执行顺序为：
 //         写（dispatch）-> 读（present）-> 写（下一帧 dispatch）。
 //   帧结束：纹理 = UNORDERED_ACCESS，后台缓冲 = PRESENT——与帧开始一致。
-//     present draw that read it, so GPU execution order is:
+//     present 绘制，因此 GPU 执行顺序为：
 // 为什么一张纹理可以同时作为 UAV 和 SRV：纹理对象是同一块 GPU 内存，但 SRV 和 UAV 是
 // 它上面的两个不同视图/描述符，D3D12 禁止同一时刻同时以两种身份使用。每帧用转换屏障
 // 交替资源状态，就是表达「compute 写、graphics 读」的方式。
-// Why one texture can be both UAV and SRV: the texture object is the same GPU memory, but an
+// 为什么一张纹理可以同时既是 UAV 又是 SRV：纹理对象是同一块 GPU 内存，但
 // 每帧工作：1 次 Dispatch(160, 90, 1) + 1 次 DrawInstanced(3, 1, 0, 0)。无顶点/索引缓冲。
-// at the same instant. Alternating the resource state with a transition barrier per frame is how
-// "compute writes it, graphics reads it" is expressed.
+// 同一时刻以两种身份使用；每帧用转换屏障交替资源状态，就是表达
+// 「compute 写、graphics 读」的方式。
 //
-// Per-frame work: 1 Dispatch(160, 90, 1) + 1 DrawInstanced(3, 1, 0, 0). No vertex/index buffers.
+// 每帧工作：1 次 Dispatch(160, 90, 1) + 1 次 DrawInstanced(3, 1, 0, 0)。无顶点/索引缓冲。
 // ---------------------------------------------------------------------------
 #pragma once
 
@@ -165,7 +165,7 @@ private:
         cmdList->ResourceBarrier(1, &toRenderTarget);
 
         const D3D12_CPU_DESCRIPTOR_HANDLE rtv = m_context->RTV(slot);
-        cmdList->OMSetRenderTargets(1, &rtv, FALSE, nullptr); // present has no depth attachment
+        cmdList->OMSetRenderTargets(1, &rtv, FALSE, nullptr); // present 没有深度附件
         cmdList->ClearRenderTargetView(rtv, common::kClearColor, 0, nullptr);
 
         const D3D12_VIEWPORT viewport{0.0f, 0.0f, static_cast<float>(m_context->Width()),
@@ -198,7 +198,7 @@ private:
         m_context->EndFrame(slot, cmdList);
     }
 
-    d3d12::Context* m_context = nullptr; // owned by DemoRunner
+    d3d12::Context* m_context = nullptr; // 由 DemoRunner 持有
     ComputeShaderResources m_resources;
 };
 

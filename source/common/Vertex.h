@@ -1,22 +1,20 @@
 // ---------------------------------------------------------------------------
-// Vertex.h: the shared vertex formats for the learning examples, plus tiny helpers
-// that translate the same data layout into each backend's input descriptions.
+// Vertex.h：学习示例共用的顶点格式，以及把同一份数据布局翻译成各后端输入描述的小辅助函数。
 //
-// Layouts (kept deliberately small, matching the shaders in shaders/*.hlsl):
-//   VertexPC   : position (float3) + color (float3)                = 24 bytes
-//   VertexPCU  : position (float3) + color (float3) + uv (float2)  = 32 bytes
-//   VertexPT   : position (float3) + uv (float2)                   = 20 bytes
-//   VertexP    : position (float3)                                 = 12 bytes
-//   VertexPCA  : position (float3) + color (float4, RGBA)          = 28 bytes  (blending_msaa)
-//   InstanceData: 4 float4 matrix rows (INSTANCE0..3) + 1 float4 color = 80 bytes
+// 布局（故意保持精简，和 shaders/*.hlsl 里的着色器对应）：
+//   VertexPC   : position (float3) + color (float3)                = 24 字节
+//   VertexPCU  : position (float3) + color (float3) + uv (float2)  = 32 字节
+//   VertexPT   : position (float3) + uv (float2)                   = 20 字节
+//   VertexP    : position (float3)                                 = 12 字节
+//   VertexPCA  : position (float3) + color (float4, RGBA)          = 28 字节  (blending_msaa)
+//   InstanceData: 4 个 float4 矩阵行（INSTANCE0..3）+ 1 个 float4 颜色 = 80 字节
 //
-// The 3D position is shared by depth_test and every following 3D example; the 2D
-// resource_binding demo keeps its own demo::Vertex (float2 position) so that its
-// original 20-byte layout and behavior stay untouched.
+// 3D 位置由 depth_test 和之后所有 3D 示例共用；2D 的 resource_binding 示例保留自己的
+// demo::Vertex（float2 position），让它原本 20 字节的布局和行为保持不动。
 //
-// The backend helpers are only compiled when the matching graphics header has
-// already been included (d3d12.h for D3D12, volk.h/vulkan.h for Vulkan). That way
-// this single header stays backend-neutral and each demo still sees only its own API.
+// 后端辅助函数只有在已经包含了对应图形头文件时才会编译
+// （D3D12 的 d3d12.h，Vulkan 的 volk.h/vulkan.h）。这样这个头文件保持后端中立，
+// 每个 demo 也仍然只看到自己的 API。
 // ---------------------------------------------------------------------------
 #pragma once
 
@@ -26,49 +24,49 @@
 
 namespace common {
 
-// Position + color (24 bytes): the frozen depth_test vertex format.
+// 位置 + 颜色（24 字节）：冻结下来的 depth_test 顶点格式。
 struct VertexPC {
     float position[3];
     float color[3];
 };
 
-// Position + color + UV (32 bytes), for demos that need both vertex color and texture UV.
+// 位置 + 颜色 + UV（32 字节），给同时需要顶点色和纹理 UV 的 demo 用。
 struct VertexPCU {
     float position[3];
     float color[3];
     float uv[2];
 };
 
-// Position + UV (20 bytes): the texture_sampling vertex format (no per-vertex color;
-// the pixel color comes from sampling the texture with this UV).
+// 位置 + UV（20 字节）：texture_sampling 的顶点格式（不含逐顶点颜色；
+// 像素颜色来自用这个 UV 对纹理的采样）。
 struct VertexPT {
     float position[3];
     float uv[2];
 };
 
-// Position only (12 bytes): the instancing demo's cube vertex. No normal and no vertex color:
-// per-instance color and a cheap position-derived shade are enough to read the cubes.
+// 只有位置（12 字节）：instancing 示例的立方体顶点。没有法线也没有顶点色：
+// 逐实例颜色加一个简单的由位置推出来的明暗，已经足够看懂立方体了。
 struct VertexP {
     float position[3];
 };
 
-// Position + RGBA color (28 bytes): the blending_msaa vertex format. Same layout as VertexPC but
-// with a fourth color channel so the pixel shader can output per-vertex alpha (used by the blend
-// equation SRC_ALPHA / INV_SRC_ALPHA). Opaque geometry simply stores alpha = 1.0, so both the
-// opaque cube and the semi-transparent quads share one input layout and one shader pair.
+// 位置 + RGBA 颜色（28 字节）：blending_msaa 的顶点格式。布局和 VertexPC 一样，但颜色有
+// 第四个通道，像素着色器才能输出逐顶点 alpha（供混合方程 SRC_ALPHA / INV_SRC_ALPHA 使用）。
+// 不透明几何体只要把 alpha 存成 1.0，这样不透明立方体和半透明四边形就共用同一套
+// 输入布局和同一对着色器。
 struct VertexPCA {
     float position[3];
     float color[4];
 };
 
-// Per-instance data (80 bytes), stepped once per instance (InstanceDataStepRate = 1):
-//   transform[16] : four float4 rows, bound as INSTANCE0..3 (D3D12 semantic INSTANCE0..3 /
-//                   Vulkan locations 1..4). The 16 floats hold the COLUMNS of the column-vector
-//                   model matrix (i.e. the matrix transposed), because HLSL builds
-//                   `float4x4(i0, i1, i2, i3)` row by row and multiplies row vectors:
-//                   mul(float4(pos, 1), M^T) == M * pos, the same convention every CBV matrix
-//                   in this project uses when uploaded row-major.
-//   color[4]      : per-instance RGBA tint (rgb used, a = 1); bound as COLOR.
+// 逐实例数据（80 字节），每个实例步进一次（InstanceDataStepRate = 1）：
+//   transform[16] : 四个 float4 行，绑定为 INSTANCE0..3（D3D12 语义 INSTANCE0..3 /
+//                   Vulkan location 1..4）。这 16 个 float 存的是列向量模型矩阵的「列」
+//                   （也就是矩阵的转置），因为 HLSL 会逐行构造 `float4x4(i0, i1, i2, i3)`
+//                   并按行向量相乘：
+//                   mul(float4(pos, 1), M^T) == M * pos，和本项目里所有按行主序上传的
+//                   CBV 矩阵用的是同一套约定。
+//   color[4]      : 逐实例 RGBA 色调（用 rgb，a = 1）；绑定为 COLOR。
 struct InstanceData {
     float transform[16];
     float color[4];
@@ -84,8 +82,8 @@ static_assert(sizeof(InstanceData) == 80, "InstanceData must stay tightly packed
 } // namespace common
 
 // ---------------------------------------------------------------------------
-// D3D12 side: include <d3d12.h> before this header to get the input layout helpers.
-// Semantic names match the HLSL VSInput; format/offset must match the struct above.
+// D3D12 侧：在本头文件之前包含 <d3d12.h> 才能拿到输入布局辅助函数。
+// 语义名对应 HLSL 的 VSInput；格式/偏移必须和上面的结构体一致。
 // ---------------------------------------------------------------------------
 #if defined(__d3d12_h__)
 
@@ -123,8 +121,8 @@ inline D3D12_INPUT_LAYOUT_DESC VertexPTInputLayout() {
     return D3D12_INPUT_LAYOUT_DESC{elements, static_cast<UINT>(sizeof(elements) / sizeof(elements[0]))};
 }
 
-// Blending_msaa layout: POSITION float3 + COLOR float4 (28 bytes). Semantic names match the
-// VSInput of shaders/blending_msaa.hlsl; used by both the opaque and the transparent PSOs.
+// blending_msaa 布局：POSITION float3 + COLOR float4（28 字节）。语义名对应
+// shaders/blending_msaa.hlsl 的 VSInput；不透明和透明两个 PSO 都用它。
 inline D3D12_INPUT_LAYOUT_DESC VertexPCAInputLayout() {
     static const D3D12_INPUT_ELEMENT_DESC elements[] = {
         {"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0,
@@ -135,10 +133,10 @@ inline D3D12_INPUT_LAYOUT_DESC VertexPCAInputLayout() {
     return D3D12_INPUT_LAYOUT_DESC{elements, static_cast<UINT>(sizeof(elements) / sizeof(elements[0]))};
 }
 
-// Instancing layout: input slot 0 = VertexP cube vertices (per vertex), input slot 1 = InstanceData
-// (per instance, InstanceDataStepRate = 1). D3D12 requires all elements of one input slot to share
-// the same classification, so vertices and instances must live in two separate slots/buffers.
-// Semantic INSTANCE0..3 match the four float4 fields of instancing.hlsl's VSInput.
+// instancing 布局：输入槽 0 = VertexP 立方体顶点（逐顶点），输入槽 1 = InstanceData
+// （逐实例，InstanceDataStepRate = 1）。D3D12 要求同一个输入槽的所有元素使用相同的分类，
+// 所以顶点和实例必须分别放在两个槽/缓冲里。
+// 语义 INSTANCE0..3 对应 instancing.hlsl 的 VSInput 里的四个 float4 字段。
 inline D3D12_INPUT_LAYOUT_DESC VertexPInstancingInputLayout() {
     static const D3D12_INPUT_ELEMENT_DESC elements[] = {
         {"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0,
@@ -162,14 +160,14 @@ inline D3D12_INPUT_LAYOUT_DESC VertexPInstancingInputLayout() {
 #endif // __d3d12_h__
 
 // ---------------------------------------------------------------------------
-// Vulkan side: include <volk.h> (or <vulkan.h>) before this header.
-// Binding 0, per-vertex input; attribute locations follow the same order as D3D12 semantics.
+// Vulkan 侧：在本头文件之前包含 <volk.h>（或 <vulkan.h>）。
+// binding 0，逐顶点输入；属性 location 的顺序和 D3D12 语义一致。
 // ---------------------------------------------------------------------------
 #if defined(VOLK_H_) || defined(VULKAN_H_)
 
 namespace common {
 
-// Binding 0 for a buffer of `stride`-byte vertices.
+// 一段 `stride` 字节顶点的缓冲的 binding 0。
 inline VkVertexInputBindingDescription VertexBindingDescription(std::uint32_t stride) {
     VkVertexInputBindingDescription binding{};
     binding.binding = 0;
@@ -200,8 +198,8 @@ inline std::array<VkVertexInputAttributeDescription, 2> VertexPTAttributes() {
     }};
 }
 
-// Blending_msaa: binding 0, VertexPCA (stride 28): location 0 POSITION float3, location 1 COLOR float4.
-// Matches dxc's declaration order in blending_msaa.hlsl.
+// blending_msaa：binding 0，VertexPCA（stride 28）：location 0 POSITION float3，location 1 COLOR float4。
+// 对应 dxc 在 blending_msaa.hlsl 里按声明顺序生成的 location。
 inline std::array<VkVertexInputAttributeDescription, 2> VertexPCAAttributes() {
     return {{
         {0, 0, VK_FORMAT_R32G32B32_SFLOAT, static_cast<std::uint32_t>(offsetof(VertexPCA, position))},
@@ -209,10 +207,10 @@ inline std::array<VkVertexInputAttributeDescription, 2> VertexPCAAttributes() {
     }};
 }
 
-// Instancing: binding 0 = VertexP cube vertices (per vertex, stride 12), binding 1 = InstanceData
-// (per instance, stride 80, VK_VERTEX_INPUT_RATE_INSTANCE). VEGA-2: bind both vertex buffers with
-// vkCmdBindVertexBuffers(0, 2, buffers, offsets). Locations match dxc's declaration order in
-// instancing.hlsl: 0 POSITION, 1..4 INSTANCE0..3, 5 COLOR.
+// instancing：binding 0 = VertexP 立方体顶点（逐顶点，stride 12），binding 1 = InstanceData
+// （逐实例，stride 80，VK_VERTEX_INPUT_RATE_INSTANCE）。VEGA-2：用
+// vkCmdBindVertexBuffers(0, 2, buffers, offsets) 一次绑定两个顶点缓冲。
+// location 对应 dxc 在 instancing.hlsl 里按声明顺序生成的：0 POSITION，1..4 INSTANCE0..3，5 COLOR。
 inline std::array<VkVertexInputBindingDescription, 2> InstancingBindingDescriptions() {
     VkVertexInputBindingDescription vertexBinding{};
     vertexBinding.binding = 0;

@@ -72,8 +72,8 @@
 //   ResolveSubresource(backBuffer, msaaColor, RGBA8_UNORM) <-> vkCmdResolveImage(msaaColor -> resolved RGBA8) + 全屏 POINT present
 //   AlphaToCoverageEnable = FALSE                          <-> alphaToCoverageEnable = VK_FALSE，alphaToOneEnable = VK_FALSE
 // ---------------------------------------------------------------------------
-//   ResolveSubresource(backBuffer, msaaColor, RGBA8_UNORM)     <-> vkCmdResolveImage(msaaColor -> resolved RGBA8) + fullscreen POINT present
-//   AlphaToCoverageEnable = FALSE                               <-> alphaToCoverageEnable = VK_FALSE, alphaToOneEnable = VK_FALSE
+//   ResolveSubresource(backBuffer, msaaColor, RGBA8_UNORM)     <-> vkCmdResolveImage(msaaColor -> resolved RGBA8) + 全屏 POINT 呈现
+//   AlphaToCoverageEnable = FALSE                               <-> alphaToCoverageEnable = VK_FALSE，alphaToOneEnable = VK_FALSE
 // ---------------------------------------------------------------------------
 #pragma once
 
@@ -124,13 +124,13 @@ class BlendingMsaaResources {
 public:
     // 4x MSAA，匹配两个 MSAA 管线的 rasterizationSamples 和 RTV/DSV 采样数。
     static constexpr uint32_t kSampleCount = 4;
-    static constexpr VkSampleCountFlagBits kSampleCountFlag = VK_SAMPLE_COUNT_4_BIT; // D3D12: SampleDesc{4,0}
+    static constexpr VkSampleCountFlagBits kSampleCountFlag = VK_SAMPLE_COUNT_4_BIT; // D3D12：SampleDesc{4,0}
     // MSAA 颜色格式 == resolved 格式 == R8G8B8A8_UNORM（同 D3D12 kMsaaColorFormat）；
     // present 管线把它作为 RGBA8 采样，写入 B8G8R8A8_UNORM swap chain。
     static constexpr VkFormat kMsaaColorFormat = VK_FORMAT_R8G8B8A8_UNORM;
     static constexpr VkFormat kDepthFormat = VK_FORMAT_D32_SFLOAT;
-    static constexpr uint32_t kCubeIndexCount = 36;  // 6 faces * 2 triangles * 3 indices
-    static constexpr uint32_t kQuadVertexCount = 30; // 5 quads * 6 vertices (no index buffer)
+    static constexpr uint32_t kCubeIndexCount = 36;  // 6 个面 * 2 个三角形 * 3 个索引
+    static constexpr uint32_t kQuadVertexCount = 30; // 5 个四边形 * 6 个顶点（无索引缓冲）
 
     void Init(vk::Context& context) {
         m_context = &context;
@@ -224,24 +224,24 @@ private:
     // 不透明立方体：与 depth_test 完全相同的立方体（相同角点、颜色和 36 个 CCW 索引），
     // 只缩放到半边长 0.9，使周围透明四边形仍在视野内。
     static constexpr common::VertexPCA kCubeVertices[8] = {
-        {{-0.9f, -0.9f, -0.9f}, {0.25f, 0.25f, 0.25f, 1.0f}}, // 0: back-bottom-left
-        {{ 0.9f, -0.9f, -0.9f}, {1.00f, 0.25f, 0.25f, 1.0f}}, // 1: back-bottom-right
-        {{ 0.9f,  0.9f, -0.9f}, {1.00f, 1.00f, 0.25f, 1.0f}}, // 2: back-top-right
-        {{-0.9f,  0.9f, -0.9f}, {0.25f, 1.00f, 0.25f, 1.0f}}, // 3: back-top-left
-        {{-0.9f, -0.9f,  0.9f}, {0.25f, 0.25f, 1.00f, 1.0f}}, // 4: front-bottom-left
-        {{ 0.9f, -0.9f,  0.9f}, {1.00f, 0.25f, 1.00f, 1.0f}}, // 5: front-bottom-right
-        {{ 0.9f,  0.9f,  0.9f}, {1.00f, 1.00f, 1.00f, 1.0f}}, // 6: front-top-right
-        {{-0.9f,  0.9f,  0.9f}, {0.25f, 1.00f, 1.00f, 1.0f}}, // 7: front-top-left
+        {{-0.9f, -0.9f, -0.9f}, {0.25f, 0.25f, 0.25f, 1.0f}}, // 0：后-左下
+        {{ 0.9f, -0.9f, -0.9f}, {1.00f, 0.25f, 0.25f, 1.0f}}, // 1：后-右下
+        {{ 0.9f,  0.9f, -0.9f}, {1.00f, 1.00f, 0.25f, 1.0f}}, // 2：后-右上
+        {{-0.9f,  0.9f, -0.9f}, {0.25f, 1.00f, 0.25f, 1.0f}}, // 3：后-左上
+        {{-0.9f, -0.9f,  0.9f}, {0.25f, 0.25f, 1.00f, 1.0f}}, // 4：前-左下
+        {{ 0.9f, -0.9f,  0.9f}, {1.00f, 0.25f, 1.00f, 1.0f}}, // 5：前-右下
+        {{ 0.9f,  0.9f,  0.9f}, {1.00f, 1.00f, 1.00f, 1.0f}}, // 6：前-右上
+        {{-0.9f,  0.9f,  0.9f}, {0.25f, 1.00f, 1.00f, 1.0f}}, // 7：前-左上
     };
 
     // 与 depth_test 相同的 36 个 uint16 索引：从外侧看 CCW；frontFace COUNTER_CLOCKWISE。
     static constexpr std::uint16_t kCubeIndices[36] = {
-        4, 5, 6, 4, 6, 7, // +Z face
-        1, 0, 3, 1, 3, 2, // -Z face
-        1, 2, 6, 1, 6, 5, // +X face
-        0, 4, 7, 0, 7, 3, // -X face
-        3, 7, 6, 3, 6, 2, // +Y face
-        0, 1, 5, 0, 5, 4, // -Y face
+        4, 5, 6, 4, 6, 7, // +Z 面
+        1, 0, 3, 1, 3, 2, // -Z 面
+        1, 2, 6, 1, 6, 5, // +X 面
+        0, 4, 7, 0, 7, 3, // -X 面
+        3, 7, 6, 3, 6, 2, // +Y 面
+        0, 1, 5, 0, 5, 4, // -Y 面
     };
 
     // 一个透明四边形，在 VIEW 空间中描述（完整说明见 D3D12 孪生实现）。
@@ -257,11 +257,11 @@ private:
 
     // 固定顺序 FAR -> NEAR；必须与 D3D12 孪生实现逐值一致。
     static constexpr QuadSpec kQuads[5] = {
-        {5.2f,  0.000f,  0.000f, 1.400f, 0.980f,  0.15f, {0.65f, 0.30f, 0.95f, 0.45f}}, // Q0 violet, behind cube
-        {3.0f,  0.564f,  0.242f, 0.423f, 0.274f,  0.25f, {1.00f, 0.28f, 0.22f, 0.45f}}, // Q1 red,    cube upper-right
-        {2.6f,  0.000f,  0.192f, 0.366f, 0.237f, -0.35f, {0.22f, 0.95f, 0.35f, 0.45f}}, // Q2 green,  cube top-center
-        {2.2f,  0.310f, -0.177f, 0.325f, 0.207f,  0.40f, {0.28f, 0.46f, 1.00f, 0.45f}}, // Q3 blue,   cube lower-right
-        {1.8f, -0.230f, -0.145f, 0.271f, 0.174f, -0.18f, {1.00f, 0.82f, 0.26f, 0.45f}}, // Q4 amber,  cube lower-left
+        {5.2f,  0.000f,  0.000f, 1.400f, 0.980f,  0.15f, {0.65f, 0.30f, 0.95f, 0.45f}}, // Q0 紫色，在立方体后面
+        {3.0f,  0.564f,  0.242f, 0.423f, 0.274f,  0.25f, {1.00f, 0.28f, 0.22f, 0.45f}}, // Q1 红色，立方体右上方
+        {2.6f,  0.000f,  0.192f, 0.366f, 0.237f, -0.35f, {0.22f, 0.95f, 0.35f, 0.45f}}, // Q2 绿色，立方体顶部中央
+        {2.2f,  0.310f, -0.177f, 0.325f, 0.207f,  0.40f, {0.28f, 0.46f, 1.00f, 0.45f}}, // Q3 蓝色，立方体右下方
+        {1.8f, -0.230f, -0.145f, 0.271f, 0.174f, -0.18f, {1.00f, 0.82f, 0.26f, 0.45f}}, // Q4 琥珀色，立方体左下方
     };
 
     // 在 WORLD 空间构建 5 个四边形（每个 2 个三角形 = 6 个顶点），垂直于相机
@@ -328,7 +328,7 @@ private:
         colorInfo.extent = {extent.width, extent.height, 1};
         colorInfo.mipLevels = 1;
         colorInfo.arrayLayers = 1;
-        colorInfo.samples = kSampleCountFlag; // D3D12: SampleDesc {4, 0}
+        colorInfo.samples = kSampleCountFlag; // D3D12：SampleDesc {4, 0}
         colorInfo.tiling = VK_IMAGE_TILING_OPTIMAL;
         colorInfo.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
         colorInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
@@ -358,7 +358,7 @@ private:
         // --- 4x MSAA 深度图像：D32_SFLOAT，samples = 4 ---
         // 深度附件的采样数必须等于颜色附件（都为 4x），且它在 render pass 外从不使用
         // -> loadOp CLEAR、storeOp DONT_CARE，无逐帧屏障（D3D12：整个生命周期 DEPTH_WRITE）。
-        // barrier (D3D12: DEPTH_WRITE for its whole life).
+        // 屏障（D3D12：整个生命周期 DEPTH_WRITE）。
         VkImageCreateInfo depthInfo{};
         depthInfo.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
         depthInfo.imageType = VK_IMAGE_TYPE_2D;
@@ -476,7 +476,7 @@ private:
         VK_CHECK(vkQueueSubmit(queue, 1, &submit, VK_NULL_HANDLE));
         VK_CHECK(vkQueueWaitIdle(queue));
 
-        vkDestroyCommandPool(device, initPool, nullptr); // also frees initCmd
+        vkDestroyCommandPool(device, initPool, nullptr); // 同时释放 initCmd
 
         LOG_INFO("[MSAA] %ux%u targets: color RGBA8_UNORM %ux (VkImage COLOR_ATTACHMENT|TRANSFER_SRC) + depth D32_FLOAT %ux (DEPTH_STENCIL_ATTACHMENT), initial -> COLOR_ATTACHMENT_OPTIMAL; single-sampled resolved RGBA8 (TRANSFER_DST|SAMPLED) initial -> TRANSFER_DST_OPTIMAL; resolve via vkCmdResolveImage + fullscreen POINT present (swap chain stays single-sampled COLOR_ATTACHMENT)",
                  extent.width, extent.height, kSampleCount, kSampleCount);
@@ -494,9 +494,9 @@ private:
 
         VkAttachmentDescription color{};
         color.format = kMsaaColorFormat;
-        color.samples = kSampleCountFlag;                 // 4x MSAA color attachment
+        color.samples = kSampleCountFlag;                 // 4x MSAA 颜色附件
         color.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;       // ClearRenderTargetView(kClearColor)
-        color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;     // keep it for vkCmdResolveImage after the pass
+        color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;     // 保留给 pass 之后的 vkCmdResolveImage
         color.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
         color.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
         color.initialLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
@@ -504,12 +504,12 @@ private:
 
         VkAttachmentDescription depth{};
         depth.format = kDepthFormat;
-        depth.samples = kSampleCountFlag;                 // must equal the color attachment's sample count
+        depth.samples = kSampleCountFlag;                 // 必须与颜色附件的采样数一致
         depth.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;       // ClearDepthStencilView(1.0f)
-        depth.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE; // depth is never read after the pass
+        depth.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE; // pass 之后深度不再被读取
         depth.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
         depth.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
-        depth.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;  // contents discarded by the clear
+        depth.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;  // 清屏会丢弃原有内容
         depth.finalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
 
         VkAttachmentReference colorRef{};
@@ -529,7 +529,7 @@ private:
         // 与 render_to_texture / depth_test vulkan 相同的双依赖对：pass 等待
         // 颜色 + 早期深度写入；pass 后所有颜色/深度写入对 resolve（TRANSFER）和下一帧的
         // COLOR_ATTACHMENT_OUTPUT 写入可见，随后 BlendingMsaaDemo.h 中的手动屏障负责转换。
-        // manual barriers in BlendingMsaaDemo.h then transition.
+        // 随后 BlendingMsaaDemo.h 中的手动屏障负责转换。
         VkSubpassDependency dependencies[2]{};
         dependencies[0].srcSubpass = VK_SUBPASS_EXTERNAL;
         dependencies[0].dstSubpass = 0;
@@ -735,7 +735,7 @@ private:
 
         // ---- MSAA 管线布局：0 个描述符集 + 1 个 push constant range（64 B，VERTEX）----
         VkPushConstantRange pushRange{};
-        pushRange.stageFlags = VK_SHADER_STAGE_VERTEX_BIT; // only the VS reads mvp, same as D3D12 visibility VERTEX
+        pushRange.stageFlags = VK_SHADER_STAGE_VERTEX_BIT; // 只有 VS 读取 mvp，与 D3D12 的 VERTEX 可见性相同
         pushRange.offset = 0;
         pushRange.size = sizeof(TransformData);
         VkPipelineLayoutCreateInfo layoutInfo{};
@@ -782,16 +782,16 @@ private:
 
         VkPipelineMultisampleStateCreateInfo multisample{};
         multisample.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
-        multisample.rasterizationSamples = kSampleCountFlag; // 4x MSAA (D3D12: SampleDesc{4,0} + MultisampleEnable)
-        multisample.sampleShadingEnable = VK_FALSE;          // PS runs once per pixel, not per sample
-        multisample.alphaToCoverageEnable = VK_FALSE;        // D3D12: BlendState.AlphaToCoverageEnable = FALSE
+        multisample.rasterizationSamples = kSampleCountFlag; // 4x MSAA（D3D12：SampleDesc{4,0} + MultisampleEnable）
+        multisample.sampleShadingEnable = VK_FALSE;          // PS 每像素运行一次，而不是每采样一次
+        multisample.alphaToCoverageEnable = VK_FALSE;        // D3D12：BlendState.AlphaToCoverageEnable = FALSE
         multisample.alphaToOneEnable = VK_FALSE;
 
         const VkColorComponentFlags kWriteRgba = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
                                                  VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
 
         VkPipelineColorBlendAttachmentState blendOpaque{};
-        blendOpaque.blendEnable = VK_FALSE; // writes the cube color unchanged
+        blendOpaque.blendEnable = VK_FALSE; // 原样写出立方体颜色
         blendOpaque.srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
         blendOpaque.dstColorBlendFactor = VK_BLEND_FACTOR_ZERO;
         blendOpaque.colorBlendOp = VK_BLEND_OP_ADD;
@@ -801,7 +801,7 @@ private:
         blendOpaque.colorWriteMask = kWriteRgba;
 
         VkPipelineColorBlendAttachmentState blendTransparent = blendOpaque;
-        blendTransparent.blendEnable = VK_TRUE; // alpha blending ON (D3D12: BlendEnable = TRUE)
+        blendTransparent.blendEnable = VK_TRUE; // 开启 alpha 混合（D3D12：BlendEnable = TRUE）
         blendTransparent.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
         blendTransparent.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
         blendTransparent.colorBlendOp = VK_BLEND_OP_ADD;
@@ -819,16 +819,16 @@ private:
             raster.depthClampEnable = VK_FALSE;
             raster.rasterizerDiscardEnable = VK_FALSE;
             raster.polygonMode = VK_POLYGON_MODE_FILL;
-            raster.cullMode = cullMode; // BACK for opaque, NONE for transparent (D3D12 CullMode BACK / NONE)
-            raster.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE; // D3D12: FrontCounterClockwise = TRUE
+            raster.cullMode = cullMode; // 不透明管线 BACK，透明管线 NONE（D3D12 CullMode BACK / NONE）
+            raster.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE; // D3D12：FrontCounterClockwise = TRUE
             raster.depthBiasEnable = VK_FALSE;
             raster.lineWidth = 1.0f;
 
             VkPipelineDepthStencilStateCreateInfo depthStencil{};
             depthStencil.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
-            depthStencil.depthTestEnable = VK_TRUE;             // both passes test depth LESS
-            depthStencil.depthWriteEnable = depthWriteEnable;   // opaque ON (ALL), transparent OFF (ZERO)
-            depthStencil.depthCompareOp = VK_COMPARE_OP_LESS;   // D3D12: D3D12_COMPARISON_FUNC_LESS
+            depthStencil.depthTestEnable = VK_TRUE;             // 两个 pass 都用 LESS 深度测试
+            depthStencil.depthWriteEnable = depthWriteEnable;   // 不透明开启（ALL），透明关闭（ZERO）
+            depthStencil.depthCompareOp = VK_COMPARE_OP_LESS;   // D3D12：D3D12_COMPARISON_FUNC_LESS
             depthStencil.depthBoundsTestEnable = VK_FALSE;
             depthStencil.stencilTestEnable = VK_FALSE;
 
@@ -860,7 +860,7 @@ private:
             info.pDepthStencilState = &depthStencil;
             info.pColorBlendState = &colorBlend;
             info.layout = m_pipelineLayout;
-            info.renderPass = m_renderPass; // the 4x MSAA offscreen render pass
+            info.renderPass = m_renderPass; // 4x MSAA 离屏 render pass
             info.subpass = 0;
             info.basePipelineHandle = VK_NULL_HANDLE;
             info.basePipelineIndex = -1;
@@ -911,7 +911,7 @@ private:
 
         VkPipelineMultisampleStateCreateInfo presentMultisample{};
         presentMultisample.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
-        presentMultisample.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT; // the swap chain is single-sampled
+        presentMultisample.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT; // swap chain 是单采样的
         presentMultisample.sampleShadingEnable = VK_FALSE;
         presentMultisample.alphaToCoverageEnable = VK_FALSE;
         presentMultisample.alphaToOneEnable = VK_FALSE;
@@ -955,13 +955,13 @@ private:
         presentInfo.pStages = presentStages;
         presentInfo.pVertexInputState = &presentVertexInput;
         presentInfo.pInputAssemblyState = &presentInputAssembly;
-        presentInfo.pViewportState = &viewportState; // same negative-height full-window viewport
+        presentInfo.pViewportState = &viewportState; // 同样的负高度全窗口视口
         presentInfo.pRasterizationState = &presentRaster;
         presentInfo.pMultisampleState = &presentMultisample;
         presentInfo.pDepthStencilState = &presentDepthStencil;
         presentInfo.pColorBlendState = &presentColorBlend;
         presentInfo.layout = m_presentPipelineLayout;
-        presentInfo.renderPass = m_context->RenderPass(); // vk::Context's swap-chain render pass
+        presentInfo.renderPass = m_context->RenderPass(); // vk::Context 的 swap-chain render pass
         presentInfo.subpass = 0;
         presentInfo.basePipelineHandle = VK_NULL_HANDLE;
         presentInfo.basePipelineIndex = -1;
@@ -1046,7 +1046,7 @@ private:
         vkCmdPipelineBarrier(cmd, srcStage, dstStage, 0, 0, nullptr, 0, nullptr, 1, &barrier);
     }
 
-    vk::Context* m_context = nullptr; // owned by DemoRunner (lives longer than the demo)
+    vk::Context* m_context = nullptr; // 由 DemoRunner 持有（生命周期比 demo 长）
 
     // 4x MSAA 离屏目标 + render pass/framebuffer + 单采样 resolved 图像。
     VkRenderPass m_renderPass = VK_NULL_HANDLE;

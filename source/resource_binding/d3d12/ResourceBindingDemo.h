@@ -1,11 +1,11 @@
 // ---------------------------------------------------------------------------
-// [Resource Binding Test] D3D12 example
+// [资源绑定测试] D3D12 示例
 //
-// This file handles only the "pipeline" half: PSO + per-frame recording.
-// How resources are created and bound lives in ShaderBinding.h/.cpp; reading the two halves separately is clearer.
-// Shared boilerplate (window, device/swap chain, main loop, timing, command line) lives in common/.
+// 这个文件只负责「管线」那一半：PSO + 逐帧录制。
+// 资源如何创建、如何绑定在 ShaderBinding.h/.cpp 里；两半分开读更清楚。
+// 共用的样板（窗口、设备/交换链、主循环、计时、命令行）在 common/ 里。
 //
-// Vulkan counterpart: source/resource_binding/vulkan/ResourceBindingDemo.h
+// Vulkan 对应版本：source/resource_binding/vulkan/ResourceBindingDemo.h
 // ---------------------------------------------------------------------------
 #pragma once
 
@@ -41,22 +41,22 @@ inline void Transition(ID3D12GraphicsCommandList* list, ID3D12Resource* resource
     list->ResourceBarrier(1, &barrier);
 }
 
-// Demo contract expected by common::RunDemo: Init(context) / DrawFrame(context, info) / Shutdown(context).
+// common::RunDemo 期望的 demo 契约：Init(context) / DrawFrame(context, info) / Shutdown(context)。
 class ResourceBindingDemo {
 public:
     void Init(d3d12::Context& context) {
         m_context = &context;
-        m_binding.Create(context); // Root signature + vertex buffer + constant buffer + CBV
+        m_binding.Create(context); // 根签名 + 顶点缓冲 + 常量缓冲 + CBV
         CreatePipelineState();
         CreateCommandList();
     }
 
-    // info.time is the same glfwGetTime() value the pre-refactor main passed, so the animation is unchanged.
+    // info.time 就是重构前 main 传入的同一个 glfwGetTime() 值，所以动画保持不变。
     void DrawFrame(d3d12::Context&, const common::FrameInfo& info) {
         RenderFrame(info.time);
     }
 
-    // Called by DemoRunner after WaitForGpu(); the context itself is shut down afterwards by the runner.
+    // 由 DemoRunner 在 WaitForGpu() 之后调用；随后 context 由 runner 自己关闭。
     void Shutdown(d3d12::Context&) {
         m_binding.Shutdown();
         m_cmdList.Reset();
@@ -66,7 +66,7 @@ public:
     }
 
 private:
-    // PSO: fixed-function state + vertex input layout; the root signature comes from ShaderBinding
+    // PSO：固定功能状态 + 顶点输入布局；根签名来自 ShaderBinding
     void CreatePipelineState() {
         m_vsBytecode = common::LoadBinaryFile(SHADER_DIR "/resource_binding.vs.cso");
         m_psBytecode = common::LoadBinaryFile(SHADER_DIR "/resource_binding.ps.cso");
@@ -76,7 +76,7 @@ private:
         desc.VS = {m_vsBytecode.data(), m_vsBytecode.size()};
         desc.PS = {m_psBytecode.data(), m_psBytecode.size()};
 
-        // Input layout: semantic names match VSInput in HLSL; format/offset match the Vertex struct
+        // 输入布局：语义名对应 HLSL 的 VSInput；格式/偏移对应 Vertex 结构体
         const D3D12_INPUT_ELEMENT_DESC inputElements[] = {
             {"POSITION", 0, DXGI_FORMAT_R32G32_FLOAT, 0, 0,
              D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0},
@@ -87,7 +87,7 @@ private:
         desc.IBStripCutValue = D3D12_INDEX_BUFFER_STRIP_CUT_VALUE_DISABLED;
 
         desc.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
-        desc.RasterizerState.CullMode = D3D12_CULL_MODE_NONE; // Draw both sides
+        desc.RasterizerState.CullMode = D3D12_CULL_MODE_NONE; // 两面都绘制
         desc.RasterizerState.FrontCounterClockwise = FALSE;
         desc.RasterizerState.DepthBias = D3D12_DEFAULT_DEPTH_BIAS;
         desc.RasterizerState.DepthBiasClamp = D3D12_DEFAULT_DEPTH_BIAS_CLAMP;
@@ -167,7 +167,7 @@ private:
         m_cmdList->SetGraphicsRootSignature(m_binding.RootSignature());
         m_cmdList->SetPipelineState(m_pipelineState.Get());
 
-        // All resource binding lives in ShaderBinding::Bind
+        // 所有资源绑定都在 ShaderBinding::Bind 里
         m_binding.Bind(m_cmdList.Get(), time);
 
         m_cmdList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
@@ -180,7 +180,7 @@ private:
         m_context->EndFrame(slot, m_cmdList.Get());
     }
 
-    d3d12::Context* m_context = nullptr; // owned by DemoRunner (lives longer than the demo)
+    d3d12::Context* m_context = nullptr; // 由 DemoRunner 持有（比 demo 活得更久）
     ShaderBinding m_binding;
 
     ComPtr<ID3D12GraphicsCommandList> m_cmdList;

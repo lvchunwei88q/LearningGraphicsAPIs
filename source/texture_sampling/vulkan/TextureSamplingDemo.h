@@ -46,7 +46,7 @@
 // 而 render pass 是逐 pass 状态，因此每个带纹理 + 深度的示例都基于同一批 swap chain 图像
 // 携带自己的双附件 pass（颜色 + 深度）。
 // ---------------------------------------------------------------------------
-// carries its own two-attachment pass (color + depth) built from the same swap chain images.
+// 基于同一批 swap chain 图像携带自己的双附件 pass（颜色 + 深度）。
 // ---------------------------------------------------------------------------
 #pragma once
 
@@ -115,10 +115,10 @@ public:
         // 销毁顺序与创建顺序严格相反：管线引用管线布局和
         // render pass；管线布局引用描述符集布局；描述符池
         // 拥有描述符集；framebuffer 引用图像视图；缓冲/图像释放各自内存。
-        // their memory.
+        // 各自释放内存。
         if (m_pipeline) vkDestroyPipeline(device, m_pipeline, nullptr);
         if (m_pipelineLayout) vkDestroyPipelineLayout(device, m_pipelineLayout, nullptr);
-        if (m_descriptorPool) vkDestroyDescriptorPool(device, m_descriptorPool, nullptr); // also frees the set
+        if (m_descriptorPool) vkDestroyDescriptorPool(device, m_descriptorPool, nullptr); // 同时释放描述符集
         if (m_descriptorSetLayout) vkDestroyDescriptorSetLayout(device, m_descriptorSetLayout, nullptr);
         if (m_sampler) vkDestroySampler(device, m_sampler, nullptr);
         if (m_textureView) vkDestroyImageView(device, m_textureView, nullptr);
@@ -177,7 +177,7 @@ private:
         color.format = m_context->SwapChainFormat();
         color.samples = VK_SAMPLE_COUNT_1_BIT;
         color.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;   // ClearRenderTargetView
-        color.storeOp = VK_ATTACHMENT_STORE_OP_STORE; // must keep the color for presentation
+        color.storeOp = VK_ATTACHMENT_STORE_OP_STORE; // 必须保留颜色供呈现
         color.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
         color.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
         color.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
@@ -374,7 +374,7 @@ private:
         VkPhysicalDevice physical = m_context->PhysicalDevice();
 
         // 像素来自 common/DemoAssets.h 中的唯一共享生成器，因此两个后端上传逐位相同的纹素。
-        // upload bit-identical texels.
+        // 两个后端上传逐位相同的纹素。
         std::vector<std::uint8_t> pixels = common::GenerateCheckerTexture(kTextureWidth, kTextureHeight);
 
         // (a) GPU 本地纹理图像。上传需要 TRANSFER_DST_BIT，pixel shader 通过 sampled-image
@@ -387,7 +387,7 @@ private:
         imageInfo.mipLevels = 1;
         imageInfo.arrayLayers = 1;
         imageInfo.samples = VK_SAMPLE_COUNT_1_BIT;
-        imageInfo.tiling = VK_IMAGE_TILING_OPTIMAL; // sampled images must use optimal tiling
+        imageInfo.tiling = VK_IMAGE_TILING_OPTIMAL; // 被采样图像必须使用 optimal tiling
         imageInfo.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
         imageInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
         imageInfo.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
@@ -445,7 +445,7 @@ private:
         //     dstStage = TRANSFER 且 TRANSFER_WRITE 访问：拷贝中的任何操作都不能在此 barrier
         //     之前运行，且拷贝写入排在其后。缺少 dstAccess 标志的话，写入不保证对
         //     vkCmdCopyBufferToImage 可见。
-        //     is not guaranteed to be visible to vkCmdCopyBufferToImage.
+        //     vkCmdCopyBufferToImage 的写入不保证可见。
         RecordImageBarrier(uploadCmd, m_textureImage,
                            VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                            VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, 0,
@@ -488,9 +488,9 @@ private:
         submit.commandBufferCount = 1;
         submit.pCommandBuffers = &uploadCmd;
         VK_CHECK(vkQueueSubmit(queue, 1, &submit, VK_NULL_HANDLE));
-        VK_CHECK(vkQueueWaitIdle(queue)); // upload finished -> staging buffer and pool are safe to release
+        VK_CHECK(vkQueueWaitIdle(queue)); // 上传完成 -> staging 缓冲和命令池可以安全释放
 
-        vkDestroyCommandPool(device, uploadPool, nullptr); // also frees uploadCmd
+        vkDestroyCommandPool(device, uploadPool, nullptr); // 同时释放 uploadCmd
         vkDestroyBuffer(device, stagingBuffer, nullptr);
         vkFreeMemory(device, stagingMemory, nullptr);
 
@@ -522,22 +522,22 @@ private:
         VkDevice device = m_context->Device();
         VkSamplerCreateInfo info{};
         info.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
-        info.magFilter = VK_FILTER_LINEAR;               // D3D12: D3D12_FILTER_MIN_MAG_MIP_LINEAR
-        info.minFilter = VK_FILTER_LINEAR;               //   blends the four nearest texels (smooth cell borders)
-        info.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR; // matches the mip part of MIN_MAG_MIP_LINEAR;
+        info.magFilter = VK_FILTER_LINEAR;               // D3D12：D3D12_FILTER_MIN_MAG_MIP_LINEAR
+        info.minFilter = VK_FILTER_LINEAR;               //   混合最近的四个纹素（单元格边界平滑）
+        info.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR; // 对应 MIN_MAG_MIP_LINEAR 的 mip 部分；
                                                          //   纹理只有 1 个 mip 层级，因此 LOD 始终为 0
-        info.addressModeU = VK_SAMPLER_ADDRESS_MODE_REPEAT; // D3D12: D3D12_TEXTURE_ADDRESS_MODE_WRAP
+        info.addressModeU = VK_SAMPLER_ADDRESS_MODE_REPEAT; // D3D12：D3D12_TEXTURE_ADDRESS_MODE_WRAP
         info.addressModeV = VK_SAMPLER_ADDRESS_MODE_REPEAT;
         info.addressModeW = VK_SAMPLER_ADDRESS_MODE_REPEAT;
         info.mipLodBias = 0.0f;
-        info.anisotropyEnable = VK_FALSE;                // D3D12 MaxAnisotropy = 1 -> no anisotropy
-        info.maxAnisotropy = 1.0f;                       // must still be a valid value (1.0..16.0)
-        info.compareEnable = VK_FALSE;                   // D3D12: D3D12_COMPARISON_FUNC_NEVER
-        info.compareOp = VK_COMPARE_OP_NEVER;            //   (a plain filter, not a comparison sampler)
+        info.anisotropyEnable = VK_FALSE;                // D3D12 MaxAnisotropy = 1 -> 不使用各向异性
+        info.maxAnisotropy = 1.0f;                       // 仍必须是合法值（1.0..16.0）
+        info.compareEnable = VK_FALSE;                   // D3D12：D3D12_COMPARISON_FUNC_NEVER
+        info.compareOp = VK_COMPARE_OP_NEVER;            //   （普通过滤，不是比较采样器）
         info.minLod = 0.0f;
-        info.maxLod = VK_LOD_CLAMP_NONE;                 // D3D12: MaxLOD = D3D12_FLOAT32_MAX (unlimited)
-        info.borderColor = VK_BORDER_COLOR_FLOAT_OPAQUE_BLACK; // unused with REPEAT; D3D12 used OPAQUE_BLACK too
-        info.unnormalizedCoordinates = VK_FALSE;         // UVs are in [0, 1]
+        info.maxLod = VK_LOD_CLAMP_NONE;                 // D3D12：MaxLOD = D3D12_FLOAT32_MAX（不限制）
+        info.borderColor = VK_BORDER_COLOR_FLOAT_OPAQUE_BLACK; // REPEAT 下未使用；D3D12 侧同样用 OPAQUE_BLACK
+        info.unnormalizedCoordinates = VK_FALSE;         // UV 位于 [0, 1]
         VK_CHECK(vkCreateSampler(device, &info, nullptr, &m_sampler));
     }
 
@@ -560,7 +560,7 @@ private:
         bindings[0].binding = 0;
         bindings[0].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
         bindings[0].descriptorCount = 1;
-        bindings[0].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT; // only the pixel shader calls gTexture.Sample
+        bindings[0].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT; // 只有像素着色器调用 gTexture.Sample
         bindings[1].binding = 1;
         bindings[1].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLER;
         bindings[1].descriptorCount = 1;
@@ -596,12 +596,12 @@ private:
         // 写入，每帧只需绑定（vkCmdBindDescriptorSets）—— 类似 D3D12 只创建一次 SRV，
         // 每帧绑定描述符表。
         VkDescriptorImageInfo imageInfo{};
-        imageInfo.sampler = VK_NULL_HANDLE; // ignored for SAMPLED_IMAGE
+        imageInfo.sampler = VK_NULL_HANDLE; // 对 SAMPLED_IMAGE 忽略
         imageInfo.imageView = m_textureView;
-        imageInfo.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL; // must match the barrier above
+        imageInfo.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL; // 必须与上面的屏障一致
 
         VkDescriptorImageInfo samplerInfo{};
-        samplerInfo.sampler = m_sampler; // imageView / imageLayout ignored for SAMPLER
+        samplerInfo.sampler = m_sampler; // 对 SAMPLER 忽略 imageView / imageLayout
 
         VkWriteDescriptorSet writes[2]{};
         writes[0].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
@@ -791,7 +791,7 @@ private:
     void RenderFrame(float time) {
         const vk::Frame frame = m_context->BeginFrame();
         if (frame.cmd == VK_NULL_HANDLE) {
-            return; // swap chain invalid, skip this frame (does not happen with a fixed-size window)
+            return; // 交换链无效，跳过这一帧（固定尺寸窗口下不会发生）
         }
 
         // 变换：与 D3D12 侧使用相同的公式和相同的结合顺序，使两个窗口的画面姿态
@@ -820,7 +820,7 @@ private:
         VkRenderPassBeginInfo pass{};
         pass.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
         pass.renderPass = m_renderPass;
-        pass.framebuffer = m_framebuffers[frame.imageIndex]; // {color view, depth view}
+        pass.framebuffer = m_framebuffers[frame.imageIndex]; // {颜色视图, 深度视图}
         pass.renderArea.offset = {0, 0};
         pass.renderArea.extent = m_context->Extent();
         pass.clearValueCount = 2;
@@ -914,7 +914,7 @@ private:
     }
 
     // 单图像转换：记录覆盖完整颜色子资源的 VkImageMemoryBarrier（布局 + 阶段/访问掩码）。
-    // the full color subresource.
+    // 覆盖完整颜色子资源。
     static void RecordImageBarrier(VkCommandBuffer cmd, VkImage image, VkImageLayout oldLayout,
                                    VkImageLayout newLayout, VkPipelineStageFlags srcStage,
                                    VkAccessFlags srcAccess, VkPipelineStageFlags dstStage,
@@ -946,7 +946,7 @@ private:
     static constexpr VkFormat kTextureFormat = VK_FORMAT_R8G8B8A8_UNORM;
     // Vulkan 中 32 位浮点深度格式为 VK_FORMAT_D32_SFLOAT（D3D12：DXGI_FORMAT_D32_FLOAT）。
     static constexpr VkFormat kDepthFormat = VK_FORMAT_D32_SFLOAT;
-    static constexpr uint32_t kIndexCount = 36; // 6 faces * 2 triangles * 3 indices
+    static constexpr uint32_t kIndexCount = 36; // 6 个面 * 2 个三角形 * 3 个索引
 
     // 24 个顶点：每个面 4 个独立顶点，使每个面完整映射 0..1 UV 方块。
     // （depth_test 共享 8 个角点，因为它只需要依赖位置的颜色；纹理
@@ -999,10 +999,10 @@ private:
         20, 21, 22, 20, 22, 23, // -Y
     };
 
-    vk::Context* m_context = nullptr; // owned by DemoRunner (lives longer than the demo)
+    vk::Context* m_context = nullptr; // 由 DemoRunner 持有（生命周期比 demo 长）
 
     VkRenderPass m_renderPass = VK_NULL_HANDLE;
-    std::vector<VkImageView> m_colorViews; // one view per swap chain image, for our render pass
+    std::vector<VkImageView> m_colorViews; // 每张交换链图像一个视图，供本示例的 render pass 使用
     VkImage m_depthImage = VK_NULL_HANDLE;
     VkDeviceMemory m_depthMemory = VK_NULL_HANDLE;
     VkImageView m_depthView = VK_NULL_HANDLE;

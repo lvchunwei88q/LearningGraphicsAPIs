@@ -13,10 +13,10 @@
 //                Vulkan: push constants（vkCmdPushConstants，64 字节，偏移 0）
 //   纹理     : t0 gTexture —— RGBA8_UNORM 64x64，UV 原点在左上，v 向下
 //                D3D12 : shader-visible 描述符表中的 SRV（根参数 1）
-//                Vulkan: descriptor set 0，binding 0（SAMPLED_IMAGE）
+//                Vulkan：描述符集 0、binding 0（SAMPLED_IMAGE）
 //   采样器   : s0 gSampler —— LINEAR 过滤，U/V 上为 WRAP 寻址
 //                D3D12 : 烘焙进根签名的静态采样器（无堆、无绑定调用）
-//                Vulkan: descriptor set 0，binding 1（SAMPLER）
+//                Vulkan：描述符集 0、binding 1（SAMPLER）
 //
 // SPIRV_PUSH_CONSTANTS 只为 SPIR-V 编译定义（见 CMakeLists.txt）：push constants
 // 和显式 [[vk::binding]] 修饰是 Vulkan 专用概念，dxc 的 DXIL 编译会拒绝。
@@ -30,8 +30,8 @@
 // ---------------------------------------------------------------------------
 
 struct VSInput {
-    float3 position : POSITION; // float3, offset 0  (common::VertexPT)
-    float2 uv       : TEXCOORD; // float2, offset 12 (common::VertexPT)
+    float3 position : POSITION; // float3，偏移 0（common::VertexPT）
+    float2 uv       : TEXCOORD; // float2，偏移 12（common::VertexPT）
 };
 
 struct VSOutput {
@@ -63,7 +63,7 @@ VSOutput VSMain(VSInput input) {
     VSOutput output;
     // 行向量相乘：见文件顶部的矩阵约定说明。
     output.position = mul(float4(input.position, 1.0f), Transform.mvp);
-    output.uv = input.uv; // passed straight through to the pixel shader
+    output.uv = input.uv; // 原样传给像素着色器
     return output;
 }
 

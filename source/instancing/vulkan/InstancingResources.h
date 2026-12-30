@@ -50,8 +50,8 @@
 //       viewProj   = projection * view，只计算一次
 //       fieldRotation = RotateY(time * kFieldSpinSpeed)，每帧更新一次
 // ---------------------------------------------------------------------------
-//       viewProj   = projection * view, computed once
-//       fieldRotation = RotateY(time * kFieldSpinSpeed), updated once per frame
+//       viewProj   = projection * view，只计算一次
+//       fieldRotation = RotateY(time * kFieldSpinSpeed)，每帧更新一次
 // ---------------------------------------------------------------------------
 #pragma once
 
@@ -83,13 +83,13 @@ namespace demo {
 class InstancingResources {
 public:
     static constexpr uint32_t kGridDim = 5;
-    static constexpr uint32_t kInstanceCount = kGridDim * kGridDim * kGridDim; // 125 cubes
-    static constexpr float kGridSpacing = 2.0f; // world units between neighboring grid cells
-    static constexpr float kFieldSpinSpeed = 0.25f; // rad/s, whole-field rotation around world Y
+    static constexpr uint32_t kInstanceCount = kGridDim * kGridDim * kGridDim; // 125 个立方体
+    static constexpr float kGridSpacing = 2.0f; // 相邻网格单元之间的世界单位距离
+    static constexpr float kFieldSpinSpeed = 0.25f; // 弧度/秒，整个阵列绕世界 Y 轴旋转
 
     // Vulkan 中 32 位浮点深度格式写作 VK_FORMAT_D32_SFLOAT（D3D12：DXGI_FORMAT_D32_FLOAT）。
     static constexpr VkFormat kDepthFormat = VK_FORMAT_D32_SFLOAT;
-    static constexpr uint32_t kCubeIndexCount = 36; // 6 faces * 2 triangles * 3 indices
+    static constexpr uint32_t kCubeIndexCount = 36; // 6 个面 * 2 个三角形 * 3 个索引
 
     // [-1, 1]^3 中的 8 个立方体角点（角点顺序/绕序与 depth_test 相同）。VertexP 只含
     // 位置：逐实例颜色 + VS 中廉价的位置明暗取代了法线。
@@ -109,12 +109,12 @@ public:
     // 管线保持 frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE + cullMode = VK_CULL_MODE_BACK_BIT，
     // 因此这些是正面。从 D3D12 侧逐字复制（冻结契约）。
     static inline const uint16_t kCubeIndices[36] = {
-        4, 5, 6, 4, 6, 7, // +Z face
-        1, 0, 3, 1, 3, 2, // -Z face
-        1, 2, 6, 1, 6, 5, // +X face
-        0, 4, 7, 0, 7, 3, // -X face
-        3, 7, 6, 3, 6, 2, // +Y face
-        0, 1, 5, 0, 5, 4, // -Y face
+        4, 5, 6, 4, 6, 7, // +Z 面
+        1, 0, 3, 1, 3, 2, // -Z 面
+        1, 2, 6, 1, 6, 5, // +X 面
+        0, 4, 7, 0, 7, 3, // -X 面
+        3, 7, 6, 3, 6, 2, // +Y 面
+        0, 1, 5, 0, 5, 4, // -Y 面
     };
 
     // b0 常量，128 字节（D3D12 根常量 <-> Vulkan push constants）。两个矩阵都是
@@ -122,8 +122,8 @@ public:
     // 因此 VS 左乘行向量：
     //   world = mul(mul(localPos, model), fieldRotation)；clip = mul(world, viewProj)。
     struct SceneConstants {
-        common::float4x4 viewProj;      // P * V, fixed (computed once in Init)
-        common::float4x4 fieldRotation; // RotateY(time * kFieldSpinSpeed), one matrix per frame
+        common::float4x4 viewProj;      // P * V，固定（在 Init 中计算一次）
+        common::float4x4 fieldRotation; // RotateY(time * kFieldSpinSpeed)，每帧一个矩阵
     };
     static_assert(sizeof(SceneConstants) == 128, "SceneConstants must be 128 bytes (32 push constant words)");
 
@@ -227,7 +227,7 @@ private:
         color.format = m_context->SwapChainFormat();
         color.samples = VK_SAMPLE_COUNT_1_BIT;
         color.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;   // ClearRenderTargetView
-        color.storeOp = VK_ATTACHMENT_STORE_OP_STORE; // must keep the color for presentation
+        color.storeOp = VK_ATTACHMENT_STORE_OP_STORE; // 必须保留颜色供呈现
         color.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
         color.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
         color.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
@@ -636,10 +636,10 @@ private:
         }
     }
 
-    vk::Context* m_context = nullptr; // owned by DemoRunner (lives longer than the demo)
+    vk::Context* m_context = nullptr; // 由 DemoRunner 持有（生命周期比 demo 长）
 
     VkRenderPass m_renderPass = VK_NULL_HANDLE;
-    std::vector<VkImageView> m_colorViews; // one view per swap chain image, for our render pass
+    std::vector<VkImageView> m_colorViews; // 每张交换链图像一个视图，供本示例的 render pass 使用
     VkImage m_depthImage = VK_NULL_HANDLE;
     VkDeviceMemory m_depthMemory = VK_NULL_HANDLE;
     VkImageView m_depthView = VK_NULL_HANDLE;

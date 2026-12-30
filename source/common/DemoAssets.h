@@ -1,21 +1,18 @@
 // ---------------------------------------------------------------------------
-// DemoAssets.h: deterministic, CPU-only procedural data shared by every D3D12 and
-// Vulkan demo.
+// DemoAssets.h：每个 D3D12 和 Vulkan demo 共用的、确定性的纯 CPU 程序化数据。
 //
-// Before this header, each backend had its own verbatim copy of these generators
-// ("keep in sync" comments in both files). The cross-backend pixel gate compares
-// screenshots pixel by pixel, so a one-sided edit would silently turn into a
-// hard-to-find 1~2 pixel difference. One header compiled by both backends makes
-// the two copies impossible to drift apart.
+// 在这个头文件之前，各后端都有一份逐字相同的生成器副本（两份文件里都写着「保持同步」的注释）。
+// 跨后端像素门禁是逐像素比较截图的，只改一边就会悄悄变成很难查的 1~2 个像素差异。
+// 让两个后端编译同一个头文件，两份副本就不可能再各走各的。
 //
-// Backend-neutral on purpose: pure C++ (no <windows.h>, no d3d12.h, no volk.h /
-// vulkan.h), so the same code is compiled into d3d12_* and vulkan_* targets.
+// 故意做成后端中立：纯 C++（不包含 <windows.h>、d3d12.h、volk.h / vulkan.h），
+// 这样同一份代码会被编进 d3d12_* 和 vulkan_* 目标。
 //
-// Contents:
-//   * GenerateCheckerTexture() — the 64x64 RGBA8 checker used by texture_sampling.
-//   * GenerateInstancingData() — the 125 instance matrices + colors used by instancing.
-//   * GenerateComputeReadbackInput() / ComputeReadbackExpected() — the 1024 x float4 input lattice
-//     and the exact CPU reference result used by compute_buffer_readback.
+// 内容：
+//   * GenerateCheckerTexture() —— texture_sampling 用的 64x64 RGBA8 棋盘格。
+//   * GenerateInstancingData() —— instancing 用的 125 个实例矩阵 + 颜色。
+//   * GenerateComputeReadbackInput() / ComputeReadbackExpected() —— compute_buffer_readback 用的
+//     1024 个 float4 输入点阵，以及精确的 CPU 参考结果。
 // ---------------------------------------------------------------------------
 #pragma once
 
@@ -30,49 +27,47 @@
 namespace common {
 
 // ===========================================================================
-// 1. texture_sampling: procedural 64x64 RGBA8 checker texture
+// 1. texture_sampling：程序化的 64x64 RGBA8 棋盘格纹理
 // ===========================================================================
 inline constexpr std::uint32_t kCheckerTextureWidth = 64;
 inline constexpr std::uint32_t kCheckerTextureHeight = 64;
-inline constexpr std::uint32_t kCheckerCellSize = 8; // 8 texels per cell -> 8x8 cells (64x64)
+inline constexpr std::uint32_t kCheckerCellSize = 8; // 每格 8 个纹素 -> 8x8 格（64x64）
 
-// Builds width x height RGBA8 texels (row y = 0 first = top row, rows tightly packed; default
-// 64x64 = the texture_sampling texture) as 8x8-texel cells.
-// Why procedural: the repository keeps no binary image assets, both backends can generate
-// bit-identical texels from the same ~10 lines of code, and the pattern is chosen so a
-// screenshot exposes common bugs immediately:
-//   * checker alternation (bright blue vs dim blue) exposes blurry / wrong filtering;
-//   * red increases with u (left -> right), green increases with v (top -> bottom), so a
-//     flipped V or mirrored U is obvious from the corner colors;
-//   * four distinct corner cells act as orientation markers:
-//       (0,0)=white (top-left), (7,0)=red (top-right), (0,7)=green (bottom-left), (7,7)=black.
-// Requirement: width and height are multiples of kCheckerCellSize and at least 2 cells each
-// (the default 64x64 is exactly 8x8 cells). The pixel math is the frozen contract of both
-// texture_sampling demos — do not change it.
+// 以 8x8 纹素为一格，生成 width x height 的 RGBA8 纹素（第 y = 0 行在最前 = 最上面一行，
+// 各行紧密排布；默认 64x64 就是 texture_sampling 的纹理）。
+// 为什么用程序生成：仓库不保存二进制图片资源，两个后端用同样的十来行代码就能生成逐位相同的
+// 纹素，而且这个图案专门选成让截图能立刻暴露常见 bug：
+//   * 棋盘格交替（亮蓝 vs 暗蓝）能暴露模糊 / 过滤错误；
+//   * 红色随 u 增大（左 -> 右），绿色随 v 增大（上 -> 下），
+//     所以从角上的颜色就能看出 V 翻转或 U 镜像；
+//   * 四个不同的角格当作方向标记：
+//       (0,0)=白（左上），(7,0)=红（右上），(0,7)=绿（左下），(7,7)=黑。
+// 要求：width 和 height 是 kCheckerCellSize 的整数倍，且各至少 2 格
+// （默认的 64x64 正好是 8x8 格）。像素算法是两个 texture_sampling demo 冻结的契约——不要改它。
 inline std::vector<std::uint8_t> GenerateCheckerTexture(std::uint32_t width = kCheckerTextureWidth,
                                                         std::uint32_t height = kCheckerTextureHeight) {
     assert(width % kCheckerCellSize == 0 && height % kCheckerCellSize == 0);
     assert(width >= 2 * kCheckerCellSize && height >= 2 * kCheckerCellSize);
 
-    const std::uint32_t cellsX = width / kCheckerCellSize;  // 8 for the default 64-wide texture
-    const std::uint32_t cellsY = height / kCheckerCellSize; // 8 for the default 64-high texture
+    const std::uint32_t cellsX = width / kCheckerCellSize;  // 默认 64 宽纹理时为 8
+    const std::uint32_t cellsY = height / kCheckerCellSize; // 默认 64 高纹理时为 8
 
     std::vector<std::uint8_t> pixels(static_cast<std::size_t>(width) * height * 4);
     for (std::uint32_t y = 0; y < height; ++y) {
         for (std::uint32_t x = 0; x < width; ++x) {
-            const std::uint32_t cx = x / kCheckerCellSize; // column, left -> right (u)
-            const std::uint32_t cy = y / kCheckerCellSize; // row, top -> bottom (v)
+            const std::uint32_t cx = x / kCheckerCellSize; // 列，左 -> 右（u）
+            const std::uint32_t cy = y / kCheckerCellSize; // 行，上 -> 下（v）
             std::uint8_t r = 0, g = 0, b = 0;
             if (cx == 0 && cy == 0) {
-                r = 255; g = 255; b = 255; // top-left marker: white
+                r = 255; g = 255; b = 255; // 左上角标记：白色
             } else if (cx == cellsX - 1 && cy == 0) {
-                r = 255; g = 32; b = 32; // top-right marker: red
+                r = 255; g = 32; b = 32; // 右上角标记：红色
             } else if (cx == 0 && cy == cellsY - 1) {
-                r = 32; g = 255; b = 32; // bottom-left marker: green
+                r = 32; g = 255; b = 32; // 左下角标记：绿色
             } else if (cx == cellsX - 1 && cy == cellsY - 1) {
-                r = 0; g = 0; b = 0; // bottom-right marker: black
+                r = 0; g = 0; b = 0; // 右下角标记：黑色
             } else {
-                // R rises along u, G rises along v; B alternates like a checkerboard.
+                // R 沿 u 递增，G 沿 v 递增；B 像棋盘格一样交替。
                 const bool bright = ((cx + cy) & 1u) == 0;
                 r = static_cast<std::uint8_t>(40 + (180 * cx) / (cellsX - 1));
                 g = static_cast<std::uint8_t>(40 + (180 * cy) / (cellsY - 1));
@@ -82,27 +77,27 @@ inline std::vector<std::uint8_t> GenerateCheckerTexture(std::uint32_t width = kC
             pixels[offset + 0] = r;
             pixels[offset + 1] = g;
             pixels[offset + 2] = b;
-            pixels[offset + 3] = 255; // opaque alpha (the PS also forces alpha to 1)
+            pixels[offset + 3] = 255; // 不透明 alpha（像素着色器也会把 alpha 强制成 1）
         }
     }
     return pixels;
 }
 
 // ===========================================================================
-// 2. instancing: deterministic per-instance matrices + colors (125 cubes)
+// 2. instancing：确定性的逐实例矩阵 + 颜色（125 个立方体）
 // ===========================================================================
 inline constexpr std::uint32_t kInstancingGridDim = 5;
-inline constexpr float kInstancingGridSpacing = 2.0f; // world units between neighboring grid cells
+inline constexpr float kInstancingGridSpacing = 2.0f; // 相邻网格单元之间的世界单位距离
 
-// Builds ONE instance record:
-//   CPU model matrix M = T(tx, ty, tz) * RotateY(angleY) * Scale(sx, sy, sz) (column-vector
-//   convention, same as CommonMath). InstanceData.transform stores the four COLUMNS of M as its
-//   four float4 rows (the transposed matrix), so instancing.hlsl can multiply row vectors directly:
+// 构造一条实例记录：
+//   CPU 模型矩阵 M = T(tx, ty, tz) * RotateY(angleY) * Scale(sx, sy, sz)（列向量约定，
+//   和 CommonMath 一致）。InstanceData.transform 把 M 的四「列」存成它的四个 float4 行
+//   （也就是转置后的矩阵），这样 instancing.hlsl 就能直接按行向量相乘：
 //     col0 = ( c*sx, 0,  -s*sx, 0 )
 //     col1 = ( 0,    sy, 0,      0 )
 //     col2 = ( s*sz, 0,  c*sz,  0 )
 //     col3 = ( tx,   ty, tz,     1 )
-//   color = (r, g, b, 1).
+//   color = (r, g, b, 1)。
 inline InstanceData MakeInstanceData(float tx, float ty, float tz,
                                      float sx, float sy, float sz, float angleY,
                                      float r, float g, float b) {
@@ -122,25 +117,25 @@ inline InstanceData MakeInstanceData(float tx, float ty, float tz,
     return data;
 }
 
-// Generates the grid of instances for instancing (default 5x5x5 = 125 cubes, spacing 2.0,
-// centered on the origin: (ix-2)*2, (iy-2)*2, (iz-2)*2 for ix, iy, iz in 0..4; x fastest:
-// index = (iz * 5 + iy) * 5 + ix).
+// 为 instancing 生成实例网格（默认 5x5x5 = 125 个立方体，间距 2.0，
+// 以原点为中心：(ix-2)*2, (iy-2)*2, (iz-2)*2，其中 ix, iy, iz 取 0..4；x 变化最快：
+// index = (iz * 5 + iy) * 5 + ix）。
 //
-// Deterministic xorshift32 PRNG seeded with 0x12345678u:
+// 确定性的 xorshift32 伪随机数生成器，种子为 0x12345678u：
 //     state ^= state << 13; state ^= state >> 17; state ^= state << 5;
-//     nextFloat() = (state & 0x00FFFFFFu) / 16777216.0f   (in [0, 1))
-// Why not std::rand(): its sequence is implementation-defined, so MSVC and another compiler
-// could build different scenes (and the two backends must agree pixel for pixel). A fixed
-// xorshift32 produces bit-identical values everywhere and keeps frozen screenshots reproducible.
+//     nextFloat() = (state & 0x00FFFFFFu) / 16777216.0f   （落在 [0, 1)）
+// 为什么不用 std::rand()：它的序列是实现定义的，MSVC 和别的编译器可能构建出不同的场景
+// （而两个后端必须逐像素一致）。固定的 xorshift32 在任何地方都产生逐位相同的值，
+// 冻结的截图才能保持可复现。
 //
-// Per instance, consume SEVEN randoms in this exact order:
+// 每个实例严格按这个顺序消耗七个随机数：
 //   scaleX = 0.36 + 0.16 * r0, scaleY = 0.36 + 0.16 * r1, scaleZ = 0.36 + 0.16 * r2,
-//   angleY = 2*pi * r3, colorR = 0.25 + 0.75 * r4, colorG = 0.25 + 0.75 * r5, colorB = 0.25 + 0.75 * r6.
-// Changing the seed, the loop nesting or the order of the seven draws changes the scene and
-// breaks the cross-backend screenshot match: this is the frozen contract of both instancing demos.
+//   angleY = 2*pi * r3, colorR = 0.25 + 0.75 * r4, colorG = 0.25 + 0.75 * r5, colorB = 0.25 + 0.75 * r6。
+// 改动种子、循环嵌套或这七次取数的顺序都会改变场景，破坏跨后端截图匹配：
+// 这是两个 instancing demo 冻结的契约。
 inline std::vector<InstanceData> GenerateInstancingData(std::uint32_t gridDim = kInstancingGridDim,
                                                         float gridSpacing = kInstancingGridSpacing) {
-    const int gridCenter = static_cast<int>(gridDim / 2); // index 2 -> coordinate 0 for gridDim 5
+    const int gridCenter = static_cast<int>(gridDim / 2); // gridDim 为 5 时，索引 2 -> 坐标 0
 
     std::uint32_t state = 0x12345678u;
     auto nextU32 = [&state]() {
@@ -161,7 +156,7 @@ inline std::vector<InstanceData> GenerateInstancingData(std::uint32_t gridDim = 
                 const float scaleX = 0.36f + 0.16f * nextFloat();
                 const float scaleY = 0.36f + 0.16f * nextFloat();
                 const float scaleZ = 0.36f + 0.16f * nextFloat();
-                const float angleY = 6.28318530718f * nextFloat(); // 2*pi: random Y orientation
+                const float angleY = 6.28318530718f * nextFloat(); // 2*pi：随机 Y 轴朝向
                 const float r = 0.25f + 0.75f * nextFloat();
                 const float g = 0.25f + 0.75f * nextFloat();
                 const float b = 0.25f + 0.75f * nextFloat();
@@ -177,33 +172,31 @@ inline std::vector<InstanceData> GenerateInstancingData(std::uint32_t gridDim = 
 }
 
 // ===========================================================================
-// 3. compute_buffer_readback: deterministic 1024 x float4 input lattice
+// 3. compute_buffer_readback：确定性的 1024 个 float4 输入点阵
 // ===========================================================================
-// The compute shader computes out = in * 2.0 + float4(1, 2, 3, 4) for every element, and the
-// validation compares the GPU result against ComputeReadbackExpected() with tolerance 0. That is
-// only fair if every input and every output is EXACTLY representable in IEEE-754 float32: the
-// generator below therefore picks multiples of 1/4, 1/2, 1 and 1/8 in the integer part range, so
-// mul by 2 (exponent bump) and +1/+2/+3/+4 are exact operations with no rounding at all. A random
-// generator (std::rand / Mersenne Twister) would both be implementation-defined across compilers
-// and introduce ragged values whose exact-equality check would be testing rounding luck instead
-// of the shader/readback path.
-inline constexpr std::uint32_t kComputeReadbackElementCount = 1024;          // elements (float4 each)
-inline constexpr std::uint32_t kComputeReadbackElementsPerThread = 8;        // each thread processes 8 elements
-inline constexpr std::uint32_t kComputeReadbackThreadGroupSize = 64;         // must match [numthreads(64,1,1)]
-inline constexpr std::uint32_t kComputeReadbackElementStride = 16;           // float4 = 4 * 4 bytes
+// compute 着色器对每个元素计算 out = in * 2.0 + float4(1, 2, 3, 4)，校验时把 GPU 结果和
+// ComputeReadbackExpected() 以容差 0 比较。只有每个输入和输出都能在 IEEE-754 float32 里
+// 精确表示时这才公平：所以下面的生成器在整数部分范围内取 1/4、1/2、1 和 1/8 的倍数，
+// 乘 2（指数加一）和加 1/+2/+3/+4 都是精确运算，没有任何舍入。随机生成器（std::rand /
+// 梅森旋转）不仅跨编译器实现定义，还会引入乱七八糟的值，让精确相等检查变成在测舍入运气，
+// 而不是在测着色器/回读路径。
+inline constexpr std::uint32_t kComputeReadbackElementCount = 1024;          // 元素个数（每个 float4）
+inline constexpr std::uint32_t kComputeReadbackElementsPerThread = 8;        // 每个线程处理 8 个元素
+inline constexpr std::uint32_t kComputeReadbackThreadGroupSize = 64;         // 必须匹配 [numthreads(64,1,1)]
+inline constexpr std::uint32_t kComputeReadbackElementStride = 16;           // float4 = 4 * 4 字节
 
-// Matches StructuredBuffer<float4> / RWStructuredBuffer<float4> in shaders/compute_readback.hlsl.
+// 对应 shaders/compute_readback.hlsl 里的 StructuredBuffer<float4> / RWStructuredBuffer<float4>。
 struct ReadbackElement {
     float value[4];
 };
 static_assert(sizeof(ReadbackElement) == kComputeReadbackElementStride,
               "ReadbackElement must stay tightly packed at 16 bytes (one float4)");
 
-// Deterministic input generator (no std::rand): element i gets
-//   x = (i % 17 - 8) * 0.25, y = (i % 13 - 6) * 0.5, z = (i % 7 - 3) * 1.0, w = (i % 5 - 2) * 0.125.
-// The four different periods (17, 13, 7, 5) make every lane change independently across the
-// buffer, so a wrong stride/index/offset immediately shows up as a mismatching element instead of
-// a pattern that happens to be constant. All values are exact binary fractions (see above).
+// 确定性的输入生成器（不用 std::rand）：第 i 个元素取
+//   x = (i % 17 - 8) * 0.25, y = (i % 13 - 6) * 0.5, z = (i % 7 - 3) * 1.0, w = (i % 5 - 2) * 0.125。
+// 四个不同的周期（17、13、7、5）让每个通道在缓冲里各自独立变化，这样一旦步长/索引/偏移
+// 写错就会立刻表现为某个元素不匹配，而不是碰巧恒定的图案。所有值都是精确的二进制小数
+// （见上文）。
 inline std::vector<ReadbackElement> GenerateComputeReadbackInput(
     std::uint32_t count = kComputeReadbackElementCount) {
     std::vector<ReadbackElement> elements(count);
@@ -220,9 +213,9 @@ inline std::vector<ReadbackElement> GenerateComputeReadbackInput(
     return elements;
 }
 
-// The CPU reference result. Must stay identical to the arithmetic in shaders/compute_readback.hlsl:
+// CPU 侧参考结果。必须和 shaders/compute_readback.hlsl 里的算术保持一致：
 //   out = in * 2.0 + float4(1, 2, 3, 4)
-// Every step is exact for the generated lattice, so the shader is expected to match bit-for-bit.
+// 对生成的输入点阵每一步都是精确的，所以着色器应当逐位一致。
 inline ReadbackElement ComputeReadbackExpected(const ReadbackElement& input) {
     ReadbackElement output{};
     output.value[0] = input.value[0] * 2.0f + 1.0f;

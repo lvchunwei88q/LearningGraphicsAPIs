@@ -1,11 +1,11 @@
 // ---------------------------------------------------------------------------
-// [Resource Binding Test] Vulkan example
+// [资源绑定测试] Vulkan 示例
 //
-// This file owns only the "pipeline" half: VkPipeline + per-frame recording.
-// How resources are created and bound lives in ShaderBinding.h/.cpp; reading the two halves separately is clearer.
-// Shared boilerplate (window, instance/device/swap chain, main loop, timing, command line) lives in common/.
+// 这个文件只负责「管线」那一半：VkPipeline + 逐帧录制。
+// 资源如何创建、如何绑定在 ShaderBinding.h/.cpp 里；两半分开读更清楚。
+// 共用的样板（窗口、instance/设备/交换链、主循环、计时、命令行）在 common/ 里。
 //
-// D3D12 counterpart: source/resource_binding/d3d12/ResourceBindingDemo.h
+// D3D12 对应版本：source/resource_binding/d3d12/ResourceBindingDemo.h
 // ---------------------------------------------------------------------------
 #pragma once
 
@@ -28,21 +28,21 @@
 
 namespace demo {
 
-// Demo contract expected by common::RunDemo: Init(context) / DrawFrame(context, info) / Shutdown(context).
+// common::RunDemo 期望的 demo 契约：Init(context) / DrawFrame(context, info) / Shutdown(context)。
 class ResourceBindingDemo {
 public:
     void Init(vk::Context& context) {
         m_context = &context;
-        m_binding.Create(context); // set layout + pipeline layout + vertex/UBO buffers + descriptor set
+        m_binding.Create(context); // set layout + 管线布局 + 顶点/UBO 缓冲 + 描述符集
         CreatePipeline();
     }
 
-    // info.time is the same glfwGetTime() value the pre-refactor main passed, so the animation is unchanged.
+    // info.time 就是重构前 main 传入的同一个 glfwGetTime() 值，所以动画保持不变。
     void DrawFrame(vk::Context&, const common::FrameInfo& info) {
         RenderFrame(info.time);
     }
 
-    // Called by DemoRunner after WaitIdle(); the context itself is shut down afterwards by the runner.
+    // 由 DemoRunner 在 WaitIdle() 之后调用；随后 context 由 runner 自己关闭。
     void Shutdown(vk::Context&) {
         if (m_pipeline) vkDestroyPipeline(m_context->Device(), m_pipeline, nullptr);
         m_pipeline = VK_NULL_HANDLE;
@@ -50,7 +50,7 @@ public:
     }
 
 private:
-    // VkPipeline: fixed-function state + vertex input descriptions; the layout comes from ShaderBinding
+    // VkPipeline：固定功能状态 + 顶点输入描述；布局来自 ShaderBinding
     void CreatePipeline() {
         VkDevice device = m_context->Device();
         const VkExtent2D extent = m_context->Extent();
@@ -80,7 +80,7 @@ private:
         stages[1].module = ps;
         stages[1].pName = "main";
 
-        // Vertex input: binding 0 with a per-vertex stride of 20 bytes; attributes 0/1 = POSITION/COLOR
+        // 顶点输入：binding 0，逐顶点跨距 20 字节；attribute 0/1 = POSITION/COLOR
         VkVertexInputBindingDescription bindingDesc{};
         bindingDesc.binding = 0;
         bindingDesc.stride = sizeof(demo::Vertex);
@@ -107,7 +107,7 @@ private:
         inputAssembly.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
         inputAssembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
 
-        // Negative-height viewport = the idiomatic Vulkan Y flip (HLSL clip space Y up, Vulkan NDC Y down)
+        // 负高度视口 = 地道的 Vulkan Y 翻转做法（HLSL 裁剪空间 Y 向上，Vulkan NDC Y 向下）
         VkViewport viewport{};
         viewport.x = 0.0f;
         viewport.y = static_cast<float>(extent.height);
@@ -171,7 +171,7 @@ private:
         info.pMultisampleState = &multisample;
         info.pDepthStencilState = &depthStencil;
         info.pColorBlendState = &blend;
-        info.layout = m_binding.PipelineLayout(); // resource entry points come from ShaderBinding
+        info.layout = m_binding.PipelineLayout(); // 资源入口来自 ShaderBinding
         info.renderPass = m_context->RenderPass();
         info.subpass = 0;
         info.basePipelineHandle = VK_NULL_HANDLE;
@@ -187,7 +187,7 @@ private:
     void RenderFrame(float time) {
         const vk::Frame frame = m_context->BeginFrame();
         if (frame.cmd == VK_NULL_HANDLE) {
-            return; // swap chain invalid, skip this frame (does not happen with a fixed-size window)
+            return; // 交换链无效，跳过这一帧（固定大小窗口不会发生）
         }
 
         VkCommandBuffer cmd = frame.cmd;
@@ -214,7 +214,7 @@ private:
         vkCmdBeginRenderPass(cmd, &pass, VK_SUBPASS_CONTENTS_INLINE);
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pipeline);
 
-        // How resources are bound is all inside ShaderBinding::Bind
+        // 资源怎么绑定全在 ShaderBinding::Bind 里
         m_binding.Bind(cmd, time);
 
         vkCmdDraw(cmd, 3, 1, 0, 0);
@@ -224,7 +224,7 @@ private:
         m_context->EndFrame(frame);
     }
 
-    vk::Context* m_context = nullptr; // owned by DemoRunner (lives longer than the demo)
+    vk::Context* m_context = nullptr; // 由 DemoRunner 持有（比 demo 活得更久）
     ShaderBinding m_binding;
     VkPipeline m_pipeline = VK_NULL_HANDLE;
 };

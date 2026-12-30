@@ -64,7 +64,7 @@ public:
     // RGBA8_UNORM：与 render_to_texture 的离屏目标格式相同，因此未修改的 present
     // 着色器可以直接工作；写入自动钳制到 [0,1]。见 compute_plasma.hlsl。
     static constexpr DXGI_FORMAT kTextureFormat = DXGI_FORMAT_R8G8B8A8_UNORM;
-    static constexpr UINT kThreadGroupSize = 8; // must match [numthreads(8, 8, 1)] in compute_plasma.hlsl
+    static constexpr UINT kThreadGroupSize = 8; // 必须匹配 compute_plasma.hlsl 中的 [numthreads(8, 8, 1)]
 
     // 必须匹配 shaders/compute_plasma.hlsl 中的 ComputeParams（16 字节，b0）。
     struct ComputeParams {
@@ -105,7 +105,7 @@ public:
         m_context = nullptr;
     }
 
-    // --- compute pass ---
+    // --- 计算 pass ---
     ID3D12RootSignature* ComputeRootSignature() const { return m_computeRootSignature.Get(); }
     ID3D12PipelineState* ComputePipelineState() const { return m_computePipelineState.Get(); }
     D3D12_GPU_DESCRIPTOR_HANDLE UavTableHandle() const { return m_uavGpuHandle; }
@@ -130,7 +130,7 @@ private:
         D3D12_DESCRIPTOR_RANGE uavRange{};
         uavRange.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_UAV;
         uavRange.NumDescriptors = 1;
-        uavRange.BaseShaderRegister = 0; // register(u0) in compute_plasma.hlsl
+        uavRange.BaseShaderRegister = 0; // compute_plasma.hlsl 中的 register(u0)
         uavRange.RegisterSpace = 0;
         uavRange.OffsetInDescriptorsFromTableStart = D3D12_DESCRIPTOR_RANGE_OFFSET_APPEND;
 
@@ -138,8 +138,8 @@ private:
         params[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
         params[0].Constants.ShaderRegister = 0; // register(b0) ComputeParams
         params[0].Constants.RegisterSpace = 0;
-        params[0].Constants.Num32BitValues = 4; // 16 bytes: time, width, height, padding
-        params[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL; // compute has no stage-specific enum
+        params[0].Constants.Num32BitValues = 4; // 16 字节：time, width, height, padding
+        params[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL; // compute 没有阶段专属枚举值
 
         params[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
         params[1].DescriptorTable.NumDescriptorRanges = 1;
@@ -171,7 +171,7 @@ private:
         D3D12_DESCRIPTOR_RANGE srvRange{};
         srvRange.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
         srvRange.NumDescriptors = 1;
-        srvRange.BaseShaderRegister = 0; // register(t0) in render_to_texture_present.hlsl
+        srvRange.BaseShaderRegister = 0; // render_to_texture_present.hlsl 中的 register(t0)
         srvRange.RegisterSpace = 0;
         srvRange.OffsetInDescriptorsFromTableStart = D3D12_DESCRIPTOR_RANGE_OFFSET_APPEND;
 
@@ -233,7 +233,7 @@ private:
         desc.Format = kTextureFormat;
         desc.SampleDesc = {1, 0};
         desc.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
-        desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS; // required for use as a UAV
+        desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS; // 作为 UAV 使用所必需
 
         HR(device->CreateCommittedResource(
             &defaultHeap, D3D12_HEAP_FLAG_NONE, &desc,
@@ -281,7 +281,7 @@ private:
     }
 
     // =======================================================================
-    // 3. Compute PSO + present PSO
+    // 3. 计算 PSO + 呈现 PSO
     //    Compute PSO：只有一个 CS blob + compute 根签名（无光栅化/混合/深度状态）。
     //    Present PSO：与 render_to_texture 的 present pass 相同——加载同一份已编译的
     //    render_to_texture_present.vs.cso / .ps.cso，证明着色器被原样复用。
@@ -291,7 +291,7 @@ private:
         m_vsPresentBytecode = common::LoadBinaryFile(SHADER_DIR "/render_to_texture_present.vs.cso");
         m_psPresentBytecode = common::LoadBinaryFile(SHADER_DIR "/render_to_texture_present.ps.cso");
 
-        // -------- compute PSO --------
+        // -------- 计算 PSO --------
         {
             D3D12_COMPUTE_PIPELINE_STATE_DESC desc{};
             desc.pRootSignature = m_computeRootSignature.Get();
@@ -312,7 +312,7 @@ private:
             desc.IBStripCutValue = D3D12_INDEX_BUFFER_STRIP_CUT_VALUE_DISABLED;
 
             desc.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
-            desc.RasterizerState.CullMode = D3D12_CULL_MODE_NONE; // fullscreen triangle
+            desc.RasterizerState.CullMode = D3D12_CULL_MODE_NONE; // 全屏三角形
             desc.RasterizerState.FrontCounterClockwise = FALSE;
             desc.RasterizerState.DepthBias = D3D12_DEFAULT_DEPTH_BIAS;
             desc.RasterizerState.DepthBiasClamp = D3D12_DEFAULT_DEPTH_BIAS_CLAMP;

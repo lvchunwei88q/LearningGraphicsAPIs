@@ -11,8 +11,7 @@ namespace common {
 
 namespace {
 
-// Source code and output are both UTF-8, but the console defaults to GBK (936);
-// without switching, Chinese text turns into mojibake
+// 源码和输出都是 UTF-8，但控制台默认是 GBK（936）；不切换的话中文会变成乱码
 void EnsureUtf8Console() {
 #ifdef _WIN32
     static bool done = false;
@@ -33,7 +32,7 @@ void LogImpl(const char* level, const char* fmt, ...) {
     std::vprintf(fmt, args);
     va_end(args);
     std::printf("\n");
-    std::fflush(stdout); // so even the last line is visible if the program crashes
+    std::fflush(stdout); // 这样即使程序随后崩溃，最后一行也能看到
 }
 
 } // namespace common

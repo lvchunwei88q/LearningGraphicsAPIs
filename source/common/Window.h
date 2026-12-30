@@ -1,10 +1,10 @@
-// Window: GLFW is only used to open a window and receive input; it creates no graphics context.
-// D3D12 needs an HWND, Vulkan needs a VkSurfaceKHR (which GLFW helps create), so this layer is shared by both.
+// Window：GLFW 只用来开窗口和接收输入，不创建任何图形上下文。
+// D3D12 需要 HWND，Vulkan 需要 VkSurfaceKHR（由 GLFW 帮忙创建），所以这一层两端共用。
 #pragma once
 
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
-// glfwGetWin32Window is only available after defining GLFW_EXPOSE_NATIVE_WIN32
+// 只有定义了 GLFW_EXPOSE_NATIVE_WIN32 之后才能用 glfwGetWin32Window
 #define GLFW_EXPOSE_NATIVE_WIN32
 #include <GLFW/glfw3native.h>
 
@@ -20,28 +20,27 @@ public:
     Window(const Window&) = delete;
     Window& operator=(const Window&) = delete;
 
-    // Creates the window. resizable = false keeps the old fixed-size behaviour (no swap chain
-    // recreation needed); the resize_swapchain_rebuild demo passes true to receive native
-    // WM_SIZE / WM_EXITSIZEMOVE notifications (see ConsumeResizeRequest).
+    // 创建窗口。resizable = false 保持旧的固定大小行为（不需要重建交换链）；
+    // resize_swapchain_rebuild 示例传 true，以接收原生的 WM_SIZE / WM_EXITSIZEMOVE
+    // 通知（见 ConsumeResizeRequest）。
     void Create(int width, int height, const char* title, bool resizable = false);
 
-    bool ShouldClose() const;  // close button clicked or ESC pressed
+    bool ShouldClose() const;  // 点了关闭按钮或按了 ESC
     void PollEvents() const;
 
     GLFWwindow* Native() const { return m_window; }
-    HWND        Handle() const { return glfwGetWin32Window(m_window); } // for D3D12
+    HWND        Handle() const { return glfwGetWin32Window(m_window); } // 给 D3D12 用
 
     int Width() const { return m_width; }
     int Height() const { return m_height; }
 
-    // Resize notifications (resizable windows only). The Win32 window procedure installed here
-    // tracks WM_SIZE / WM_ENTERSIZEMOVE / WM_EXITSIZEMOVE:
-    //   * WM_SIZE while dragging only records the pending size (no swap chain rebuild per pixel);
-    //   * WM_SIZE with SIZE_MINIMIZED (0x0) is ignored (swap chain stays valid, minimized);
-    //   * WM_EXITSIZEMOVE (end of the drag) commits the pending size, as does a non-drag WM_SIZE
-    //     such as maximize/restore.
-    // Returns true once per committed resize and writes the new client size in pixels.
-    // The caller (DemoRunner -> demo.Resize) is responsible for rebuilding the swap chain.
+    // 缩放通知（仅可缩放窗口）。这里安装的 Win32 窗口过程会跟踪
+    // WM_SIZE / WM_ENTERSIZEMOVE / WM_EXITSIZEMOVE：
+    //   * 拖动过程中的 WM_SIZE 只记录待定尺寸（不会每个像素都重建一次交换链）；
+    //   * 带 SIZE_MINIMIZED（0x0）的 WM_SIZE 直接忽略（交换链保持有效，窗口最小化）；
+    //   * WM_EXITSIZEMOVE（拖动结束）提交待定尺寸，非拖动的 WM_SIZE（比如最大化/还原）也会提交。
+    // 每次提交的缩放返回一次 true，并把新的客户区尺寸（像素）写进输出参数。
+    // 之后由调用方（DemoRunner -> demo.Resize）负责重建交换链。
     bool ConsumeResizeRequest(int& width, int& height);
 
 private:
@@ -53,14 +52,14 @@ private:
     int m_width = 0;
     int m_height = 0;
 
-    // Native resize tracking (only installed for resizable windows).
+    // 原生缩放跟踪（只为可缩放窗口安装）。
     WNDPROC m_prevWndProc = nullptr;
     bool m_resizable = false;
-    bool m_inSizeMove = false;      // between WM_ENTERSIZEMOVE and WM_EXITSIZEMOVE
+    bool m_inSizeMove = false;      // 处于 WM_ENTERSIZEMOVE 与 WM_EXITSIZEMOVE 之间
     bool m_minimized = false;
-    int m_pendingWidth = 0;         // latest WM_SIZE client size during a drag
+    int m_pendingWidth = 0;         // 拖动过程中最新的 WM_SIZE 客户区宽度
     int m_pendingHeight = 0;
-    int m_resizeRequestWidth = 0;   // committed size waiting for ConsumeResizeRequest
+    int m_resizeRequestWidth = 0;   // 已提交、等待 ConsumeResizeRequest 取走的尺寸
     int m_resizeRequestHeight = 0;
     bool m_hasResizeRequest = false;
 };

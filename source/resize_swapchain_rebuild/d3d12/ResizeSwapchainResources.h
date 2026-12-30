@@ -28,8 +28,8 @@
 //   d3d12::Context::Resize() 在释放旧后台缓冲之前先调用 WaitForGpu()。只有等它返回后，
 //   这里才释放旧深度缓冲和 DSV 堆，因此此时 GPU 已空闲，不会有命令列表仍在引用它们。
 // ---------------------------------------------------------------------------
-//   it returns do we release the old depth buffer and DSV heap here, so the GPU is already idle
-//   and no command list can still reference them.
+//   等它返回后，这里才释放旧深度缓冲和 DSV 堆，因此此时 GPU 已空闲，
+//   不会有命令列表仍在引用它们。
 // ---------------------------------------------------------------------------
 #pragma once
 
@@ -56,8 +56,8 @@ using Microsoft::WRL::ComPtr;
 
 class ResizeSwapchainResources {
 public:
-    static constexpr DXGI_FORMAT kDepthFormat = DXGI_FORMAT_D32_FLOAT; // same as depth_test
-    static constexpr UINT kCubeIndexCount = 36;                        // 6 faces * 2 triangles * 3
+    static constexpr DXGI_FORMAT kDepthFormat = DXGI_FORMAT_D32_FLOAT; // 与 depth_test 相同
+    static constexpr UINT kCubeIndexCount = 36;                        // 6 个面 * 2 个三角形 * 3 个索引
 
     void Init(d3d12::Context& context) {
         m_context = &context;
@@ -81,23 +81,23 @@ public:
     void RebuildDepthTarget(ID3D12Device* device, UINT width, UINT height) {
         // 先丢弃旧的大小相关视图和纹理。释放 DSV 堆会移除引用旧深度纹理的
         // 描述符；随后在创建替代资源之前释放深度纹理本身。
-        // released before the replacement is created.
+        // 先在创建替代资源之前释放旧资源。
         m_dsvHeap.Reset();
         m_depthBuffer.Reset();
 
         D3D12_HEAP_PROPERTIES heapProps{};
-        heapProps.Type = D3D12_HEAP_TYPE_DEFAULT; // depth lives in GPU-local memory
+        heapProps.Type = D3D12_HEAP_TYPE_DEFAULT; // 深度数据留在 GPU 本地显存
 
         D3D12_RESOURCE_DESC depthDesc{};
         depthDesc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
-        depthDesc.Width = width;  // <- the whole reason this resource must be recreated on resize
+        depthDesc.Width = width;  // <- 这正是 resize 时必须重建该资源的根本原因
         depthDesc.Height = height;
         depthDesc.DepthOrArraySize = 1;
         depthDesc.MipLevels = 1;
         depthDesc.Format = kDepthFormat;
         depthDesc.SampleDesc = {1, 0};
         depthDesc.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
-        depthDesc.Flags = D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL; // required for a DSV
+        depthDesc.Flags = D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL; // 作为 DSV 使用所必需
 
         D3D12_CLEAR_VALUE clearValue{};
         clearValue.Format = kDepthFormat;
@@ -148,24 +148,24 @@ public:
 private:
     // 与 depth_test 相同的立方体几何（VertexPC 24 字节：position float3 + color float3）。
     static constexpr common::VertexPC kCubeVertices[8] = {
-        {{-1.0f, -1.0f, -1.0f}, {0.25f, 0.25f, 0.25f}}, // 0: back-bottom-left
-        {{ 1.0f, -1.0f, -1.0f}, {1.00f, 0.25f, 0.25f}}, // 1: back-bottom-right
-        {{ 1.0f,  1.0f, -1.0f}, {1.00f, 1.00f, 0.25f}}, // 2: back-top-right
-        {{-1.0f,  1.0f, -1.0f}, {0.25f, 1.00f, 0.25f}}, // 3: back-top-left
-        {{-1.0f, -1.0f,  1.0f}, {0.25f, 0.25f, 1.00f}}, // 4: front-bottom-left
-        {{ 1.0f, -1.0f,  1.0f}, {1.00f, 0.25f, 1.00f}}, // 5: front-bottom-right
-        {{ 1.0f,  1.0f,  1.0f}, {1.00f, 1.00f, 1.00f}}, // 6: front-top-right
-        {{-1.0f,  1.0f,  1.0f}, {0.25f, 1.00f, 1.00f}}, // 7: front-top-left
+        {{-1.0f, -1.0f, -1.0f}, {0.25f, 0.25f, 0.25f}}, // 0：后-左下
+        {{ 1.0f, -1.0f, -1.0f}, {1.00f, 0.25f, 0.25f}}, // 1：后-右下
+        {{ 1.0f,  1.0f, -1.0f}, {1.00f, 1.00f, 0.25f}}, // 2：后-右上
+        {{-1.0f,  1.0f, -1.0f}, {0.25f, 1.00f, 0.25f}}, // 3：后-左上
+        {{-1.0f, -1.0f,  1.0f}, {0.25f, 0.25f, 1.00f}}, // 4：前-左下
+        {{ 1.0f, -1.0f,  1.0f}, {1.00f, 0.25f, 1.00f}}, // 5：前-右下
+        {{ 1.0f,  1.0f,  1.0f}, {1.00f, 1.00f, 1.00f}}, // 6：前-右上
+        {{-1.0f,  1.0f,  1.0f}, {0.25f, 1.00f, 1.00f}}, // 7：前-左上
     };
 
     // 36 个 uint16 索引，从外侧看为 CCW（匹配 PSO 中的 FrontCounterClockwise = TRUE）。
     static constexpr std::uint16_t kCubeIndices[36] = {
-        4, 5, 6, 4, 6, 7, // +Z face
-        1, 0, 3, 1, 3, 2, // -Z face
-        1, 2, 6, 1, 6, 5, // +X face
-        0, 4, 7, 0, 7, 3, // -X face
-        3, 7, 6, 3, 6, 2, // +Y face
-        0, 1, 5, 0, 5, 4, // -Y face
+        4, 5, 6, 4, 6, 7, // +Z 面
+        1, 0, 3, 1, 3, 2, // -Z 面
+        1, 2, 6, 1, 6, 5, // +X 面
+        0, 4, 7, 0, 7, 3, // -X 面
+        3, 7, 6, 3, 6, 2, // +Y 面
+        0, 1, 5, 0, 5, 4, // -Y 面
     };
 
     void CreateUploadBuffer(std::uint64_t size, ID3D12Resource** outResource) {
@@ -191,10 +191,10 @@ private:
     void CreateRootSignature() {
         D3D12_ROOT_PARAMETER param{};
         param.ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
-        param.Constants.ShaderRegister = 0; // register(b0) in shaders/depth_test.hlsl
+        param.Constants.ShaderRegister = 0; // shaders/depth_test.hlsl 中的 register(b0)
         param.Constants.RegisterSpace = 0;
-        param.Constants.Num32BitValues = 16; // 64 bytes = float4x4
-        param.ShaderVisibility = D3D12_SHADER_VISIBILITY_VERTEX; // only the vertex shader reads mvp
+        param.Constants.Num32BitValues = 16; // 64 字节 = float4x4
+        param.ShaderVisibility = D3D12_SHADER_VISIBILITY_VERTEX; // 只有顶点着色器读取 mvp
 
         D3D12_ROOT_SIGNATURE_DESC desc{};
         desc.NumParameters = 1;
@@ -221,7 +221,7 @@ private:
 
         m_vertexBufferView.BufferLocation = m_vertexBuffer->GetGPUVirtualAddress();
         m_vertexBufferView.SizeInBytes = vbSize;
-        m_vertexBufferView.StrideInBytes = sizeof(common::VertexPC); // 24 bytes
+        m_vertexBufferView.StrideInBytes = sizeof(common::VertexPC); // 24 字节
 
         const UINT ibSize = static_cast<UINT>(sizeof(kCubeIndices));
         CreateUploadBuffer(ibSize, &m_indexBuffer);
@@ -231,7 +231,7 @@ private:
 
         m_indexBufferView.BufferLocation = m_indexBuffer->GetGPUVirtualAddress();
         m_indexBufferView.SizeInBytes = ibSize;
-        m_indexBufferView.Format = DXGI_FORMAT_R16_UINT; // one uint16 index = 2 bytes
+        m_indexBufferView.Format = DXGI_FORMAT_R16_UINT; // 一个 uint16 索引 = 2 字节
     }
 
     // 与 depth_test 相同的 PSO。它只创建一次并在 ResizeBuffers 后继续存活：格式、剔除、
@@ -250,7 +250,7 @@ private:
 
         desc.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
         desc.RasterizerState.CullMode = D3D12_CULL_MODE_BACK;
-        desc.RasterizerState.FrontCounterClockwise = TRUE; // cube indices are CCW from outside
+        desc.RasterizerState.FrontCounterClockwise = TRUE; // 立方体索引从外侧看为 CCW
         desc.RasterizerState.DepthBias = D3D12_DEFAULT_DEPTH_BIAS;
         desc.RasterizerState.DepthBiasClamp = D3D12_DEFAULT_DEPTH_BIAS_CLAMP;
         desc.RasterizerState.SlopeScaledDepthBias = D3D12_DEFAULT_SLOPE_SCALED_DEPTH_BIAS;
@@ -293,7 +293,7 @@ private:
         desc.SampleDesc = {1, 0};
         desc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
         desc.NumRenderTargets = 1;
-        desc.RTVFormats[0] = d3d12::Context::kBackBufferFormat; // RGBA8_UNORM (unchanged by resize)
+        desc.RTVFormats[0] = d3d12::Context::kBackBufferFormat; // RGBA8_UNORM（resize 不改变）
         desc.DSVFormat = kDepthFormat;
         desc.pRootSignature = m_rootSignature.Get();
 

@@ -92,14 +92,14 @@ namespace demo {
 // `ConstantBuffer<FrameData> Frame : register(b0)` 一致（128 字节 = mvp + world）。D3D12 把同样的 128 字节作为
 // VERTEX | PIXEL 可见的 b0 root constants 传入。
 struct FrameData {
-    common::float4x4 mvp;   // world * view * projection
+    common::float4x4 mvp;   // world * view * projection（模型、视图、投影相乘）
     common::float4x4 world; // 纯旋转；PSMain 用它旋转重建的面法线
 };
 static_assert(sizeof(FrameData) == 128, "FrameData must be 128 bytes (matches HLSL float4x4 mvp + world)");
 
 class DeferredMrtResources {
 public:
-    static constexpr VkFormat kAlbedoFormat = VK_FORMAT_R8G8B8A8_UNORM;        // RT0 albedo
+    static constexpr VkFormat kAlbedoFormat = VK_FORMAT_R8G8B8A8_UNORM;        // RT0 albedo（反照率）
     static constexpr VkFormat kNormalFormat = VK_FORMAT_R16G16B16A16_SFLOAT;   // RT1 编码后的世界法线
     static constexpr VkFormat kDepthFormat = VK_FORMAT_D32_SFLOAT;             // 深度（以 D32 视图采样）
     static constexpr uint32_t kGbufferTargetCount = 2; // albedo + normal（外加深度附件）

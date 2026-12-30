@@ -43,10 +43,10 @@
 // ---------------------------------------------------------------------------
 
 struct ReadbackParams {
-    uint elementCount;        // number of float4 elements in the input/output buffers (1024)
-    uint elementsPerThread;   // elements processed by one invocation (8)
-    uint breakLastElement;    // 0 = correct shader, 1 = deliberate last-element X fault (negative control)
-    uint padding;             // keep the block 16 bytes (4 DWORDs) for root constants / push constants
+    uint elementCount;        // 输入/输出缓冲中的 float4 元素个数（1024）
+    uint elementsPerThread;   // 每个线程处理的元素个数（8）
+    uint breakLastElement;    // 0 = 正确的着色器，1 = 故意让最后一个元素的 X 通道出错（负向对照）
+    uint padding;             // 让常量块保持 16 字节（4 个 DWORD），供根常量 / push constant 使用
 };
 
 #if defined(SPIRV_PUSH_CONSTANTS)

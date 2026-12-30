@@ -1,6 +1,5 @@
-// Error checking: graphics APIs all use a "return code" style, and if you forget to check it
-// the program crashes somewhere strange later on. We use exceptions uniformly here, so a single
-// try/catch in main can print the error clearly.
+// 错误检查：图形 API 普遍采用「返回码」风格，如果忘了检查，程序会在后面某个莫名其妙的地方崩掉。
+// 这里统一用异常处理，这样 main 里一个 try/catch 就能把错误清楚地打印出来。
 #pragma once
 
 #include <windows.h>
@@ -10,7 +9,7 @@
 
 namespace common {
 
-// Throws when the HRESULT indicates failure, also printing the hex error code and the failing call
+// HRESULT 表示失败时抛出异常，同时打印十六进制错误码和出错的调用
 inline void ThrowIfFailed(HRESULT hr, const char* expression) {
     if (FAILED(hr)) {
         char buffer[512];
@@ -22,5 +21,5 @@ inline void ThrowIfFailed(HRESULT hr, const char* expression) {
 
 } // namespace common
 
-// Usage: HR(device->CreateCommandQueue(&desc, IID_PPV_ARGS(&queue)));
+// 用法：HR(device->CreateCommandQueue(&desc, IID_PPV_ARGS(&queue)));
 #define HR(call) ::common::ThrowIfFailed((call), #call)

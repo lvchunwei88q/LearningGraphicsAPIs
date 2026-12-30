@@ -1,23 +1,22 @@
 // ---------------------------------------------------------------------------
-// Shader for the resource binding test (completely independent of triangle.hlsl)
+// 资源绑定测试用的着色器（与 triangle.hlsl 完全独立）
 //
-// Difference from the minimal triangle version: vertices no longer come from SV_VertexID,
-// but are read from a vertex buffer, and there are two constant entry points —
-// which is exactly what "resource binding" is meant to verify.
+// 与最小三角形版本的区别：顶点不再来自 SV_VertexID，而是从顶点缓冲读取；
+// 并且有两个常量入口——这正是「资源绑定」要验证的内容。
 //
-//   b0 gFrame : per-frame variable offset/scale
-//               D3D12 : root constants (SetGraphicsRoot32BitConstants)
-//               Vulkan: push constant (vkCmdPushConstants)
-//   b1 gScene : fixed shading tint
-//               D3D12 : CBV descriptor table (one CBV in a descriptor heap)
-//               Vulkan: uniform buffer (descriptor set, binding 1)
+//   b0 gFrame : 每帧变化的 offset/scale
+//               D3D12 ：根常量（SetGraphicsRoot32BitConstants）
+//               Vulkan：push constant（vkCmdPushConstants）
+//   b1 gScene : 固定的着色色调（tint）
+//               D3D12 : CBV 描述符表（描述符堆里的一个 CBV）
+//               Vulkan: uniform buffer（描述符集，binding 1）
 //
-// SPIRV_PUSH_CONSTANTS is only defined for the SPIR-V pass: push constants are a Vulkan-only
-// concept, marked with [[vk::push_constant]], which the DXIL compiler does not understand.
+// SPIRV_PUSH_CONSTANTS 只在 SPIR-V 编译时定义：push constant 是 Vulkan 独有的概念，
+// 用 [[vk::push_constant]] 标记，DXIL 编译器不认识它。
 // ---------------------------------------------------------------------------
 
 struct VSInput {
-    float2 position : POSITION; // semantic name, matched by the D3D12 InputLayout
+    float2 position : POSITION; // 语义名，D3D12 的 InputLayout 按它匹配
     float3 color    : COLOR;
 };
 
@@ -41,7 +40,7 @@ struct SceneData {
 ConstantBuffer<FrameData> gFrame : register(b0);
 #endif
 
-// dxc maps register(bN) to SPIR-V binding N, so the Vulkan descriptor uses binding 1
+// dxc 会把 register(bN) 映射为 SPIR-V 的 binding N，所以 Vulkan 描述符用的是 binding 1
 ConstantBuffer<SceneData> gScene : register(b1);
 
 VSOutput VSMain(VSInput input) {
