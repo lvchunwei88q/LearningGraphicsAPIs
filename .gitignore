@@ -82,3 +82,7 @@ vcpkg_installed/
 # test output & cache
 Testing/
 .cache/
+
+# >>> VirtualTeam runtime files (software itself, do not commit) >>>
+/.vt-agent/
+# <<< VirtualTeam runtime files <<<
